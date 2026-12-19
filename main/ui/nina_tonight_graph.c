@@ -14,8 +14,10 @@
 #include "moon_night.h"
 #include "nina_nav_arbiter.h"
 #include "nina_tonight.h"
+#include "screen_geom.h"
 #include "sun_pos.h"
 #include "ui_helpers.h"
+#include "ui_round.h"
 
 #define HOURS         48            /* forecast graphs: two nights */
 #define MAX_POINTS    MOON_NIGHT_MAX
@@ -25,7 +27,7 @@
 #define KEYS          3
 
 #define PLOT_LEFT     58            /* room for the Y labels */
-#define PLOT_TOP      178
+#define PLOT_TOP      (SCREEN_ROUND ? 106 : 178)
 #define PLOT_BOTTOM   72            /* room for the X labels and the key */
 #define DARK_STRIP_H  8
 #define BACK_W        84
@@ -760,7 +762,7 @@ static void back_cb(lv_event_t *e)
     nina_tonight_graph_close();
 }
 
-bool nina_tonight_graph_create(lv_obj_t *parent, int w, void (*closed)(void))
+bool nina_tonight_graph_create(lv_obj_t *parent, int view_w, int w, void (*closed)(void))
 {
     if (!g) {
         g = heap_caps_calloc(1, sizeof(*g), MALLOC_CAP_SPIRAM);
@@ -775,20 +777,40 @@ bool nina_tonight_graph_create(lv_obj_t *parent, int w, void (*closed)(void))
 
     s_view = lv_obj_create(parent);
     lv_obj_remove_style_all(s_view);
-    lv_obj_set_size(s_view, w, w);
+    lv_obj_set_size(s_view, view_w, view_w);
     lv_obj_remove_flag(s_view, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(s_view, LV_OBJ_FLAG_HIDDEN);
 
-    s_title    = label_at(s_view, &lv_font_montserrat_20, 0, 0);
-    s_headline = label_at(s_view, &lv_font_montserrat_32, 0, 34);
-    s_detail   = label_at(s_view, &lv_font_montserrat_20, 0, 80);
-    s_value[0] = label_at(s_view, &lv_font_montserrat_24, 0, 126);
-    s_value[1] = label_at(s_view, &lv_font_montserrat_24, w / 2, 126);
+    lv_obj_t *inner = s_view;       /* holds everything but the title and button */
+    if (SCREEN_ROUND) {
+        inner = lv_obj_create(s_view);
+        lv_obj_remove_style_all(inner);
+        lv_obj_set_size(inner, w, w);
+        lv_obj_center(inner);
+        lv_obj_remove_flag(inner, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+        s_title    = label_at(s_view, &lv_font_montserrat_18, 0, 0);
+        lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, ui_page_inset() - 38);
+        s_headline = label_at(inner, &lv_font_montserrat_28, 0, 0);
+        s_detail   = label_at(inner, &lv_font_montserrat_18, 0, 38);
+        s_value[0] = label_at(inner, &lv_font_montserrat_20, 0, 70);
+        s_value[1] = label_at(inner, &lv_font_montserrat_20, w / 2, 70);
+    } else {
+        s_title    = label_at(inner, &lv_font_montserrat_20, 0, 0);
+        s_headline = label_at(inner, &lv_font_montserrat_32, 0, 34);
+        s_detail   = label_at(inner, &lv_font_montserrat_20, 0, 80);
+        s_value[0] = label_at(inner, &lv_font_montserrat_24, 0, 126);
+        s_value[1] = label_at(inner, &lv_font_montserrat_24, w / 2, 126);
+    }
 
     s_back = lv_button_create(s_view);
     lv_obj_remove_style_all(s_back);
-    lv_obj_set_size(s_back, BACK_W, BACK_H);
-    lv_obj_align(s_back, LV_ALIGN_TOP_RIGHT, 0, 0);
+    if (SCREEN_ROUND) {
+        nina_tonight_place_round_button(s_back);
+    } else {
+        lv_obj_set_size(s_back, BACK_W, BACK_H);
+        lv_obj_align(s_back, LV_ALIGN_TOP_RIGHT, 0, 0);
+    }
     lv_obj_set_style_radius(s_back, 14, 0);
     lv_obj_set_style_bg_opa(s_back, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(s_back, back_cb, LV_EVENT_CLICKED, NULL);
@@ -796,7 +818,7 @@ bool nina_tonight_graph_create(lv_obj_t *parent, int w, void (*closed)(void))
                             UI_THEME_COLOR(text_color));
     lv_obj_center(s_back_label);
 
-    s_plot = lv_obj_create(s_view);
+    s_plot = lv_obj_create(inner);
     lv_obj_remove_style_all(s_plot);
     lv_obj_set_pos(s_plot, PLOT_LEFT, PLOT_TOP);
     lv_obj_set_size(s_plot, w - PLOT_LEFT, w - PLOT_TOP - PLOT_BOTTOM + DARK_STRIP_H);
@@ -804,23 +826,24 @@ bool nina_tonight_graph_create(lv_obj_t *parent, int w, void (*closed)(void))
     lv_obj_add_event_cb(s_plot, plot_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 
     for (int i = 0; i <= Y_INTERVALS; i++) {
-        s_y_label[i] = label_at(s_view, &lv_font_montserrat_18, 0, 0);
+        s_y_label[i] = label_at(inner, &lv_font_montserrat_18, 0, 0);
         lv_obj_set_width(s_y_label[i], PLOT_LEFT - 8);
         lv_obj_set_style_text_align(s_y_label[i], LV_TEXT_ALIGN_RIGHT, 0);
     }
     for (int i = 0; i < X_LABELS; i++) {
-        s_x_label[i] = label_at(s_view, &lv_font_montserrat_16, 0, w - PLOT_BOTTOM + 14);
+        s_x_label[i] = label_at(inner, SCREEN_ROUND ? &lv_font_montserrat_14 : &lv_font_montserrat_16,
+                                0, w - PLOT_BOTTOM + 14);
         lv_obj_set_width(s_x_label[i], X_LABEL_W);
         lv_obj_set_style_text_align(s_x_label[i], LV_TEXT_ALIGN_CENTER, 0);
     }
     for (int i = 0; i < KEYS; i++) {
         const int x = i * w / KEYS;
-        s_key_swatch[i] = lv_obj_create(s_view);
+        s_key_swatch[i] = lv_obj_create(inner);
         lv_obj_remove_style_all(s_key_swatch[i]);
         lv_obj_set_size(s_key_swatch[i], 16, 16);
         lv_obj_set_pos(s_key_swatch[i], x, w - 20);
         lv_obj_remove_flag(s_key_swatch[i], LV_OBJ_FLAG_CLICKABLE);
-        s_key_label[i] = label_at(s_view, &lv_font_montserrat_16, x + 22, w - 21);
+        s_key_label[i] = label_at(inner, &lv_font_montserrat_16, x + 22, w - 21);
     }
     return true;
 }

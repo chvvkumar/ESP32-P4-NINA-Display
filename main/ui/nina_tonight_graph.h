@@ -24,9 +24,10 @@ typedef enum {
     TONIGHT_METRICS,
 } tonight_metric_t;
 
-/** Build the hidden view, @p w square. @p closed runs each time it closes.
+/** Build the hidden view, @p view_w square with the graph in a centred square of
+ *  @p w. The two differ on round panels. @p closed runs each time it closes.
  *  False when out of memory. */
-bool nina_tonight_graph_create(lv_obj_t *parent, int w, void (*closed)(void));
+bool nina_tonight_graph_create(lv_obj_t *parent, int view_w, int w, void (*closed)(void));
 
 /** Open also freezes automatic page changes; close releases them. Needs an
  *  update first. */

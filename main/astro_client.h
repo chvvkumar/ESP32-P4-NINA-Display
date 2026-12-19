@@ -31,9 +31,16 @@ typedef struct {
     bool          have_data;   /* a forecast is held, possibly from earlier */
     uint32_t      fetched_utc; /* when that forecast arrived */
     bool          busy;        /* a download is running */
+    int           credits_left;   /* this month, as last reported; -1 = unknown */
+    uint32_t      credits_utc;    /* when that was */
+    int           credits_spent;  /* by this display since it started */
     uint32_t      generation;  /* changes whenever anything here changes */
     float         lat, lon;    /* location the forecast is for */
 } astro_status_t;
+
+/* Monthly allowance of an Astrospheric Professional account. It refills at
+ * midnight UTC on the first of the month. */
+#define ASTRO_MONTHLY_CREDITS 100000
 
 /* Poll gate: true while the page is on screen. */
 extern _Atomic bool astro_page_active;
