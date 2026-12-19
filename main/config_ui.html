@@ -1102,6 +1102,7 @@
         <button class="tab-btn" data-tab="image-clouds">Cloud Cover</button>
         <button class="tab-btn" data-tab="octoprint">OctoPrint</button>
         <button class="tab-btn" data-tab="adsb">ADS-B</button>
+        <button class="tab-btn" data-tab="astro">Astrospheric</button>
       </div>
       <div class="tab-group" data-section="device">
         <button class="tab-btn" data-tab="display">Display</button>
@@ -1160,6 +1161,7 @@
     <div id="tab-image-radar" class="tab-panel"></div>
     <div id="tab-image-clouds" class="tab-panel"></div>
     <div id="tab-adsb" class="tab-panel"></div>
+    <div id="tab-astro" class="tab-panel"></div>
 
     <!-- ==================== TAB: OCTOPRINT ==================== -->
     <!-- Markup extracted to main/fragment_octoprint.html; lazily fetched by
@@ -1470,6 +1472,7 @@
       {id:27,label:'Weather Radar',  category:'Image',   slug:'image.radar',  arp:'arp_img_radar'},
       {id:28,label:'Cloud Cover',    category:'Image',   slug:'image.clouds', arp:'arp_img_clouds'},
       {id:29,label:'ADS-B',          category:'Dashboards', slug:'adsb',      arp:'arp_adsb'},
+      {id:30,label:'Tonight',        category:'Dashboards', slug:'astro',     arp:'arp_astro'},
       {id:4, label:'System Info',    category:'System',  slug:'sysinfo',      arp:'arp_sysinfo'}
     ];
     /* Page slug -> settings tab that switches the page on/off. Pages absent
@@ -1477,7 +1480,7 @@
     var SLUG_TAB={'nina.1':'nodes','nina.2':'nodes','nina.3':'nodes',allsky:'allsky',spotify:'spotify',
       json:'json',ha:'ha',octoprint:'octoprint','image.goes':'image-goes','image.moon':'image-moon',
       'image.solar':'image-solar','image.custom':'image-custom','image.radar':'image-radar','image.clouds':'image-clouds',
-      adsb:'adsb'};
+      adsb:'adsb',astro:'astro'};
     /* Cycle order: stop ids of ticked rotation rows, first to last. */
     var _arpOrder=[];
 
@@ -1818,7 +1821,7 @@
        so the initial switchTab() call at boot -- which shows whichever tab
        was last active -- transparently fetches that tab's fragment first; no
        separate boot-time special case is needed for the default tab. */
-    const TAB_ORDER=['nodes','allsky','json','ha','clock','spotify','image-goes','image-moon','image-solar','image-custom','image-radar','image-clouds','octoprint','adsb','display','behavior','voice-clips','system','logs','backup','api'];
+    const TAB_ORDER=['nodes','allsky','json','ha','clock','spotify','image-goes','image-moon','image-solar','image-custom','image-radar','image-clouds','octoprint','adsb','astro','display','behavior','voice-clips','system','logs','backup','api'];
     const LAZY_TABS=new Set(TAB_ORDER);
     const loadedTabs=new Set(TAB_ORDER.filter(n=>!LAZY_TABS.has(n)));
 
@@ -2004,7 +2007,7 @@
        highlights and row 2 shows the matching tab group. _lastUsedTab remembers
        the tab last visited in each section (in-memory) so a section click lands
        on a sensible default; switchTab() keeps it seeded as tabs activate. */
-    const TAB_GROUP = { nodes:'pages', allsky:'pages', json:'pages', ha:'pages', clock:'pages', spotify:'pages', 'image-goes':'pages', 'image-moon':'pages', 'image-solar':'pages', 'image-custom':'pages', 'image-radar':'pages', 'image-clouds':'pages', octoprint:'pages', adsb:'pages', display:'device', behavior:'device', 'voice-clips':'device', system:'device', logs:'tools', backup:'tools', api:'tools' };
+    const TAB_GROUP = { nodes:'pages', allsky:'pages', json:'pages', ha:'pages', clock:'pages', spotify:'pages', 'image-goes':'pages', 'image-moon':'pages', 'image-solar':'pages', 'image-custom':'pages', 'image-radar':'pages', 'image-clouds':'pages', octoprint:'pages', adsb:'pages', astro:'pages', display:'device', behavior:'device', 'voice-clips':'device', system:'device', logs:'tools', backup:'tools', api:'tools' };
     var _lastUsedTab={};
     function highlightGroup(name){
       var sec=TAB_GROUP[name];
@@ -2659,6 +2662,12 @@
       data.octoprint_overlay_visible=!!$('octoOverlayVisible').checked;
     }
 
+    function collectTab_astro(data){
+      data.astro_enabled=!!$('astro_enabled').checked;
+      data.astro_api_key=$('astro_api_key').value.trim();
+      data.astro_refresh_h=parseInt($('astro_refresh_h').value,10)||6;
+    }
+
     function collectTab_adsb(data){
       /* flights_enabled is a real bool SETTINGS_TABLE row, so send a JSON bool. */
       data.flights_enabled=!!$('flights_enabled').checked;
@@ -2860,6 +2869,7 @@
       'image-clouds': collectTab_image_clouds,
       octoprint: collectTab_octoprint,
       adsb: collectTab_adsb,
+      astro: collectTab_astro,
       display: collectTab_display,
       behavior: collectTab_behavior,
       'voice-clips': collectTab_voice_clips,
@@ -3299,6 +3309,17 @@
       if($('octoOverlayVisible')) $('octoOverlayVisible').checked=data.octoprint_overlay_visible!=null?!!data.octoprint_overlay_visible:true;
     }
 
+    function populateTab_astro(data){
+      if($('astro_enabled')) $('astro_enabled').checked=!!data.astro_enabled;
+      if($('astro_api_key')) $('astro_api_key').value=data.astro_api_key||'';
+      if($('astro_refresh_h')){
+        /* A value set through the API may not be in the list: show it anyway. */
+        var ar=String(data.astro_refresh_h||6),as=$('astro_refresh_h');
+        if(!as.querySelector('option[value="'+ar+'"]')) as.add(new Option('Every '+ar+' hours',ar));
+        as.value=ar;
+      }
+    }
+
     function populateTab_adsb(data){
       if($('flights_enabled')) $('flights_enabled').checked=!!data.flights_enabled;
       if($('flights_url')) $('flights_url').value=data.flights_url||'';
@@ -3545,6 +3566,7 @@
       'image-clouds': populateTab_image_clouds,
       octoprint: populateTab_octoprint,
       adsb: populateTab_adsb,
+      astro: populateTab_astro,
       display: populateTab_display,
       behavior: populateTab_behavior,
       /* Voice Clips has no config fields; its "populate" just (re)builds the

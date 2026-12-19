@@ -24,6 +24,7 @@
 #include "nina_ha.h"
 #include "nina_octoprint.h"
 #include "nina_adsb.h"
+#include "nina_tonight.h"
 #include "nina_spotify.h"
 #include "nina_clock.h"
 #include "page_registry.h"
@@ -136,6 +137,9 @@ static const page_ops_t s_octoprint_page_ops = {
  * bookkeeping slot; every dispatcher reads the ops instead. */
 static lv_obj_t *adsb_obj = NULL;
 static lv_obj_t *adsb_page_created = NULL;  /* NULL until the feature is first enabled */
+/* Tonight page, at PAGE_IDX_ASTRO; same lifecycle as the ADS-B page. */
+static lv_obj_t *astro_obj = NULL;
+static lv_obj_t *astro_page_created = NULL;
 
 /* Spotify page — always at PAGE_IDX_SPOTIFY (1), excluded from indicators */
 lv_obj_t *spotify_obj = NULL;
@@ -358,7 +362,8 @@ lv_obj_t *create_value_label(lv_obj_t *parent) {
  *   PAGE_IDX_HA            (10)                 = Home Assistant page
  *   PAGE_IDX_OCTOPRINT     (11)                 = OctoPrint 3D Printer page
  *   PAGE_IDX_ADSB          (12)                 = ADS-B aircraft page
- *   PAGE_IDX_SUMMARY       (13)                 = summary page
+ *   PAGE_IDX_ASTRO         (13)                 = Tonight page
+ *   PAGE_IDX_SUMMARY       (14)                 = summary page
  *   NINA_PAGE_OFFSET .. NINA_PAGE_OFFSET+pc-1   = NINA instance pages  (pages[idx - NINA_PAGE_OFFSET])
  *   SETTINGS_PAGE_IDX(pc)                       = settings page
  *   SYSINFO_PAGE_IDX(pc)                        = sysinfo page
@@ -386,6 +391,7 @@ static page_ref_t page_idx_to_ref_id(int idx) {
     if (idx == PAGE_IDX_HA) return PAGE_REF_HA;
     if (idx == PAGE_IDX_OCTOPRINT) return PAGE_REF_OCTOPRINT;
     if (idx == PAGE_IDX_ADSB) return PAGE_REF_ADSB;
+    if (idx == PAGE_IDX_ASTRO) return PAGE_REF_ASTRO;
     if (PAGE_IDX_IS_IMAGE(idx)) return s_img_ref[PAGE_IDX_TO_IMG_SRC(idx)];
     if (idx == SYSINFO_PAGE_IDX(page_count)) return PAGE_REF_SYSINFO;
     return PAGE_REF_ID_MAX;
@@ -678,6 +684,7 @@ void nina_dashboard_apply_theme(int theme_index) {
     ops_apply_theme(PAGE_IDX_HA);
     ops_apply_theme(PAGE_IDX_OCTOPRINT);
     ops_apply_theme(PAGE_IDX_ADSB);
+    ops_apply_theme(PAGE_IDX_ASTRO);
     ops_apply_theme(PAGE_IDX_SPOTIFY);
     ops_apply_theme(PAGE_IDX_CLOCK);
     for (int s = 0; s < IMG_SRC_COUNT; s++) ops_apply_theme(PAGE_IDX_IMG_GOES + s);
@@ -1687,6 +1694,8 @@ void create_nina_dashboard(lv_obj_t *parent, int instance_count) {
     octoprint_obj = NULL;
     adsb_page_created = NULL;
     adsb_obj = NULL;
+    astro_page_created = NULL;
+    astro_obj = NULL;
     spotify_page_created = NULL;
     spotify_obj = NULL;
     memset(img_created, 0, sizeof(img_created));
@@ -1753,6 +1762,11 @@ void create_nina_dashboard(lv_obj_t *parent, int instance_count) {
     page_registry_set_ops(PAGE_REF_ADSB, nina_adsb_page_ops());
     optional_page_set_enabled(nina_adsb_page_ops(), &adsb_page_created,
                               &adsb_obj, PAGE_IDX_ADSB, cfg->flights_enabled);
+
+    /* Tonight page — PAGE_IDX_ASTRO */
+    page_registry_set_ops(PAGE_REF_ASTRO, nina_tonight_page_ops());
+    optional_page_set_enabled(nina_tonight_page_ops(), &astro_page_created,
+                              &astro_obj, PAGE_IDX_ASTRO, cfg->astro_enabled);
 
     /* Spotify page — PAGE_IDX_SPOTIFY */
     page_registry_set_ops(PAGE_REF_SPOTIFY, &s_spotify_page_ops);
@@ -2019,6 +2033,11 @@ void nina_dashboard_set_octoprint_enabled(bool enabled) {
 
 bool nina_dashboard_is_adsb_page(void) {
     return active_page == PAGE_IDX_ADSB && get_page_obj(PAGE_IDX_ADSB) != NULL;
+}
+
+void nina_dashboard_set_astro_enabled(bool enabled) {
+    optional_page_set_enabled(nina_tonight_page_ops(), &astro_page_created,
+                              &astro_obj, PAGE_IDX_ASTRO, enabled);
 }
 
 void nina_dashboard_set_adsb_enabled(bool enabled) {

@@ -46,6 +46,7 @@ extern "C" {
  *  27  ARP_IDX_RADAR      -> the Weather Radar page   (== PAGE_REF_RADAR)
  *  28  ARP_IDX_CLOUDS     -> the Clouds page          (== PAGE_REF_CLOUDS)
  *  29  ARP_IDX_ADSB       -> the ADS-B page           (== PAGE_REF_ADSB)
+ *  30  ARP_IDX_ASTRO      -> the Tonight page         (== PAGE_REF_ASTRO)
  * Use ARP_STOP_IS_VALID() for validation, never `< ARP_IDX_MAX` alone.
  */
 #define ARP_IDX_SUMMARY     0
@@ -67,10 +68,12 @@ extern "C" {
 #define ARP_IDX_RADAR      27   /* == PAGE_REF_RADAR (frozen registry id) */
 #define ARP_IDX_CLOUDS     28   /* == PAGE_REF_CLOUDS (frozen registry id) */
 #define ARP_IDX_ADSB       29   /* == PAGE_REF_ADSB (frozen registry id) */
+#define ARP_IDX_ASTRO      30   /* == PAGE_REF_ASTRO (frozen registry id) */
 /* True if @p b names a valid slideshow stop. */
 #define ARP_STOP_IS_VALID(b) ((b) < ARP_IDX_MAX || (b) == ARP_IDX_JSON || (b) == ARP_IDX_HA || \
                               (b) == ARP_IDX_OCTOPRINT || (b) == ARP_IDX_RADAR || \
-                              (b) == ARP_IDX_CLOUDS || (b) == ARP_IDX_ADSB)
+                              (b) == ARP_IDX_CLOUDS || (b) == ARP_IDX_ADSB || \
+                              (b) == ARP_IDX_ASTRO)
 #define ARP_ORDER_CAPACITY 24   /* size of the LIVE auto_rotate_order2[] (v63) */
 /* Size of the RETIRED auto_rotate_order2_retired[] that still sits mid-struct at
  * its original offset. Used ONLY by the v63 migration lift in app_config.c.
@@ -85,7 +88,7 @@ extern "C" {
 #define ARP_ORDER_CAPACITY_RETIRED 16
 
 // Current config struct version — bump on every layout change.
-#define APP_CONFIG_VERSION 82
+#define APP_CONFIG_VERSION 84
 
 /* Tiles-config blobs no longer live inside app_config_t (v52 split them out to
  * dedicated NVS string keys "json_tiles"/"ha_tiles"). These bound the value
@@ -617,6 +620,15 @@ typedef struct {
     uint16_t nina_layout_cycle_s[MAX_NINA_INSTANCES];
                                        // v82: seconds each listed layout stays
                                        // on screen, 15..3600 (default 60).
+
+    // Added after v82 (Astrospheric Tonight page) -- must stay at end to preserve NVS binary compatibility
+    bool     astro_enabled;            // v83: show the Tonight page (default false)
+    char     astro_api_key[96];        // v83: Astrospheric Professional API key.
+                                       // SECRET: redacted on GET /api/config.
+
+    // Added after v83 (Astrospheric refresh interval) -- must stay at end to preserve NVS binary compatibility
+    uint8_t  astro_refresh_h;          // v84: hours between forecast downloads, 3..24 (default 6).
+                                       // One a day costs 465 of 100,000 monthly credits, the rest about 110.
 } app_config_t;
 
 /* ── Version 43 config struct — used only for NVS migration to v44 ────── */
@@ -6031,6 +6043,14 @@ _Static_assert(offsetof(app_config_t, nina_layout_list) ==
                    offsetof(app_config_t, radar_palette) +
                        sizeof(((app_config_t *)0)->radar_palette),
                "nina_layout_list must directly follow radar_palette (v82 append rule)");
+_Static_assert(offsetof(app_config_t, astro_enabled) ==
+                   offsetof(app_config_t, nina_layout_cycle_s) +
+                       sizeof(((app_config_t *)0)->nina_layout_cycle_s),
+               "astro_enabled must directly follow nina_layout_cycle_s (v83 append rule)");
+_Static_assert(offsetof(app_config_t, astro_refresh_h) ==
+                   offsetof(app_config_t, astro_api_key) +
+                       sizeof(((app_config_t *)0)->astro_api_key),
+               "astro_refresh_h must directly follow astro_api_key (v84 append rule)");
 
 
 

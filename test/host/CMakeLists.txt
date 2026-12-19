@@ -429,3 +429,23 @@ add_nina_host_test(test_sky_night_math
     SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/test_sky_night_math.c
 )
+
+# ---------------------------------------------------------------------------
+# test_astro_forecast -- Astrospheric v2 response parsing and the Tonight
+# page's night analysis (main/astro_forecast.c).
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_astro_forecast
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_astro_forecast.c
+        ${NINA_REPO_ROOT}/main/astro_forecast.c
+)
+
+# ---------------------------------------------------------------------------
+# test_moon_night -- the Moon's path over one night (main/moon_night.c).
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_moon_night
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_moon_night.c
+        ${NINA_REPO_ROOT}/main/moon_night.c
+        ${NINA_REPO_ROOT}/main/moon_ephemeris.c
+)

@@ -169,6 +169,9 @@ bool nina_dashboard_is_adsb_page(void);
  */
 void nina_dashboard_set_adsb_enabled(bool enabled);
 
+/** Create/show or hide the Tonight page. Caller holds the display lock. */
+void nina_dashboard_set_astro_enabled(bool enabled);
+
 /**
  * @brief Check if the active page is the clock page
  * @return true if the clock page is currently shown
