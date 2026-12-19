@@ -1,0 +1,26 @@
+      <div class="card">
+        <div class="card-title"><span class="card-title-label">Astrospheric</span></div>
+        <div class="toggle-row" style="border-bottom:1px solid rgba(255,255,255,0.06)">
+          <span class="toggle-label">Enable Tonight page</span>
+          <label class="toggle"><input type="checkbox" id="astro_enabled"><span class="toggle-track"></span></label>
+        </div>
+        <div class="field-hint">Shows whether tonight looks good for imaging, the best hours, and the cloud, seeing, wind, dew and Moon forecast.</div>
+        <div class="field">
+          <label class="field-label" for="astro_api_key">API Key</label>
+          <input type="password" class="input" id="astro_api_key" maxlength="95" placeholder="Enter API key" autocomplete="off">
+          <div class="field-hint">Needs an Astrospheric Professional membership. Copy the key from My Profile at <a href="https://www.astrospheric.com/" target="_blank" rel="noopener" style="color:#7eb8da">astrospheric.com</a>. Their terms allow personal projects only.</div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="astro_refresh_h">Forecast Refresh</label>
+          <select class="input" id="astro_refresh_h">
+            <option value="3">Every 3 hours (about 39,000 credits a month)</option>
+            <option value="4">Every 4 hours (about 32,000)</option>
+            <option value="6">Every 6 hours (about 25,000)</option>
+            <option value="8">Every 8 hours (about 22,000)</option>
+            <option value="12">Every 12 hours (about 18,000)</option>
+            <option value="24">Once a day (about 15,000)</option>
+          </select>
+          <div class="field-hint">Astrospheric allows 100,000 credits a month. The figures are for a page that is on screen all the time. One download a day is complete and updates every cloud model; the others are smaller and cheaper. The refresh button on the Tonight page always does a complete one, for 465 credits.</div>
+        </div>
+        <div class="field-hint">The forecast is for the location set on the System tab, and is downloaded only while the page is on screen. Units and time format follow the Clock page.</div>
+      </div>

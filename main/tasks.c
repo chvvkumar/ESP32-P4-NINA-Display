@@ -14,6 +14,7 @@
 #include "ha_client.h"
 #include "octoprint_client.h"
 #include "adsb_client.h"
+#include "astro_client.h"
 #include "telemetry.h"
 #include "spotify_auth.h"
 #include "spotify_client.h"
@@ -419,6 +420,7 @@ void input_task(void *arg) {
                     && !app_config_get()->octoprint_enabled) continue;
                 if (candidate == PAGE_IDX_ADSB && !nina_dashboard_is_adsb_page()
                     && !app_config_get()->flights_enabled) continue;
+                if (candidate == PAGE_IDX_ASTRO && !nina_dashboard_page_is_available(candidate)) continue;
                 if (PAGE_IDX_IS_IMAGE(candidate) && !nina_dashboard_page_is_available(candidate)) continue;
                 new_page = candidate;
                 break;
@@ -1366,6 +1368,9 @@ static void ensure_network_stack(void) {
      * covers both boot and the runtime enable from the web handler. */
     adsb_ensure_task_running();
 
+    /* Astrospheric forecast task; does nothing unless the page is enabled. */
+    astro_client_ensure_running();
+
     /* Anonymous telemetry (pinned to Core 0, networking). The enable check
      * lives inside telemetry_ensure_task_running(), so this one call covers
      * both boot and the runtime enable from the web handler. */
@@ -1781,7 +1786,8 @@ main_loop:
          *   PAGE_IDX_HA            (10)                 = Home Assistant page
          *   PAGE_IDX_OCTOPRINT     (11)                 = OctoPrint 3D Printer page
          *   PAGE_IDX_ADSB          (12)                 = ADS-B aircraft page
-         *   PAGE_IDX_SUMMARY       (13)                 = summary page
+         *   PAGE_IDX_ASTRO         (13)                 = Tonight page (refreshes itself)
+         *   PAGE_IDX_SUMMARY       (14)                 = summary page
          *   NINA_PAGE_OFFSET .. NINA_PAGE_OFFSET+pc-1   = NINA instance pages
          *   SETTINGS_PAGE_IDX(pc)                       = settings page
          *   SYSINFO_PAGE_IDX(pc)                        = sysinfo page
