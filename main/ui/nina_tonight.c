@@ -20,9 +20,8 @@
 #define COLS            16          /* hours drawn; longer nights are cut off */
 #define ROWS            3           /* cloud, seeing, transparency */
 #define TILES           TONIGHT_METRICS
-#define ROW_LABEL_W     128
-#define CELL_H          34
 #define GAP             10
+#define FOOTER_H        (SCREEN_ROUND ? 0 : 18)     /* credit line; round has the cap */
 #define MAIN_PAD        16          /* main_cont's own padding (OUTER_PADDING) */
 
 #define COLOR_GO        0x22c55eu
@@ -31,6 +30,25 @@
 #define COLOR_NO_DATA   0x404040u
 
 #define CLOCK_VALID_UTC 1704067200  /* 2024-01-01; earlier means time not set */
+
+/* Positions and fonts per panel shape. On round panels the body is the square
+ * inscribed in the circle (510 or 564 px). The title and age go in the cap above
+ * it and the button in the cap below. */
+typedef struct {
+    int verdict_y, window_y, detail_y, hours_y, tiles_y;
+    int label_w, cell_h, tile_pad;
+    const lv_font_t *window, *detail, *row, *hour, *tile_name, *tile_value, *tile_note;
+} layout_t;
+
+static const layout_t k_layout = SCREEN_ROUND
+    ? (layout_t){ 0, 56, 94, 126, 246, 84, 26, 10,
+                  &lv_font_montserrat_28, &lv_font_montserrat_20, &lv_font_montserrat_18,
+                  &lv_font_montserrat_16, &lv_font_montserrat_14, &lv_font_montserrat_28,
+                  &lv_font_montserrat_14 }
+    : (layout_t){ 46, 112, 156, 206, 360, 128, 34, 12,
+                  &lv_font_montserrat_32, &lv_font_montserrat_22, &lv_font_montserrat_20,
+                  &lv_font_montserrat_18, NULL, &lv_font_montserrat_32,
+                  &lv_font_montserrat_16 };
 
 typedef struct {
     lv_obj_t *name;
@@ -41,6 +59,7 @@ typedef struct {
 
 static lv_obj_t   *s_root, *s_body, *s_message;
 static lv_obj_t   *s_refresh, *s_refresh_label;
+static lv_obj_t   *s_credits;
 static lv_obj_t   *s_title, *s_age, *s_verdict, *s_window, *s_detail;
 static lv_obj_t   *s_cell[ROWS][COLS], *s_hour[COLS];
 static tile_t      s_tile[TILES];
@@ -107,6 +126,37 @@ static void format_age(char *out, size_t size, uint32_t fetched, time_t now, boo
         snprintf(out, size, "Updated %ld min ago%s", min, tail);
     } else {
         snprintf(out, size, "Updated %ld h ago%s", min / 60, tail);
+    }
+}
+
+/* 12345 -> "12,345" */
+static void format_thousands(char *out, size_t size, int n)
+{
+    if (n < 1000) {
+        snprintf(out, size, "%d", n);
+    } else {
+        snprintf(out, size, "%d,%03d", n / 1000, n % 1000);
+    }
+}
+
+/* The account's use this month when the service reported it, else what this
+ * display spent since it started. */
+static void render_credits(const astro_status_t *st, time_t now)
+{
+    char used[16], total[16];
+    if (st->credits_left >= 0 && st->credits_left <= ASTRO_MONTHLY_CREDITS) {
+        const time_t then = (time_t)st->credits_utc;
+        struct tm a, b;
+        gmtime_r(&then, &a);
+        gmtime_r(&now, &b);
+        const bool same_month = a.tm_mon == b.tm_mon && a.tm_year == b.tm_year;
+        format_thousands(used, sizeof(used),
+                         same_month ? ASTRO_MONTHLY_CREDITS - st->credits_left : 0);
+        format_thousands(total, sizeof(total), ASTRO_MONTHLY_CREDITS);
+        lv_label_set_text_fmt(s_credits, "Credits used: %s / %s", used, total);
+    } else {
+        format_thousands(used, sizeof(used), st->credits_spent);
+        lv_label_set_text_fmt(s_credits, "Credits used: %s since restart", used);
     }
 }
 
@@ -310,6 +360,8 @@ static void render(void)
     }
     lv_label_set_text(s_age, text);
 
+    render_credits(&st, now);
+
     const bool go = n.verdict == ASTRO_VERDICT_GO, no_go = n.verdict == ASTRO_VERDICT_NO_GO;
     lv_label_set_text(s_verdict, go ? "GO" : no_go ? "NO GO" : "MAYBE");
     lv_obj_set_style_text_color(s_verdict,
@@ -349,25 +401,27 @@ static void timer_cb(lv_timer_t *t)
     }
 }
 
-static void create_hours(int w, int top)
+static void create_hours(lv_obj_t *parent, int w)
 {
     static const char *const names[ROWS] = { "Cloud", "Seeing", "Clarity" };
-    const int cell_w = (w - ROW_LABEL_W) / COLS;
+    const int label_w = k_layout.label_w, cell_h = k_layout.cell_h, top = k_layout.hours_y;
+    const int cell_w = (w - label_w) / COLS;
 
     for (int r = 0; r < ROWS; r++) {
-        const int y = top + r * (CELL_H + 4);
-        lv_obj_t *l = text_at(s_body, &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 0, y + 5);
+        const int y = top + r * (cell_h + 4);
+        lv_obj_t *l = text_at(parent, k_layout.row, LV_ALIGN_TOP_LEFT, 0,
+                              y + (cell_h - lv_font_get_line_height(k_layout.row)) / 2);
         lv_label_set_text(l, names[r]);
         for (int c = 0; c < COLS; c++) {
-            s_cell[r][c] = plain_box(s_body, cell_w - 3, CELL_H);
-            lv_obj_set_pos(s_cell[r][c], ROW_LABEL_W + c * cell_w, y);
+            s_cell[r][c] = plain_box(parent, cell_w - 3, cell_h);
+            lv_obj_set_pos(s_cell[r][c], label_w + c * cell_w, y);
             lv_obj_set_style_radius(s_cell[r][c], 4, 0);
             lv_obj_set_style_bg_opa(s_cell[r][c], LV_OPA_COVER, 0);
         }
     }
     for (int c = 0; c < COLS; c++) {
-        s_hour[c] = text_at(s_body, &lv_font_montserrat_18, LV_ALIGN_TOP_LEFT,
-                            ROW_LABEL_W + c * cell_w, top + ROWS * (CELL_H + 4));
+        s_hour[c] = text_at(parent, k_layout.hour, LV_ALIGN_TOP_LEFT,
+                            label_w + c * cell_w, top + ROWS * (cell_h + 4));
         lv_obj_set_width(s_hour[c], cell_w - 3);
         lv_obj_set_style_text_align(s_hour[c], LV_TEXT_ALIGN_CENTER, 0);
     }
@@ -390,28 +444,38 @@ static void tile_cb(lv_event_t *e)
     nina_tonight_graph_open((tonight_metric_t)(intptr_t)lv_event_get_user_data(e));
 }
 
-static void create_tiles(int w, int top)
+static void create_tiles(lv_obj_t *parent, int w)
 {
     static const char *const names[TILES] = {
         "CLOUD", "SEEING", "TRANSPARENCY", "WIND", "LOW TEMP", "MOON"
     };
     const int tile_w = (w - 2 * GAP) / 3;
-    const int tile_h = (w - top - GAP) / 2;
+    const int top = k_layout.tiles_y;
+    const int tile_h = (w - top - GAP - FOOTER_H) / 2;
 
     for (int i = 0; i < TILES; i++) {
-        lv_obj_t *box = create_bento_box(s_body);
+        lv_obj_t *box = create_bento_box(parent);
         lv_obj_set_size(box, tile_w, tile_h);
         lv_obj_set_pos(box, (i % 3) * (tile_w + GAP), top + (i / 3) * (tile_h + GAP));
-        lv_obj_set_style_pad_all(box, 12, 0);
+        lv_obj_set_style_pad_all(box, k_layout.tile_pad, 0);
         lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_event_cb(box, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         s_tile[i].name = create_small_label(box, names[i]);
+        if (k_layout.tile_name) {
+            lv_obj_set_style_text_font(s_tile[i].name, k_layout.tile_name, 0);
+        }
         lv_obj_align(s_tile[i].name, LV_ALIGN_TOP_LEFT, 0, 0);
-        s_tile[i].value = text_at(box, &lv_font_montserrat_32, LV_ALIGN_LEFT_MID, 0, 0);
-        s_tile[i].note = text_at(box, &lv_font_montserrat_16, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+        s_tile[i].value = text_at(box, k_layout.tile_value, LV_ALIGN_LEFT_MID, 0, 0);
+        s_tile[i].note = text_at(box, k_layout.tile_note, LV_ALIGN_BOTTOM_LEFT, 0, 0);
         s_tile[i].arrow = text_at(box, &lv_font_montserrat_18, LV_ALIGN_TOP_RIGHT, 0, 0);
         lv_label_set_text(s_tile[i].arrow, LV_SYMBOL_RIGHT);
     }
+}
+
+void nina_tonight_place_round_button(lv_obj_t *btn)
+{
+    lv_obj_set_size(btn, 108, 52);
+    lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, 0, -(ui_page_inset() - 10 - 52));
 }
 
 /* Each press costs credits, so one right after a download does nothing. */
@@ -430,8 +494,12 @@ static void create_refresh_button(void)
 {
     s_refresh = lv_button_create(s_root);
     lv_obj_remove_style_all(s_refresh);
-    lv_obj_set_size(s_refresh, 84, 60);
-    lv_obj_align(s_refresh, LV_ALIGN_TOP_RIGHT, 0, 42);
+    if (SCREEN_ROUND) {
+        nina_tonight_place_round_button(s_refresh);
+    } else {
+        lv_obj_set_size(s_refresh, 84, 60);
+        lv_obj_align(s_refresh, LV_ALIGN_TOP_RIGHT, 0, 42);
+    }
     lv_obj_set_style_radius(s_refresh, 14, 0);
     lv_obj_set_style_bg_opa(s_refresh, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(s_refresh, refresh_cb, LV_EVENT_CLICKED, NULL);
@@ -448,27 +516,42 @@ static lv_obj_t *tonight_create(lv_obj_t *parent)
             return NULL;
         }
     }
-    /* Square panels use all of main_cont; round ones need a larger inset. */
+    /* Square panels use all of main_cont. Round ones use the whole panel, with
+     * the body in the inscribed square. */
     const int inset = ui_page_inset() > MAIN_PAD ? ui_page_inset() : MAIN_PAD;
     const int w = screen_size() - 2 * inset;
+    const int root_w = SCREEN_ROUND ? screen_size() : w;
 
-    s_root = plain_box(parent, w, w);
+    s_root = plain_box(parent, root_w, root_w);
     lv_obj_center(s_root);
 
     s_message = text_at(s_root, &lv_font_montserrat_28, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_text_align(s_message, LV_TEXT_ALIGN_CENTER, 0);
 
-    s_body = plain_box(s_root, w, w);
-    s_title = text_at(s_body, &lv_font_montserrat_24, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_body = plain_box(s_root, root_w, root_w);
+    lv_obj_t *inner = s_body;
+    if (SCREEN_ROUND) {
+        inner = plain_box(s_body, w, w);
+        lv_obj_center(inner);
+        s_title = text_at(s_body, &lv_font_montserrat_24, LV_ALIGN_TOP_MID, 0, inset - 69);
+        s_age = text_at(s_body, &lv_font_montserrat_18, LV_ALIGN_TOP_MID, 0, inset - 37);
+    } else {
+        s_title = text_at(s_body, &lv_font_montserrat_24, LV_ALIGN_TOP_LEFT, 0, 0);
+        s_age = text_at(s_body, &lv_font_montserrat_20, LV_ALIGN_TOP_RIGHT, 0, 2);
+    }
     lv_label_set_text(s_title, "TONIGHT");
-    s_age = text_at(s_body, &lv_font_montserrat_20, LV_ALIGN_TOP_RIGHT, 0, 2);
-    s_verdict = text_at(s_body, &lv_font_montserrat_48, LV_ALIGN_TOP_LEFT, 0, 46);
-    s_window = text_at(s_body, &lv_font_montserrat_32, LV_ALIGN_TOP_LEFT, 0, 112);
-    s_detail = text_at(s_body, &lv_font_montserrat_22, LV_ALIGN_TOP_LEFT, 0, 156);
-    create_hours(w, 206);
-    create_tiles(w, 360);
+    if (SCREEN_ROUND) {     /* below the refresh button */
+        s_credits = text_at(s_body, &lv_font_montserrat_12, LV_ALIGN_BOTTOM_MID, 0, -(inset - 82));
+    } else {
+        s_credits = text_at(s_body, &lv_font_montserrat_14, LV_ALIGN_BOTTOM_RIGHT, 0, 2);
+    }
+    s_verdict = text_at(inner, &lv_font_montserrat_48, LV_ALIGN_TOP_LEFT, 0, k_layout.verdict_y);
+    s_window = text_at(inner, k_layout.window, LV_ALIGN_TOP_LEFT, 0, k_layout.window_y);
+    s_detail = text_at(inner, k_layout.detail, LV_ALIGN_TOP_LEFT, 0, k_layout.detail_y);
+    create_hours(inner, w);
+    create_tiles(inner, w);
     create_refresh_button();
-    if (!nina_tonight_graph_create(s_root, w, graph_closed_cb)) {
+    if (!nina_tonight_graph_create(s_root, root_w, w, graph_closed_cb)) {
         lv_obj_delete(s_root);
         s_root = NULL;
         return NULL;
@@ -504,6 +587,7 @@ static void tonight_apply_theme(void)
     recolor_labels(s_root);
     ui_set_theme_text_color(s_title, UI_THEME_COLOR(label_color));
     ui_set_theme_text_color(s_age, UI_THEME_COLOR(label_color));
+    ui_set_theme_text_color(s_credits, UI_THEME_COLOR(label_color));
     nina_tonight_graph_apply_theme();
     if (current_theme) {
         lv_obj_set_style_bg_color(s_refresh, lv_color_hex(current_theme->bento_border), 0);

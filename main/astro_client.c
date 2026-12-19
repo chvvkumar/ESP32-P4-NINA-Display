@@ -183,6 +183,17 @@ static bool fetch_forecast(bool full)
     if (config_gen != s_config_gen) {
         return true;
     }
+    const uint32_t now = (uint32_t)time(NULL);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (credits >= 0) {
+        s_status.credits_left = credits;
+        s_status.credits_utc  = now;
+    }
+    if (cost > 0) {
+        s_status.credits_spent += cost;
+    }
+    xSemaphoreGive(s_mutex);
+
     if (result != ASTRO_PARSE_OK) {
         ESP_LOGW(TAG, "No usable forecast (result %d, %s, cost %d)", (int)result,
                  full ? "full" : "small", cost);
@@ -199,7 +210,6 @@ static bool fetch_forecast(bool full)
 
     ESP_LOGI(TAG, "%s forecast: %d hours, cost %d, %d credits left", full ? "Full" : "Small",
              s_scratch->count, cost, credits);
-    const uint32_t now = (uint32_t)time(NULL);
     if (full) {
         s_models_utc = now;
         s_models_gen = config_gen;
@@ -221,6 +231,7 @@ static bool fetch_forecast(bool full)
         saved->place       = place_id(lat, lon);
         saved->fetched_utc = now;
         saved->models_utc  = s_models_utc;
+        saved->credits_left = credits;
         saved->forecast    = *s_scratch;
         astro_store_save(saved);
         heap_caps_free(saved);
@@ -254,6 +265,8 @@ static void restore_forecast(void)
         s_status.state       = ASTRO_STATE_OK;
         s_status.have_data   = true;
         s_status.fetched_utc = saved->fetched_utc;
+        s_status.credits_left = saved->credits_left;
+        s_status.credits_utc  = saved->fetched_utc;
         s_status.lat         = lat;
         s_status.lon         = lon;
         s_status.generation++;
@@ -325,6 +338,7 @@ void astro_client_ensure_running(void)
     }
     if (!s_mutex) {
         s_mutex = xSemaphoreCreateMutex();
+        s_status.credits_left = -1;
     }
     if (!s_forecast) {
         s_forecast = heap_caps_calloc(1, sizeof(*s_forecast), MALLOC_CAP_SPIRAM);

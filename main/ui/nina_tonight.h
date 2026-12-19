@@ -20,5 +20,8 @@ void nina_tonight_format_hour(char *out, size_t size, uint32_t utc);
 /** Raw colour to screen colour: red night, then the brightness setting. */
 lv_color_t nina_tonight_color(uint32_t rgb);
 
+/** Size a button and put it in the cap below the body of a round panel. */
+void nina_tonight_place_round_button(lv_obj_t *btn);
+
 /** Repaint after a unit or time format change. */
 void nina_tonight_config_changed(void);

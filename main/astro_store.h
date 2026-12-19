@@ -18,6 +18,7 @@ typedef struct {
     uint32_t         place;         /* identifies the location, not the location itself */
     uint32_t         fetched_utc;   /* latest download */
     uint32_t         models_utc;    /* latest full download */
+    int32_t          credits_left;  /* as of fetched_utc; -1 = unknown */
     astro_forecast_t forecast;
 } astro_saved_t;
 
