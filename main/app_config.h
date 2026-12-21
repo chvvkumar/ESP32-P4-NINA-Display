@@ -46,7 +46,7 @@ extern "C" {
  *  27  ARP_IDX_RADAR      -> the Weather Radar page   (== PAGE_REF_RADAR)
  *  28  ARP_IDX_CLOUDS     -> the Clouds page          (== PAGE_REF_CLOUDS)
  *  29  ARP_IDX_ADSB       -> the ADS-B page           (== PAGE_REF_ADSB)
- *  30  ARP_IDX_ASTRO      -> the Tonight page         (== PAGE_REF_ASTRO)
+ *  30  ARP_IDX_ASTRO      -> the Astrospheric page    (== PAGE_REF_ASTRO)
  * Use ARP_STOP_IS_VALID() for validation, never `< ARP_IDX_MAX` alone.
  */
 #define ARP_IDX_SUMMARY     0
@@ -88,7 +88,7 @@ extern "C" {
 #define ARP_ORDER_CAPACITY_RETIRED 16
 
 // Current config struct version — bump on every layout change.
-#define APP_CONFIG_VERSION 84
+#define APP_CONFIG_VERSION 83
 
 /* Tiles-config blobs no longer live inside app_config_t (v52 split them out to
  * dedicated NVS string keys "json_tiles"/"ha_tiles"). These bound the value
@@ -621,13 +621,11 @@ typedef struct {
                                        // v82: seconds each listed layout stays
                                        // on screen, 15..3600 (default 60).
 
-    // Added after v82 (Astrospheric Tonight page) -- must stay at end to preserve NVS binary compatibility
-    bool     astro_enabled;            // v83: show the Tonight page (default false)
+    // Added after v82 (Astrospheric page) -- must stay at end to preserve NVS binary compatibility
+    bool     astro_enabled;            // v83: show the Astrospheric page (default false)
     char     astro_api_key[96];        // v83: Astrospheric Professional API key.
                                        // SECRET: redacted on GET /api/config.
-
-    // Added after v83 (Astrospheric refresh interval) -- must stay at end to preserve NVS binary compatibility
-    uint8_t  astro_refresh_h;          // v84: hours between forecast downloads, 3..24 (default 6).
+    uint8_t  astro_refresh_h;          // v83: hours between forecast downloads, 3..24 (default 6).
                                        // One a day costs 465 of 100,000 monthly credits, the rest about 110.
 } app_config_t;
 
@@ -6050,7 +6048,7 @@ _Static_assert(offsetof(app_config_t, astro_enabled) ==
 _Static_assert(offsetof(app_config_t, astro_refresh_h) ==
                    offsetof(app_config_t, astro_api_key) +
                        sizeof(((app_config_t *)0)->astro_api_key),
-               "astro_refresh_h must directly follow astro_api_key (v84 append rule)");
+               "astro_refresh_h must directly follow astro_api_key (v83 append rule)");
 
 
 

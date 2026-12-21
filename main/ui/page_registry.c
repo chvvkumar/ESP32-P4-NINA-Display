@@ -68,7 +68,7 @@ static const page_ref_entry_t s_pages[] = {
     /* id 27 */ { PAGE_REF_RADAR,     "image.radar",  "Weather Radar",  PAGE_REF_KIND_IMAGE_SOURCE, PAGE_REF_RADAR,      true, "Image", PAGE_IDX_IMG_RADAR  },
     /* id 28 */ { PAGE_REF_CLOUDS,    "image.clouds", "Cloud Cover",       PAGE_REF_KIND_IMAGE_SOURCE, PAGE_REF_CLOUDS,     true, "Image", PAGE_IDX_IMG_CLOUDS },
     /* id 29 */ { PAGE_REF_ADSB,             "adsb",                   "ADS-B",            PAGE_REF_KIND_PAGE,         PAGE_REF_ADSB,         true,  "Dashboards", PAGE_IDX_ADSB                          },
-    /* id 30 */ { PAGE_REF_ASTRO,            "astro",                  "Tonight",          PAGE_REF_KIND_PAGE,         PAGE_REF_ASTRO,        true,  "Dashboards", PAGE_IDX_ASTRO                         },
+    /* id 30 */ { PAGE_REF_ASTRO,            "astro",                  "Astrospheric",     PAGE_REF_KIND_PAGE,         PAGE_REF_ASTRO,        true,  "Dashboards", PAGE_IDX_ASTRO                         },
 };
 
 int page_ref_count(void)
