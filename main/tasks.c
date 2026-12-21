@@ -1473,6 +1473,12 @@ void data_update_task(void *arg) {
         demo_active = true;
         demo_data_start(instances, allsky_task_handle ? NULL : &allsky_data, 3);
 
+        /* The Astrospheric page's canned demo forecast is published by its own
+         * task (no network use in demo mode). A demo boot skips the network
+         * stack below, so start that one task here or the page stays on
+         * "Getting the forecast..." until demo is turned off. Idempotent. */
+        astro_client_ensure_running();
+
         goto main_loop;
     }
 

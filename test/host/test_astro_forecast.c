@@ -207,6 +207,20 @@ int main(void)
     check_int("stale: verdict", night.verdict, ASTRO_VERDICT_NO_DATA);
     check_int("stale: no night", night.night_start, -1);
 
+    /* The canned forecast the Tonight page shows in demo mode. Only 82 of the
+     * fixture's entries carry the variables the parser needs. */
+    {
+        static char demo[64 * 1024];
+        FILE *f = fopen(NINA_DEMO_JSON, "rb");
+        size_t n = f ? fread(demo, 1, sizeof(demo) - 1, f) : 0;
+        if (f) fclose(f);
+        demo[n] = '\0';
+        check_int("demo: file read", n > 0, 1);
+        check_int("demo: parses", parse(demo), ASTRO_PARSE_OK);
+        check_int("demo: hours", fc.count, 82);
+        check_int("demo: first hour", fc.hours[0].utc, astro_parse_utc("2026-12-20T21:00:00Z"));
+    }
+
     printf("\n%s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);
     return fails == 0 ? 0 : 1;
 }

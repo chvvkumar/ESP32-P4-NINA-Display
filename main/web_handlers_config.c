@@ -747,6 +747,17 @@ static const backup_field_t s_backup_fields[] = {
     {"clock_layout",              "Clock Layout",           "Weather", false, false},
     {"astro_enabled",             "Astrospheric Page",      "Astrospheric", false, false},
     {"astro_refresh_h",           "Forecast Refresh (h)",   "Astrospheric", false, false},
+    {"astro_slow_below",          "Slow Down Below (credits)", "Astrospheric", false, false},
+    {"astro_stop_below",          "Stop Automatic Downloads Below (credits)", "Astrospheric", false, false},
+    {"astro_layout",              "Astrospheric Layout",    "Astrospheric", false, false},   /* v84 */
+    {"astro_lim_cloud_good",      "Cloud Good Up To (%)",   "Astrospheric", false, false},
+    {"astro_lim_cloud_fair",      "Cloud Fair Up To (%)",   "Astrospheric", false, false},
+    {"astro_lim_seeing_good",     "Seeing Good From (tenths)", "Astrospheric", false, false},
+    {"astro_lim_seeing_fair",     "Seeing Fair From (tenths)", "Astrospheric", false, false},
+    {"astro_lim_transp_good",     "Transparency Good Up To", "Astrospheric", false, false},
+    {"astro_lim_transp_fair",     "Transparency Fair Up To", "Astrospheric", false, false},
+    {"astro_lim_wind_good",       "Wind Good Below (mph)",  "Astrospheric", false, false},
+    {"astro_lim_wind_fair",       "Wind Fair Below (mph)",  "Astrospheric", false, false},
 
     /* Idle Override */
     {"idle_page_override_enabled","Idle Override Enabled",  "Behavior", false, false},

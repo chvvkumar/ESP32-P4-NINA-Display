@@ -14,7 +14,7 @@ static const char *TAG = "astro_store";
 
 /* Shares the small littlefs partition that the crash log mounts at boot. */
 #define STORE_PATH   CRASH_LOG_MOUNT_POINT "/astro.bin"
-#define STORE_MAGIC  0x41535431u            /* "AST1": change with the layout */
+#define STORE_MAGIC  0x41535432u            /* "AST2": change with the layout */
 #define STORE_STACK  6144
 
 typedef struct {
@@ -39,7 +39,7 @@ static bool read_file(astro_saved_t *data)
     const bool ok = fread(&h, sizeof(h), 1, f) == 1 &&
                     h.magic == STORE_MAGIC && h.size == sizeof(*data) &&
                     fread(data, sizeof(*data), 1, f) == 1 &&
-                    data->forecast.count > 0 && data->forecast.count <= ASTRO_MAX_HOURS;
+                    data->forecast.count >= 0 && data->forecast.count <= ASTRO_MAX_HOURS;
     fclose(f);
     return ok;
 }

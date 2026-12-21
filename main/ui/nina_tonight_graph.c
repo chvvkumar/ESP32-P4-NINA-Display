@@ -80,7 +80,6 @@ typedef struct {
     uint32_t key_color[KEYS];
     lv_opa_t key_opa[KEYS];
     uint32_t now;                   /* marker; 0 = none */
-    moon_night_t moon;
 } graph_t;
 
 static lv_obj_t *s_view, *s_title, *s_headline, *s_detail, *s_value[2];
@@ -94,6 +93,7 @@ static graph_t  *g;                 /* PSRAM */
 static tonight_metric_t s_metric;
 static const astro_forecast_t *s_fc;    /* owned by the page; NULL = no data */
 static astro_night_t s_night;
+static const moon_night_t *s_moon;      /* owned by the page; NULL = no data */
 static float     s_lat, s_lon;
 static uint32_t  s_now;
 
@@ -581,10 +581,9 @@ static void load_hours(void)
 static void load_moon(void)
 {
     char text[96], t1[16], t2[16];
-    moon_night_t *m = &g->moon;
+    const moon_night_t *m = s_moon;     /* the page computed it with dark_limit() */
     const uint32_t mid = s_fc->hours[s_night.night_start].utc + (uint32_t)s_night.night_count * 1800u;
-    moon_night_compute(mid, s_lat, s_lon, dark_limit(), m);
-    if (m->count == 0) {
+    if (!m || m->count == 0) {
         return;
     }
 
@@ -874,11 +873,23 @@ void nina_tonight_graph_close(void)
     }
 }
 
+void nina_tonight_graph_destroy(void)
+{
+    nina_tonight_graph_close();
+    if (s_view) {
+        lv_obj_delete(s_view);
+        s_view = NULL;
+    }
+    s_fc = NULL;
+    s_moon = NULL;
+}
+
 void nina_tonight_graph_update(const astro_forecast_t *fc, const astro_night_t *night,
-                               float lat, float lon, uint32_t now)
+                               const moon_night_t *moon, float lat, float lon, uint32_t now)
 {
     s_fc = fc;
     s_night = *night;
+    s_moon = moon;
     s_lat = lat;
     s_lon = lon;
     s_now = now;

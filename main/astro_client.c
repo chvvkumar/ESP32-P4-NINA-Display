@@ -28,6 +28,13 @@ static const char *TAG = "astro";
 #define ASTRO_RETRY_MAX_MS   (60 * 60 * 1000)
 #define CLOCK_VALID_UTC      1704067200     /* 2024-01-01; earlier means not set */
 
+/* The canned forecast for demo mode, embedded by main/CMakeLists.txt. */
+extern const char astro_demo_json_start[] asm("_binary_astro_demo_json_start");
+
+#define DEMO_LAT   39.03f           /* the site the canned forecast is for */
+#define DEMO_LON   (-110.32f)
+#define WAKE_MAX_MS (30u * 60u * 1000u)     /* never sleep longer than this in one go */
+
 _Atomic bool astro_page_active = false;
 
 static SemaphoreHandle_t s_mutex;
@@ -51,18 +58,81 @@ static bool     s_restored;
 
 static _Atomic bool s_manual;       /* the user asked for a refresh */
 
-static int64_t refresh_ms(void)
+/* UTC month that credits_spent_month counts. Guarded by s_mutex. */
+static uint32_t s_spent_month_id;
+/* Days since the epoch the demo forecast was last shifted to; 0 = not published.
+ * Written by the poll task, and zeroed by note_config_change() to force a rebuild. */
+static uint32_t s_demo_day;
+static bool     s_was_demo;
+
+/* What the balance does to automatic downloads, from the last balance we know. */
+static astro_guard_t guard_now(uint32_t now_utc)
 {
-    return (int64_t)app_config_get()->astro_refresh_h * 3600 * 1000;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const int left = s_status.credits_left;
+    const uint32_t at = s_status.credits_utc;
+    xSemaphoreGive(s_mutex);
+    const app_config_t *cfg = app_config_get();
+    return astro_guard_eval(left, at, now_utc, cfg->astro_slow_below, cfg->astro_stop_below);
 }
 
-/* Time until the next fetch is due; zero or less means now. */
+/* Start a new month's count when the UTC month changed. s_mutex held. */
+static void roll_month_locked(uint32_t now_utc)
+{
+    const uint32_t id = astro_month_id(now_utc);
+    if (s_spent_month_id != id) {
+        s_spent_month_id = id;
+        s_status.credits_spent_month = 0;
+    }
+}
+
+/* Time until the next automatic fetch is due; zero or less means now. While the
+ * balance is too low for automatic downloads it is the time until the monthly
+ * refill, when the old balance stops counting. */
 static int64_t due_in_ms(void)
 {
+    const uint32_t now_utc = (uint32_t)time(NULL);
+    const uint32_t hours = astro_guard_refresh_h(guard_now(now_utc),
+                                                 app_config_get()->astro_refresh_h);
+    if (hours == 0) {
+        const uint32_t refill = astro_next_refill_utc(now_utc);
+        return refill > now_utc ? (int64_t)(refill - now_utc) * 1000 : 0;
+    }
     if (!s_settled || s_settled_gen != s_config_gen) {
         return 0;
     }
-    return s_settled_ms + refresh_ms() - esp_timer_get_time() / 1000;
+    return s_settled_ms + (int64_t)hours * 3600 * 1000 - esp_timer_get_time() / 1000;
+}
+
+/* Publish when the next automatic download is, and the guard state. Poll task. */
+static void update_schedule(void)
+{
+    const uint32_t now_utc = (uint32_t)time(NULL);
+    if (now_utc < CLOCK_VALID_UTC) {
+        return;
+    }
+    const astro_guard_t guard = guard_now(now_utc);
+    uint32_t next = 0;
+    bool full = false;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const astro_state_t state = s_status.state;
+    xSemaphoreGive(s_mutex);
+    if (!app_config_get()->demo_mode && guard != ASTRO_GUARD_STOPPED &&
+        state != ASTRO_STATE_NO_KEY && state != ASTRO_STATE_NO_LOCATION) {
+        const int64_t wait = due_in_ms();
+        next = now_utc + (wait > 0 ? (uint32_t)(wait / 1000) : 0u);
+        full = s_small_refused || s_models_gen != s_config_gen ||
+               astro_full_due(s_models_utc, next);
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    roll_month_locked(now_utc);
+    if (s_status.guard != guard || s_status.next_due_utc != next || s_status.next_full != full) {
+        s_status.guard = guard;
+        s_status.next_due_utc = next;
+        s_status.next_full = full;
+        s_status.generation++;
+    }
+    xSemaphoreGive(s_mutex);
 }
 
 static void publish_busy(bool busy)
@@ -116,6 +186,40 @@ static char *build_request(const char *key, float lat, float lon, bool full)
     char *body = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return body;
+}
+
+/* Write the forecast we hold, with the credit bookkeeping, to flash. With no
+ * forecast in memory the stored one is kept as it is (its own place and times)
+ * and only the bookkeeping changes. Poll task only. */
+static void save_state(void)
+{
+    astro_saved_t *saved = heap_caps_malloc(sizeof(*saved), MALLOC_CAP_SPIRAM);
+    if (!saved) {
+        return;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const bool have_data = s_status.have_data;
+    xSemaphoreGive(s_mutex);
+    if (have_data || !astro_store_load(saved)) {
+        const app_config_t *cfg = app_config_get();
+        memset(saved, 0, sizeof(*saved));
+        saved->place      = place_id(cfg->weather_lat, cfg->weather_lon);
+        saved->models_utc = s_models_utc;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    if (s_status.have_data) {
+        saved->fetched_utc = s_status.fetched_utc;
+    }
+    saved->credits_left   = s_status.credits_left;
+    saved->credits_utc    = s_status.credits_utc;
+    saved->spent_month_id = s_spent_month_id;
+    saved->spent_month    = s_status.credits_spent_month;
+    if (s_status.have_data) {
+        memcpy(&saved->forecast, s_forecast, sizeof(saved->forecast));
+    }
+    xSemaphoreGive(s_mutex);
+    astro_store_save(saved);
+    heap_caps_free(saved);
 }
 
 /* One fetch. Returns false when it is worth retrying soon. */
@@ -180,25 +284,34 @@ static bool fetch_forecast(bool full)
     const int cost = cJSON_IsNumber(spent) ? spent->valueint : -1;
     cJSON_Delete(root);
 
-    if (config_gen != s_config_gen) {
-        return true;
-    }
+    /* The account was charged whatever happened to the settings meanwhile. */
     const uint32_t now = (uint32_t)time(NULL);
     xSemaphoreTake(s_mutex, portMAX_DELAY);
+    roll_month_locked(now);
     if (credits >= 0) {
         s_status.credits_left = credits;
         s_status.credits_utc  = now;
     }
     if (cost > 0) {
         s_status.credits_spent += cost;
+        s_status.credits_spent_month += cost;
     }
+    s_status.generation++;
     xSemaphoreGive(s_mutex);
+
+    if (config_gen != s_config_gen) {
+        save_state();       /* keeps the new balance beside the stored forecast */
+        return true;
+    }
 
     if (result != ASTRO_PARSE_OK) {
         ESP_LOGW(TAG, "No usable forecast (result %d, %s, cost %d)", (int)result,
                  full ? "full" : "small", cost);
         publish_state(result == ASTRO_PARSE_NO_COVERAGE ? ASTRO_STATE_NO_COVERAGE
                                                         : ASTRO_STATE_ERROR);
+        if (cost > 0 || credits >= 0) {
+            save_state();   /* the call may have been charged; do not lose that */
+        }
         if (!full) {
             s_small_refused = true;
             return false;
@@ -226,16 +339,7 @@ static bool fetch_forecast(bool full)
     s_status.generation++;
     xSemaphoreGive(s_mutex);
 
-    astro_saved_t *saved = heap_caps_malloc(sizeof(*saved), MALLOC_CAP_SPIRAM);
-    if (saved) {
-        saved->place       = place_id(lat, lon);
-        saved->fetched_utc = now;
-        saved->models_utc  = s_models_utc;
-        saved->credits_left = credits;
-        saved->forecast    = *s_scratch;
-        astro_store_save(saved);
-        heap_caps_free(saved);
-    }
+    save_state();
     return true;
 }
 
@@ -250,9 +354,24 @@ static void restore_forecast(void)
     const uint32_t config_gen = s_config_gen;
     const float lat = cfg->weather_lat, lon = cfg->weather_lon;
     const uint32_t now = (uint32_t)time(NULL);
-    if (cfg->astro_api_key[0] != '\0' && astro_store_load(saved) &&
+    const bool loaded = cfg->astro_api_key[0] != '\0' && astro_store_load(saved) &&
+                        config_gen == s_config_gen;
+    if (loaded) {
+        /* The balance and this month's spend belong to the account, not the place. */
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        if (saved->credits_left >= 0 && saved->credits_utc <= now) {
+            s_status.credits_left = saved->credits_left;
+            s_status.credits_utc  = saved->credits_utc;
+        }
+        s_spent_month_id = astro_month_id(now);
+        s_status.credits_spent_month =
+            saved->spent_month_id == s_spent_month_id ? saved->spent_month : 0;
+        s_status.generation++;
+        xSemaphoreGive(s_mutex);
+    }
+    if (loaded && saved->forecast.count > 0 &&
         saved->place == place_id(lat, lon) && saved->fetched_utc <= now &&
-        config_gen == s_config_gen) {
+        saved->fetched_utc != 0 && config_gen == s_config_gen) {
         const uint32_t age_s = now - saved->fetched_utc;
         ESP_LOGI(TAG, "Restored a forecast that is %u min old", (unsigned)(age_s / 60u));
         s_models_utc  = saved->models_utc;
@@ -265,8 +384,6 @@ static void restore_forecast(void)
         s_status.state       = ASTRO_STATE_OK;
         s_status.have_data   = true;
         s_status.fetched_utc = saved->fetched_utc;
-        s_status.credits_left = saved->credits_left;
-        s_status.credits_utc  = saved->fetched_utc;
         s_status.lat         = lat;
         s_status.lon         = lon;
         s_status.generation++;
@@ -275,19 +392,80 @@ static void restore_forecast(void)
     heap_caps_free(saved);
 }
 
-static bool astro_poll_once(void *arg)
+/* Demo mode: parse the canned forecast and move it so its first hour falls on
+ * today's UTC date, at the same hour of the day. Once a day. No fetch, no file. */
+static void demo_publish(uint32_t now_utc)
 {
-    (void)arg;
+    const uint32_t today = now_utc / 86400u;
+    if (s_demo_day == today) {
+        return;
+    }
+    cJSON *root = cJSON_Parse(astro_demo_json_start);
+    const astro_parse_result_t result = astro_forecast_parse(root, s_scratch);
+    cJSON_Delete(root);
+    if (result != ASTRO_PARSE_OK) {
+        ESP_LOGE(TAG, "The demo forecast does not parse (%d)", (int)result);
+        publish_state(ASTRO_STATE_ERROR);
+        return;
+    }
+    const int32_t shift_days = (int32_t)today - (int32_t)(s_scratch->hours[0].utc / 86400u);
+    for (int i = 0; i < s_scratch->count; i++) {
+        s_scratch->hours[i].utc = (uint32_t)((int32_t)s_scratch->hours[i].utc + shift_days * 86400);
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    memcpy(s_forecast, s_scratch, sizeof(*s_forecast));
+    s_status.state        = ASTRO_STATE_OK;
+    s_status.have_data    = true;
+    s_status.demo         = true;
+    s_status.fetched_utc  = now_utc;
+    s_status.credits_left = -1;
+    s_status.credits_utc  = 0;
+    s_status.lat          = DEMO_LAT;
+    s_status.lon          = DEMO_LON;
+    s_status.generation++;
+    xSemaphoreGive(s_mutex);
+    s_demo_day = today;
+    s_was_demo = true;
+    ESP_LOGI(TAG, "Demo forecast shifted by %d days", (int)shift_days);
+}
+
+static bool poll_body(void)
+{
     const time_t now = time(NULL);
     if (now < CLOCK_VALID_UTC) {
         return true;                    /* the saved forecast's age is unknown */
+    }
+    if (app_config_get()->demo_mode) {
+        demo_publish((uint32_t)now);
+        return true;
+    }
+    if (s_was_demo) {
+        /* Back to the real path: forget the canned forecast and read the saved
+         * one again. The on-device Demo tile changes the setting without
+         * note_config_change(), so the status is cleared here too. */
+        s_was_demo    = false;
+        s_demo_day    = 0;
+        s_settled     = false;
+        s_restored    = false;
+        s_models_utc  = 0;              /* nothing to reuse from the canned forecast */
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_status.state     = ASTRO_STATE_LOADING;
+        s_status.have_data = false;
+        s_status.demo      = false;
+        s_status.generation++;
+        xSemaphoreGive(s_mutex);
     }
     if (!s_restored) {
         s_restored = true;
         restore_forecast();
     }
     const bool manual = atomic_exchange(&s_manual, false);
-    if (!manual && due_in_ms() > 0) {
+    /* A missing key or location is reported at once, whatever the schedule or
+     * the guard says: fetch_forecast() publishes it without using the network. */
+    const app_config_t *cfg = app_config_get();
+    const bool unconfigured = cfg->astro_api_key[0] == '\0' ||
+                              (cfg->weather_lat == 0.0f && cfg->weather_lon == 0.0f);
+    if (!manual && !unconfigured && due_in_ms() > 0) {
         return true;
     }
     const uint32_t config_gen = s_config_gen;
@@ -308,10 +486,24 @@ static bool astro_poll_once(void *arg)
     return true;
 }
 
+static bool astro_poll_once(void *arg)
+{
+    (void)arg;
+    const bool ok = poll_body();
+    update_schedule();
+    return ok;
+}
+
 static uint32_t astro_interval_ms(void *arg)
 {
     (void)arg;
+    if (app_config_get()->demo_mode) {
+        return WAKE_MAX_MS;             /* the date check runs on each wake */
+    }
     const int64_t wait = due_in_ms();
+    if (wait > (int64_t)WAKE_MAX_MS) {
+        return WAKE_MAX_MS;
+    }
     return wait > 1000 ? (uint32_t)wait : 1000u;
 }
 
@@ -367,7 +559,8 @@ bool astro_client_get(astro_status_t *st, astro_forecast_t *fc)
 {
     memset(st, 0, sizeof(*st));
     if (!s_task) {
-        return true;        /* not started yet: reads as LOADING */
+        st->credits_left = -1;
+        return true;        /* not started yet: reads as LOADING, balance unknown */
     }
     if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(20)) != pdTRUE) {
         return false;
@@ -389,14 +582,16 @@ void astro_client_note_config_change(void)
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     s_status.state = ASTRO_STATE_LOADING;
     s_status.have_data = false;
+    s_status.demo = false;
     s_status.generation++;
+    s_demo_day = 0;                     /* a demo forecast is rebuilt on the next poll */
     xSemaphoreGive(s_mutex);
     xTaskNotifyGive(s_task);
 }
 
 void astro_client_refresh(void)
 {
-    if (!s_task) {
+    if (!s_task || app_config_get()->demo_mode) {
         return;
     }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
