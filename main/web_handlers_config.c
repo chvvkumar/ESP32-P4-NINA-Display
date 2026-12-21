@@ -745,7 +745,7 @@ static const backup_field_t s_backup_fields[] = {
     {"weather_units",             "Weather Units",          "Weather", false, false},
     {"weather_time_format",       "Time Format",            "Weather", false, false},
     {"clock_layout",              "Clock Layout",           "Weather", false, false},
-    {"astro_enabled",             "Tonight Page Enabled",   "Astrospheric", false, false},
+    {"astro_enabled",             "Astrospheric Page",      "Astrospheric", false, false},
     {"astro_refresh_h",           "Forecast Refresh (h)",   "Astrospheric", false, false},
 
     /* Idle Override */
