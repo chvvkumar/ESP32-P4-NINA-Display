@@ -2,7 +2,7 @@
 
 Standalone CMake project for building and running unit tests against firmware
 source files on a development machine (Linux, macOS, or Windows), without the
-ESP-IDF toolchain. This is separate from `tests/`, which is a Python
+ESP-IDF toolchain. This is separate from `soak/`, which is a Python
 stress/soak harness that drives real devices over the network.
 
 ## Layout
