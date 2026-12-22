@@ -12,17 +12,7 @@
 
 #include "astro_forecast.h"
 #include "lvgl.h"
-
-/** In tile order. */
-typedef enum {
-    TONIGHT_CLOUD = 0,
-    TONIGHT_SEEING,
-    TONIGHT_TRANSPARENCY,
-    TONIGHT_WIND,
-    TONIGHT_TEMP,
-    TONIGHT_MOON,
-    TONIGHT_METRICS,
-} tonight_metric_t;
+#include "tonight_view.h"       /* tonight_metric_t */
 
 /** Build the hidden view, @p view_w square with the graph in a centred square of
  *  @p w. The two differ on round panels. @p closed runs each time it closes.
@@ -35,8 +25,13 @@ void nina_tonight_graph_open(tonight_metric_t metric);
 void nina_tonight_graph_close(void);
 bool nina_tonight_graph_visible(void);
 
-/** Take new data. @p fc must stay valid until the next update or close. */
+/** Delete the view (closing it first). Create may be called again after. */
+void nina_tonight_graph_destroy(void);
+
+/** Take new data. @p fc and @p moon must stay valid until the next update or
+ *  close. @p moon is the night's Moon from moon_night_compute() with the dark
+ *  limit tonight_dark_deg(night), computed once by the page. */
 void nina_tonight_graph_update(const astro_forecast_t *fc, const astro_night_t *night,
-                               float lat, float lon, uint32_t now);
+                               const moon_night_t *moon, float lat, float lon, uint32_t now);
 
 void nina_tonight_graph_apply_theme(void);

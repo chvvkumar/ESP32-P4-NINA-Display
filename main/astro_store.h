@@ -18,8 +18,11 @@ typedef struct {
     uint32_t         place;         /* identifies the location, not the location itself */
     uint32_t         fetched_utc;   /* latest download */
     uint32_t         models_utc;    /* latest full download */
-    int32_t          credits_left;  /* as of fetched_utc; -1 = unknown */
-    astro_forecast_t forecast;
+    int32_t          credits_left;  /* as of credits_utc; -1 = unknown */
+    uint32_t         credits_utc;   /* when that balance was reported */
+    uint32_t         spent_month_id;    /* astro_month_id() of spent_month */
+    int32_t          spent_month;   /* credits this display spent in that month */
+    astro_forecast_t forecast;      /* count 0 when only the bookkeeping is kept */
 } astro_saved_t;
 
 /* False when nothing usable is stored. */

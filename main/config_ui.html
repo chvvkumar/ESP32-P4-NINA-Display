@@ -2067,6 +2067,7 @@
       // status widgets populate instantly instead of waiting for the next poll.
       if(name==='system' && typeof refreshNavMetrics==='function') refreshNavMetrics();
       if(name==='api' && typeof apiInjectHost==='function') apiInjectHost();
+      if(name==='astro') astroStatusTick();
       // Voice Clips: refresh storage state + Default/Custom badges on every visit.
       if(name==='voice-clips' && typeof window.vcRefresh==='function') window.vcRefresh();
       /* Home Page / idle target lists are registry-driven; if the boot-time
@@ -2666,7 +2667,88 @@
       data.astro_enabled=!!$('astro_enabled').checked;
       data.astro_api_key=$('astro_api_key').value.trim();
       data.astro_refresh_h=parseInt($('astro_refresh_h').value,10)||6;
+      /* 0 is a legal threshold, so an empty field must not fall through via ||. */
+      var asl=parseInt($('astro_slow_below').value,10),ast=parseInt($('astro_stop_below').value,10);
+      data.astro_slow_below=isNaN(asl)?20000:Math.max(0,Math.min(100000,asl));
+      data.astro_stop_below=isNaN(ast)?5000:Math.max(0,Math.min(100000,ast));
+      data.astro_layout=parseInt($('astro_layout').value,10)===1?1:0;
+      /* Good and fair limits. Seeing is typed as 3.0 and stored in tenths (30). */
+      ASTRO_LIMITS.forEach(function(l){
+        var v=parseFloat($(l.id).value);
+        if(isNaN(v)) v=l.def/l.scale;
+        data[l.id]=Math.max(0,Math.min(l.max,Math.round(v*l.scale)));
+      });
     }
+    var ASTRO_LIMITS=[
+      {id:'astro_lim_cloud_good',def:30,max:100,scale:1},{id:'astro_lim_cloud_fair',def:70,max:100,scale:1},
+      {id:'astro_lim_seeing_good',def:30,max:50,scale:10},{id:'astro_lim_seeing_fair',def:15,max:50,scale:10},
+      {id:'astro_lim_transp_good',def:15,max:50,scale:1},{id:'astro_lim_transp_fair',def:22,max:50,scale:1},
+      {id:'astro_lim_wind_good',def:16,max:99,scale:1},{id:'astro_lim_wind_fair',def:25,max:99,scale:1}];
+    function astroLimitText(l,v){ return l.scale===10?(v/10).toFixed(1):String(v); }
+    /* Fills the eight limits with the defaults; saving stays with the Save bar. */
+    function astroLimitsDefaults(){
+      ASTRO_LIMITS.forEach(function(l){
+        var el=$(l.id); if(!el) return;
+        el.value=astroLimitText(l,l.def);
+        el.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+    }
+
+    /* Credits card on the Astrospheric tab: polled every 10 s, and only while
+       that tab is the visible one. */
+    function astroFmtTime(u){
+      return u?new Date(u*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+    }
+    /* Threshold marks on the credits bar; follow the two fields as they are typed. */
+    var _astroMonthly=100000;
+    function astroMarks(){
+      [['astro_cr_mark_slow','astro_slow_below'],['astro_cr_mark_stop','astro_stop_below']].forEach(function(p){
+        var m=$(p[0]), f=$(p[1]); if(!m||!f) return;
+        var v=parseInt(f.value,10);
+        var ok=v>0&&v<=_astroMonthly;
+        m.style.display=ok?'':'none';
+        if(ok) m.style.left=(100*v/_astroMonthly)+'%';
+      });
+    }
+    function astroRenderStatus(d){
+      var nf=function(n){return Number(n).toLocaleString();};
+      var set=function(id,t){var e=$(id); if(e) e.textContent=t;};
+      var fill=$('astro_cr_fill');
+      var known=d.credits_left>=0;
+      if(fill){
+        fill.style.width=(known?Math.round(100*d.credits_left/d.credits_monthly):0)+'%';
+        /* amber when slowed, red when stopped, grey in demo, theme colour otherwise */
+        fill.style.background=d.demo?'#6b7280':d.guard==='stopped'?'#ef4444':d.guard==='slowed'?'#f59e0b':'';
+      }
+      if(d.credits_monthly>0) _astroMonthly=d.credits_monthly;
+      astroMarks();
+      set('astro_cr_num',known?(nf(d.credits_left)+' of '+nf(d.credits_monthly)+' credits left, as of '+astroFmtTime(d.credits_utc)):
+        'Not known yet. It appears after the first download.');
+      var days=Math.max(0,Math.ceil((d.refill_utc-d.now_utc)/86400));
+      set('astro_cr_refill','Credits refill in '+days+(days===1?' day.':' days.'));
+      set('astro_cr_month','This display has used '+nf(d.spent_month)+' this month.');
+      var nx='';
+      if(d.demo||!d.enabled||d.guard==='stopped'||!d.next_due_utc){ nx=''; }
+      else {
+        var kind=d.next_kind==='full'?('full ('+d.next_cost+')'):('small ('+d.next_cost+', or 15 if nothing changed)');
+        nx='Next download: '+(d.next_due_utc<=d.now_utc?(d.page_visible?'soon':'as soon as the Astrospheric page is on screen'):astroFmtTime(d.next_due_utc))+', '+kind+'.';
+      }
+      set('astro_cr_next',nx);
+      var msg='';
+      if(d.demo) msg='Demo mode: showing a saved forecast, no credits used.';
+      else if(d.guard==='stopped') msg='Automatic downloads paused: credits are low. The refresh button on the page still works.';
+      else if(d.guard==='slowed') msg='Slowed to once a day: credits are low.';
+      else if(!d.page_visible) msg='Downloads only happen while the Astrospheric page is on screen.';
+      set('astro_cr_state',msg);
+    }
+    function astroStatusTick(){
+      if(_currentTab!=='astro'||document.hidden||!$('astro_cr_fill')) return;
+      fetch('/api/astro-status',{cache:'no-store'}).then(function(r){
+        if(!r.ok) throw new Error('HTTP '+r.status);
+        return r.json();
+      }).then(astroRenderStatus).catch(function(){});
+    }
+    setInterval(astroStatusTick,10000);
 
     function collectTab_adsb(data){
       /* flights_enabled is a real bool SETTINGS_TABLE row, so send a JSON bool. */
@@ -3318,6 +3400,22 @@
         if(!as.querySelector('option[value="'+ar+'"]')) as.add(new Option('Every '+ar+' hours',ar));
         as.value=ar;
       }
+      if($('astro_slow_below')) $('astro_slow_below').value=data.astro_slow_below!=null?data.astro_slow_below:20000;
+      if($('astro_stop_below')) $('astro_stop_below').value=data.astro_stop_below!=null?data.astro_stop_below:5000;
+      if($('astro_layout')){
+        $('astro_layout').value=data.astro_layout===1?'1':'0';
+        /* The second layout is a timeline on square screens and a dial on round ones. */
+        fetchJsonMemo('/api/version').then(function(v){
+          var o=$('astro_layout')&&$('astro_layout').querySelector('option[value="1"]');
+          var nm=v.shape==='round'?'Dial':'Timeline';
+          if(o) o.textContent=nm;
+          var hn=$('astro_lim_layout_name'); if(hn) hn.textContent=nm;
+        }).catch(function(){});
+      }
+      ASTRO_LIMITS.forEach(function(l){
+        if($(l.id)) $(l.id).value=astroLimitText(l,data[l.id]!=null?data[l.id]:l.def);
+      });
+      astroStatusTick();
     }
 
     function populateTab_adsb(data){

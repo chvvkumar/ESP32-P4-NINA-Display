@@ -449,3 +449,52 @@ add_nina_host_test(test_moon_night
         ${NINA_REPO_ROOT}/main/moon_night.c
         ${NINA_REPO_ROOT}/main/moon_ephemeris.c
 )
+
+target_compile_definitions(test_astro_forecast PRIVATE
+    NINA_DEMO_JSON="${NINA_REPO_ROOT}/main/astro_demo.json"
+)
+
+# ---------------------------------------------------------------------------
+# test_astro_budget -- the Astrospheric low-credit guard and the UTC month
+# arithmetic behind it (main/astro_budget.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_astro_budget
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_astro_budget.c
+)
+
+# ---------------------------------------------------------------------------
+# test_tonight_geom -- dial and timeline geometry (main/tonight_geom.h).
+# Header-only, float math only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_tonight_geom
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_tonight_geom.c
+)
+
+# ---------------------------------------------------------------------------
+# test_tonight_zones -- Good / Fair / Poor limits and zone colours for the
+# Astrospheric page (main/tonight_zones.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_tonight_zones
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_tonight_zones.c
+)
+
+# ---------------------------------------------------------------------------
+# test_tonight_view -- the Astrospheric page's view model (main/tonight_view.c)
+# over the demo forecast and the contributor's analysis.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_tonight_view
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_tonight_view.c
+        ${NINA_REPO_ROOT}/main/tonight_view.c
+        ${NINA_REPO_ROOT}/main/astro_forecast.c
+)
+target_compile_definitions(test_tonight_view PRIVATE
+    NINA_DEMO_JSON="${NINA_REPO_ROOT}/main/astro_demo.json"
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT WIN32)
+    target_compile_options(test_tonight_view PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(test_tonight_view PRIVATE -fsanitize=address,undefined)
+endif()

@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "astro_budget.h"
 #include "astro_forecast.h"
 
 typedef enum {
@@ -34,6 +35,11 @@ typedef struct {
     int           credits_left;   /* this month, as last reported; -1 = unknown */
     uint32_t      credits_utc;    /* when that was */
     int           credits_spent;  /* by this display since it started */
+    astro_guard_t guard;       /* what the balance does to automatic downloads */
+    int           credits_spent_month;  /* by this display this UTC month */
+    uint32_t      next_due_utc;   /* next automatic download; 0 = none scheduled */
+    bool          next_full;      /* that download will be a full one */
+    bool          demo;           /* showing the canned forecast, no fetching */
     uint32_t      generation;  /* changes whenever anything here changes */
     float         lat, lon;    /* location the forecast is for */
 } astro_status_t;
@@ -52,13 +58,14 @@ void astro_client_ensure_running(void);
  * returns false if the data was busy. */
 bool astro_client_get(astro_status_t *st, astro_forecast_t *fc);
 
-/* Key or location changed: drop the old forecast and fetch again. */
+/* Key, location or demo mode changed: drop the old forecast and fetch again. */
 void astro_client_note_config_change(void);
 
 /* User request: do a full download now, whatever the age of the forecast.
  * Ignored while one is running. */
 void astro_client_refresh(void);
+/* (Does nothing in demo mode.) */
 
-/* The refresh interval changed: recompute when the next fetch is due. Fetches
+/* The refresh interval or a credit threshold changed: recompute when the next fetch is due. Fetches
  * now only if the new interval has already passed. */
 void astro_client_reschedule(void);
