@@ -445,34 +445,24 @@
     }
     .top-nav .qc-btn:hover { color: #f4f4f5; border-color: rgba(var(--accent-rgb), 0.3); background: rgba(255, 255, 255, 0.04); }
     .top-nav .qc-btn.muted { color: #60a5fa; border-color: rgba(59, 130, 246, 0.35); background: rgba(59, 130, 246, 0.15); }
-    /* volume: one pill holding the mute icon, the slider and the readout */
-    .top-nav .qc-vol {
-      display: flex; align-items: center; gap: 6px;
-      padding: 3px 10px 3px 4px; border: 1px solid rgba(255, 255, 255, 0.06);
-      border-radius: 10px; background: rgba(255, 255, 255, 0.02); transition: all 0.2s ease;
-    }
-    .top-nav .qc-vol:hover { border-color: rgba(var(--accent-rgb), 0.3); }
-    .top-nav .qc-vol.muted { border-color: rgba(59, 130, 246, 0.35); background: rgba(59, 130, 246, 0.15); }
-    .top-nav .qc-vol .qc-btn { padding: 5px 6px; border: 0; background: none; }
-    .top-nav .qc-vol .qc-btn:hover { border: 0; background: none; }
-    .top-nav .qc-vol.muted .qc-btn { color: #60a5fa; }
-    .top-nav .qc-range {
-      -webkit-appearance: none; appearance: none; width: 86px; height: 4px;
-      border-radius: 2px; background: rgba(255, 255, 255, 0.16); cursor: pointer;
-    }
-    .top-nav .qc-range::-webkit-slider-thumb {
-      -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%;
-      background: var(--accent); border: 0; cursor: pointer;
-    }
-    .top-nav .qc-range::-moz-range-thumb {
-      width: 12px; height: 12px; border-radius: 50%;
-      background: var(--accent); border: 0; cursor: pointer;
-    }
-    .top-nav .qc-vol.muted .qc-range { opacity: 0.4; }
-    .top-nav .qc-vol-val {
-      font-size: 0.72rem; color: var(--text-hint); font-variant-numeric: tabular-nums;
-      min-width: 34px; text-align: right;
-    }
+/* quick controls: each button shows its value and drops its slider down */
+.top-nav .qc-btn.on,.top-nav .qc-dd.open>.qc-btn{color:#f4f4f5;border-color:rgba(var(--accent-rgb),.55)}
+.top-nav .qc-lab{min-width:40px;text-align:center;font-variant-numeric:tabular-nums}
+.top-nav .qc-dd{position:relative}
+.top-nav .qc-pop{position:absolute;top:calc(100% + 8px);right:0;z-index:110;width:270px;max-width:calc(100vw - 16px);box-sizing:border-box;display:flex;flex-direction:column;gap:12px;padding:14px 16px;background:#1e2330;border:1px solid rgba(255,255,255,.14);border-radius:12px;box-shadow:0 12px 28px rgba(0,0,0,.5)}
+.top-nav .qc-pop[hidden]{display:none}
+.top-nav .qc-pop-title{font-size:.7rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.top-nav .qc-pop-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.8rem;color:#b8c2d0}
+.top-nav .qc-pop-row+.qc-pop-row{padding-top:12px;border-top:1px solid rgba(255,255,255,.1)}
+.top-nav .qc-range{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:4px;border-radius:2px;background:rgba(255,255,255,.16);cursor:pointer}
+.top-nav .qc-range::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);border:0;cursor:pointer}
+.top-nav .qc-range::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--accent);border:0;cursor:pointer}
+.top-nav .qc-vol-val{font-size:.72rem;color:var(--text-hint);font-variant-numeric:tabular-nums;min-width:34px;text-align:right}
+.top-nav .qc-sw{width:40px;height:24px;flex-shrink:0;border-radius:12px;border:0;padding:3px;display:flex;background:rgba(255,255,255,.22);cursor:pointer;transition:background-color .15s}
+.top-nav .qc-sw::after{content:'';width:18px;height:18px;border-radius:50%;background:#fff;transition:margin .15s}
+.top-nav .qc-sw[aria-checked=true]{background:var(--accent)}
+.top-nav .qc-sw[aria-checked=true]::after{margin-left:16px}
+.top-nav .qc-sw:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     .top-nav .update-pill {
       color: var(--accent); font-family: inherit; font-size: 0.72rem; font-weight: 600;
       display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
@@ -1072,13 +1062,29 @@
       <div class="nav-right">
         <button class="update-pill" id="updatePill" style="display:none" title="Update available - click to install"></button>
         <span class="quick-controls" id="quickControls">
-          <span class="qc-vol" id="volGroup">
-            <button type="button" class="qc-btn" id="muteBtn" title="Mute all audio" aria-label="Mute all audio">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path id="muteIconOn" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path id="muteIconOff" style="display:none" d="M16 9l6 6M22 9l-6 6"/></svg>
-            </button>
-            <input type="range" class="qc-range" id="volRange" min="0" max="100" step="5" value="90" title="Speaker volume" aria-label="Speaker volume">
-            <span class="qc-vol-val" id="volVal">--</span>
-          </span>
+<span class="qc-dd">
+<button type="button" class="qc-btn" id="qcBrightBtn" title="Screen brightness" aria-label="Screen brightness" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="qc-lab" id="qcBrightLab">--</span></button>
+<div class="qc-pop" hidden>
+<span class="qc-pop-title">Screen brightness</span>
+<span class="qc-pop-row"><input type="range" class="qc-range" id="qcBright" min="0" max="100" step="5" value="80" aria-label="Screen brightness"><span class="qc-vol-val" id="qcBrightNum">--</span></span>
+</div>
+</span>
+<span class="qc-dd">
+<button type="button" class="qc-btn" id="qcTextBtn" title="Text brightness" aria-label="Text brightness" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M12 5v14M9 19h6"/></svg><span class="qc-lab" id="qcTextLab">--</span></button>
+<div class="qc-pop" hidden>
+<span class="qc-pop-title">Text brightness</span>
+<span class="qc-pop-row"><input type="range" class="qc-range" id="qcText" min="0" max="100" step="5" value="80" aria-label="Text brightness"><span class="qc-vol-val" id="qcTextNum">--</span></span>
+</div>
+</span>
+<span class="qc-dd">
+<button type="button" class="qc-btn" id="qcVolBtn" title="Speaker volume" aria-label="Speaker volume" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path id="muteIconOn" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path id="muteIconOff" style="display:none" d="M16 9l6 6M22 9l-6 6"/></svg><span class="qc-lab" id="qcVolLab">--</span></button>
+<div class="qc-pop" hidden>
+<span class="qc-pop-title">Speaker volume</span>
+<span class="qc-pop-row"><input type="range" class="qc-range" id="qcVol" min="0" max="100" step="5" value="80" aria-label="Speaker volume"><span class="qc-vol-val" id="qcVolNum">--</span></span>
+<span class="qc-pop-row">Mute all sound<button type="button" class="qc-sw" id="muteBtn" role="switch" aria-checked="false" aria-label="Mute all sound"></button></span>
+</div>
+</span>
+<button type="button" class="qc-btn" id="alertBtn" title="Flash the screen border on alerts" aria-label="Alert flash" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="qc-lab" id="alertLab">--</span></button>
         </span>
         <a class="github-link" href="https://github.com/chvvkumar/ESP32-P4-NINA-Display" target="_blank" rel="noopener">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
@@ -2146,6 +2152,7 @@
     let _brightTimer=null;
     function setBrightness(v){
       $('brightness_val').textContent=v+'%';
+      qc.bright=parseInt(v); renderQc();
       clearTimeout(_brightTimer);
       _brightTimer=setTimeout(()=>postJson('/api/brightness',{brightness:parseInt(v)}),150);
     }
@@ -2153,6 +2160,7 @@
     let _colorTimer=null;
     function setColorBrightness(v){
       $('color_brightness_val').textContent=v+'%';
+      qc.text=parseInt(v); renderQc();
       clearTimeout(_colorTimer);
       _colorTimer=setTimeout(()=>postJson('/api/color-brightness',{color_brightness:parseInt(v)}),150);
     }
@@ -3453,6 +3461,7 @@
       var cb=data.color_brightness!=null?data.color_brightness:80;
       $('color_brightness').value=cb;
       $('color_brightness_val').textContent=cb+'%';
+      qc.bright=br; qc.text=cb; renderQc();
       $('screen_sleep_enabled').checked=!!data.screen_sleep_enabled;
       $('screen_sleep_timeout').value=data.screen_sleep_timeout_s||60;
       /* Panel Size lives in NVS outside app_config_t (board_profile), not in
@@ -3501,7 +3510,7 @@
       var vVol=data.alert_voice_volume!=null?data.alert_voice_volume:90;
       $('alert_voice_volume').value=vVol;
       $('alert_voice_volume_val').textContent=vVol+'%';
-      if(typeof volState!=='undefined'){ volState.vol=vVol; renderVol(); }
+      qc.vol=vVol; qc.flash=data.alert_flash_enabled!==false; renderQc();
       var vMask=data.alert_voice_types!=null?data.alert_voice_types:7;
       for(var vb=0;vb<3;vb++){$('alert_voice_type_'+vb).checked=!!(vMask&(1<<vb));}
       $('alert_voice_repeat_min').value=data.alert_voice_repeat_min!=null?data.alert_voice_repeat_min:5;
@@ -6492,66 +6501,114 @@
        so they don't fire onto the device's few httpd workers mid-load. The GitHub
        update check (~7s) runs once in the background, lightly delayed, after that
        work so the badge populates on every tab without opening System. */
-    /* === Quick controls: speaker volume + global audio mute (nav bar) ===
-       One pill: the icon toggles audio_muted, the slider sets alert_voice_volume.
-       Instant path through the Control API (deferred NVS save, no dirty state);
-       independent of the Behavior tab save model, which edits the same volume
-       field and re-reads it on load. The slider writes on 'change' (pointer
-       release), not 'input', so one drag is one request instead of twenty. */
-    var volState={muted:false,vol:90};
-    function ctrlJSON(url){
-      return fetch(url,{method:'POST'})
-        .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
-    }
-    function renderVol(){
-      if(!$('volGroup')) return;
-      $('volGroup').classList.toggle('muted',volState.muted);
-      $('muteBtn').title=volState.muted?'Audio muted - click to unmute':'Mute all audio';
-      $('muteIconOn').style.display=volState.muted?'none':'';
-      $('muteIconOff').style.display=volState.muted?'':'none';
-      $('volRange').value=volState.vol;
-      $('volVal').textContent=volState.vol+'%';
-      /* The Behavior tab edits the same field on a save-on-Save model: keep its
-         slider in step so a later tab Save cannot write back the stale value. */
-      if($('alert_voice_volume')){
-        $('alert_voice_volume').value=volState.vol;
-        $('alert_voice_volume_val').textContent=volState.vol+'%';
-      }
-    }
-    $('muteBtn').addEventListener('click',function(){
-      ctrlJSON('/api/control/toggle?name=audio_muted')
-        .then(function(it){ volState.muted=!!it.value; renderVol(); })
-        .catch(function(){});
-    });
-    $('volRange').addEventListener('input',function(){ $('volVal').textContent=this.value+'%'; });
-    $('volRange').addEventListener('change',function(){
-      var v=parseInt(this.value,10)||0;
-      ctrlJSON('/api/control/set?name=alert_voice_volume&value='+v)
-        .then(function(it){
-          volState.vol=it.value;
-          /* Turning it up means the user wants to hear something: lift a standing mute. */
-          if(volState.muted&&v>0){
-            return ctrlJSON('/api/control/toggle?name=audio_muted')
-              .then(function(m){ volState.muted=!!m.value; });
-          }
-        })
-        .then(renderVol)
-        .catch(function(){ renderVol(); });
-    });
+/* ---- quick controls (nav bar): screen brightness, text brightness, speaker
+   volume with mute, and the alert border flash ----
+   Each slider button shows its value and drops its slider down. Everything goes
+   through the Control API (applies at once, deferred NVS save). Brightness writes
+   while dragging (150 ms debounce) so the panel follows the thumb; volume writes
+   on 'change' (pointer release), so one drag is one request. */
+var qc = { bright: 80, text: 80, vol: 90, muted: false, flash: true };
+function qcReq(url, post) {
+ return fetch(url, post ? { method: 'POST' } : undefined)
+  .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+}
+function qcSet(id, v, lab) {
+ $(id).value = v;
+ $(id + 'Num').textContent = v + '%';
+ $(id + 'Lab').textContent = lab || v + '%';
+}
+function renderQc() {
+ if (!$('quickControls')) return;
+ qcSet('qcBright', qc.bright);
+ qcSet('qcText', qc.text);
+ qcSet('qcVol', qc.vol, qc.muted ? 'Muted' : '');
+ $('qcVolBtn').classList.toggle('muted', !!qc.muted);
+ $('muteIconOn').style.display = qc.muted ? 'none' : '';
+ $('muteIconOff').style.display = qc.muted ? '' : 'none';
+ $('muteBtn').setAttribute('aria-checked', String(!!qc.muted));
+ $('alertBtn').classList.toggle('on', !!qc.flash);
+ $('alertBtn').setAttribute('aria-pressed', String(!!qc.flash));
+ $('alertLab').textContent = qc.flash ? 'On' : 'Off';
+ /* The Display and Behavior tabs edit the same fields: keep their controls in
+    step so a later tab Save cannot write back a stale value. */
+ [['brightness', qc.bright], ['color_brightness', qc.text], ['alert_voice_volume', qc.vol]].forEach(function (d) {
+  if ($(d[0])) { $(d[0]).value = d[1]; $(d[0] + '_val').textContent = d[1] + '%'; }
+ });
+ if ($('alert_flash_enabled')) $('alert_flash_enabled').checked = !!qc.flash;
+}
+function qcClose() {
+ var o = document.querySelector('.qc-dd.open');
+ if (!o) return;
+ o.classList.remove('open');
+ o.querySelector('.qc-pop').hidden = true;
+ o.querySelector('.qc-btn').setAttribute('aria-expanded', 'false');
+}
+document.querySelectorAll('.qc-dd>.qc-btn').forEach(function (b) {
+ b.addEventListener('click', function () {
+  var dd = b.parentNode, was = dd.classList.contains('open'), pop = dd.querySelector('.qc-pop');
+  qcClose();
+  if (was) return;
+  dd.classList.add('open');
+  pop.hidden = false;
+  b.setAttribute('aria-expanded', 'true');
+  /* keep the dropdown on screen when its button sits near the left edge (phones) */
+  pop.style.right = '0px';
+  var l = pop.getBoundingClientRect().left;
+  if (l < 8) pop.style.right = (l - 8) + 'px';
+ });
+});
+document.addEventListener('click', function (e) { if (!e.target.closest('.qc-dd')) qcClose(); });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape') qcClose(); });
+[['qcBright', 'brightness', 'bright'], ['qcText', 'color_brightness', 'text']].forEach(function (d) {
+ var t = null;
+ $(d[0]).addEventListener('input', function () {
+  var v = parseInt(this.value, 10) || 0;
+  qc[d[2]] = v;
+  renderQc();
+  clearTimeout(t);
+  t = setTimeout(function () {
+   qcReq('/api/control/set?name=' + d[1] + '&value=' + v, true).catch(function () {});
+  }, 150);
+ });
+});
+$('muteBtn').addEventListener('click', function () {
+ qcReq('/api/control/toggle?name=audio_muted', true)
+  .then(function (it) { qc.muted = !!it.value; renderQc(); })
+  .catch(function () {});
+});
+$('alertBtn').addEventListener('click', function () {
+ qcReq('/api/control/toggle?name=alert_flash_enabled', true)
+  .then(function (it) { qc.flash = !!it.value; renderQc(); })
+  .catch(function () {});
+});
+$('qcVol').addEventListener('input', function () { $('qcVolNum').textContent = this.value + '%'; });
+$('qcVol').addEventListener('change', function () {
+ var v = parseInt(this.value, 10) || 0;
+ qcReq('/api/control/set?name=alert_voice_volume&value=' + v, true)
+  .then(function (it) {
+   qc.vol = it.value;
+   /* Turning it up means the user wants to hear something: lift a standing mute. */
+   if (qc.muted && v > 0) {
+    return qcReq('/api/control/toggle?name=audio_muted', true)
+     .then(function (m) { qc.muted = !!m.value; });
+   }
+  })
+  .then(renderQc)
+  .catch(function () { renderQc(); });
+});
+/* One request at a time: the device has few httpd workers. */
+function qcLoad() {
+ return [['brightness', 'bright'], ['color_brightness', 'text'], ['alert_voice_volume', 'vol'],
+         ['audio_muted', 'muted'], ['alert_flash_enabled', 'flash']].reduce(function (p, d) {
+  return p.then(function () {
+   return qcReq('/api/control/get?name=' + d[0]).then(function (it) { qc[d[1]] = it.value; }).catch(function () {});
+  });
+ }, Promise.resolve()).then(renderQc);
+}
 
     cfgOverlay('loading');
     loadConfig().then(function(){
-      fetch('/api/control/get?name=audio_muted')
-        .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
-        .then(function(it){ volState.muted=!!it.value; })
-        .catch(function(){})
-        .then(function(){
-          return fetch('/api/control/get?name=alert_voice_volume')
-            .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
-            .then(function(it){ volState.vol=it.value; })
-            .catch(function(){});
-        })
-        .then(renderVol);
+      qcLoad();
       loadVersion();
       refreshNavMetrics();
       setInterval(refreshNavMetrics, 5000);
