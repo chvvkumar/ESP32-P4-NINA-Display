@@ -74,6 +74,8 @@ extern const uint8_t fragment_octoprint_html_gz_start[] asm("_binary_fragment_oc
 extern const uint8_t fragment_octoprint_html_gz_end[]   asm("_binary_fragment_octoprint_html_gz_end");
 extern const uint8_t fragment_adsb_html_gz_start[] asm("_binary_fragment_adsb_html_gz_start");
 extern const uint8_t fragment_adsb_html_gz_end[]   asm("_binary_fragment_adsb_html_gz_end");
+extern const uint8_t fragment_astro_html_gz_start[] asm("_binary_fragment_astro_html_gz_start");
+extern const uint8_t fragment_astro_html_gz_end[]   asm("_binary_fragment_astro_html_gz_end");
 extern const uint8_t fragment_nodes_html_gz_start[] asm("_binary_fragment_nodes_html_gz_start");
 extern const uint8_t fragment_nodes_html_gz_end[]   asm("_binary_fragment_nodes_html_gz_end");
 extern const uint8_t fragment_display_html_gz_start[] asm("_binary_fragment_display_html_gz_start");
@@ -256,6 +258,7 @@ static const ui_fragment_entry_t s_ui_fragments[] = {
     { "image-clouds", fragment_image_clouds_html_gz_start, fragment_image_clouds_html_gz_end },
     { "octoprint",    fragment_octoprint_html_gz_start, fragment_octoprint_html_gz_end },
     { "adsb",         fragment_adsb_html_gz_start, fragment_adsb_html_gz_end },
+    { "astro",        fragment_astro_html_gz_start, fragment_astro_html_gz_end },
     { "nodes",        fragment_nodes_html_gz_start, fragment_nodes_html_gz_end },
     { "display",      fragment_display_html_gz_start, fragment_display_html_gz_end },
     { "behavior",     fragment_behavior_html_gz_start, fragment_behavior_html_gz_end },
@@ -433,6 +436,7 @@ esp_err_t config_get_handler(httpd_req_t *req)
      * the two above (SETTINGS_TABLE row, is_sensitive in s_backup_fields, so
      * the POST sentinel is stripped and the stored value survives). */
     REDACT_STRING_FIELD(custom_image_header);
+    REDACT_STRING_FIELD(astro_api_key);
     #undef REDACT_STRING_FIELD
     /* admin_password is never serialized by serialize_config_to_json() at all. */
 
@@ -741,6 +745,19 @@ static const backup_field_t s_backup_fields[] = {
     {"weather_units",             "Weather Units",          "Weather", false, false},
     {"weather_time_format",       "Time Format",            "Weather", false, false},
     {"clock_layout",              "Clock Layout",           "Weather", false, false},
+    {"astro_enabled",             "Astrospheric Page",      "Astrospheric", false, false},
+    {"astro_refresh_h",           "Forecast Refresh (h)",   "Astrospheric", false, false},
+    {"astro_slow_below",          "Slow Down Below (credits)", "Astrospheric", false, false},
+    {"astro_stop_below",          "Stop Automatic Downloads Below (credits)", "Astrospheric", false, false},
+    {"astro_layout",              "Astrospheric Layout",    "Astrospheric", false, false},   /* v84 */
+    {"astro_lim_cloud_good",      "Cloud Good Up To (%)",   "Astrospheric", false, false},
+    {"astro_lim_cloud_fair",      "Cloud Fair Up To (%)",   "Astrospheric", false, false},
+    {"astro_lim_seeing_good",     "Seeing Good From (tenths)", "Astrospheric", false, false},
+    {"astro_lim_seeing_fair",     "Seeing Fair From (tenths)", "Astrospheric", false, false},
+    {"astro_lim_transp_good",     "Transparency Good Up To", "Astrospheric", false, false},
+    {"astro_lim_transp_fair",     "Transparency Fair Up To", "Astrospheric", false, false},
+    {"astro_lim_wind_good",       "Wind Good Below (mph)",  "Astrospheric", false, false},
+    {"astro_lim_wind_fair",       "Wind Fair Below (mph)",  "Astrospheric", false, false},
 
     /* Idle Override */
     {"idle_page_override_enabled","Idle Override Enabled",  "Behavior", false, false},
@@ -757,6 +774,7 @@ static const backup_field_t s_backup_fields[] = {
      * change renames the device mid-session and is the diff a user most needs
      * to see. */
     {"weather_api_key",    "Weather API Key",    "Weather", true, false, true},
+    {"astro_api_key",      "Astrospheric API Key", "Astrospheric", true, false, true},
     /* v67: the Custom Image header may carry a key or bearer token, so it is
      * sensitive+mask_preview like the other credentials here even though its
      * category is the Custom Image page. */
@@ -826,6 +844,7 @@ static const restore_strmax_t s_restore_strmax[] = {
     {"ha_token",            256},
     {"octoprint_url",           128},
     {"octoprint_api_key",       64},
+    {"astro_api_key",           96},
     {"octoprint_snapshot_url",  128},
     /* goes_region max sourced from the struct field size at runtime below */
     {NULL, 0}
@@ -1283,6 +1302,7 @@ static bool validate_config_fields(cJSON *root, httpd_req_t *req)
         !validate_string_len(root, "custom_image_url", sizeof(((app_config_t *)0)->custom_image_url)) ||
         !validate_string_len(root, "custom_image_header", sizeof(((app_config_t *)0)->custom_image_header)) ||
         !validate_string_len(root, "flights_url", sizeof(((app_config_t *)0)->flights_url)) ||
+        !validate_string_len(root, "astro_api_key", sizeof(((app_config_t *)0)->astro_api_key)) ||
         /* JSON Display / Home Assistant page fields (restore path only; absent
          * from the config POST body, which routes them through their own
          * endpoints). Bounds mirror json_config_post_handler /

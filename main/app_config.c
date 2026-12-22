@@ -3506,6 +3506,33 @@ static void migrate_from_v81(const void *raw, size_t raw_size, app_config_t *cfg
     ESP_LOGI(TAG, "Migrated config from v81 to v%d", APP_CONFIG_VERSION);
 }
 
+/* --- v83 -> v84 migration: appends astro_slow_below, astro_stop_below,
+ * astro_layout and the eight astro_lim_* zone limits. The prefix through
+ * astro_refresh_h is the v83 layout byte for byte; set_defaults() gives the
+ * new fields their table defaults. --- */
+static void migrate_from_v83(const void *raw, size_t raw_size, app_config_t *cfg)
+{
+    set_defaults(cfg);
+    size_t v83_size = offsetof(app_config_t, astro_slow_below);
+    size_t copy = raw_size < v83_size ? raw_size : v83_size;
+    memcpy(cfg, raw, copy);
+    cfg->config_version = APP_CONFIG_VERSION;
+    ESP_LOGI(TAG, "Migrated config from v83 to v%d", APP_CONFIG_VERSION);
+}
+
+/* --- v82 -> v83 migration: appends astro_enabled, astro_api_key and
+ * astro_refresh_h. The prefix through nina_layout_cycle_s is the v82 layout
+ * byte for byte. --- */
+static void migrate_from_v82(const void *raw, size_t raw_size, app_config_t *cfg)
+{
+    set_defaults(cfg);
+    size_t v82_size = offsetof(app_config_t, astro_enabled);
+    size_t copy = raw_size < v82_size ? raw_size : v82_size;
+    memcpy(cfg, raw, copy);
+    cfg->config_version = APP_CONFIG_VERSION;
+    ESP_LOGI(TAG, "Migrated config from v82 to v%d", APP_CONFIG_VERSION);
+}
+
 static void migrate_from_v77(const void *raw, size_t raw_size, app_config_t *cfg)
 {
     set_defaults(cfg);
@@ -4113,6 +4140,8 @@ static bool validate_config(app_config_t *cfg) {
     cfg->radar_token[sizeof(cfg->radar_token) - 1] = '\0';
     cfg->custom_image_header[sizeof(cfg->custom_image_header) - 1] = '\0';
     cfg->flights_url[sizeof(cfg->flights_url) - 1] = '\0';
+    cfg->astro_api_key[sizeof(cfg->astro_api_key) - 1] = '\0';
+    cfg->astro_enabled = cfg->astro_enabled ? true : false;
 
     for (int i = 0; i < MAX_NINA_INSTANCES; i++) {
         if (cfg->rms_thresholds[i][0] == '\0') {
@@ -4125,6 +4154,29 @@ static bool validate_config(app_config_t *cfg) {
         }
     }
     if (settings_clamp_apply(cfg)) {
+        fixed = true;
+    }
+    /* After the table clamp, so both are already within 0..100000. */
+    if (cfg->astro_stop_below > cfg->astro_slow_below) {
+        cfg->astro_stop_below = cfg->astro_slow_below;
+        fixed = true;
+    }
+    /* Zone limit pairs, also after the clamp: the fair limit never sits on the
+     * good side of the good limit. The second of each pair moves to the first. */
+    if (cfg->astro_lim_cloud_fair < cfg->astro_lim_cloud_good) {
+        cfg->astro_lim_cloud_fair = cfg->astro_lim_cloud_good;
+        fixed = true;
+    }
+    if (cfg->astro_lim_seeing_fair > cfg->astro_lim_seeing_good) {
+        cfg->astro_lim_seeing_fair = cfg->astro_lim_seeing_good;
+        fixed = true;
+    }
+    if (cfg->astro_lim_transp_fair < cfg->astro_lim_transp_good) {
+        cfg->astro_lim_transp_fair = cfg->astro_lim_transp_good;
+        fixed = true;
+    }
+    if (cfg->astro_lim_wind_fair < cfg->astro_lim_wind_good) {
+        cfg->astro_lim_wind_fair = cfg->astro_lim_wind_good;
         fixed = true;
     }
     /* Home Page stores a page_ref_t registry id (see ui/page_registry.h). Validate
@@ -4537,6 +4589,22 @@ void app_config_init(void) {
             nvs_commit(handle);
         }
         /* tiles_loaded stays false -> tail loads "json_tiles"/"ha_tiles" keys */
+    } else if (version_check == 83) {
+        /* v83 -> v84: appended the credit guard levels, astro_layout and the
+         * astro_lim_* zone limits. tiles_loaded stays false: the tiles
+         * already live in NVS keys. */
+        migrate_from_v83(raw, stored_size, &s_config);
+        validate_config(&s_config);
+        nvs_set_blob(handle, "config", &s_config, sizeof(app_config_t));
+        nvs_commit(handle);
+    } else if (version_check == 82) {
+        /* v82 -> v83: appended astro_enabled, astro_api_key and
+         * astro_refresh_h. tiles_loaded stays false: the tiles already live
+         * in NVS keys. */
+        migrate_from_v82(raw, stored_size, &s_config);
+        validate_config(&s_config);
+        nvs_set_blob(handle, "config", &s_config, sizeof(app_config_t));
+        nvs_commit(handle);
     } else if (version_check == 81) {
         /* v81 -> v82: appended nina_layout_list and nina_layout_cycle_s.
          * tiles_loaded stays false: the tiles already live in NVS keys. */

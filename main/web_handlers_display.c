@@ -13,6 +13,8 @@
 #include "ui/nina_octoprint.h"
 #include "ui/nina_adsb.h"
 #include "adsb_client.h"
+#include "astro_client.h"
+#include "ui/nina_tonight.h"
 #include "ui/nina_spotify.h"
 #include "ui/themes.h"
 #include "lvgl.h"
@@ -258,6 +260,51 @@ void config_trigger_side_effects(const app_config_t *old_cfg, const app_config_t
         if (new_cfg->flights_enabled) {
             adsb_ensure_task_running();
         }
+        topology_changed = true;    /* optional page appeared/disappeared */
+    }
+    /* Tonight page (Astrospheric). A changed key or location needs a new
+     * forecast; units and time format only need a repaint. */
+    const bool astro_enable_changed = (new_cfg->astro_enabled != old_cfg->astro_enabled);
+    const bool astro_limits_changed =
+        new_cfg->astro_lim_cloud_good != old_cfg->astro_lim_cloud_good ||
+        new_cfg->astro_lim_cloud_fair != old_cfg->astro_lim_cloud_fair ||
+        new_cfg->astro_lim_seeing_good != old_cfg->astro_lim_seeing_good ||
+        new_cfg->astro_lim_seeing_fair != old_cfg->astro_lim_seeing_fair ||
+        new_cfg->astro_lim_transp_good != old_cfg->astro_lim_transp_good ||
+        new_cfg->astro_lim_transp_fair != old_cfg->astro_lim_transp_fair ||
+        new_cfg->astro_lim_wind_good != old_cfg->astro_lim_wind_good ||
+        new_cfg->astro_lim_wind_fair != old_cfg->astro_lim_wind_fair;
+    if (astro_enable_changed || astro_limits_changed ||
+        new_cfg->weather_units != old_cfg->weather_units ||
+        new_cfg->weather_time_format != old_cfg->weather_time_format) {
+        if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+            if (astro_enable_changed) {
+                nina_dashboard_set_astro_enabled(new_cfg->astro_enabled);
+            }
+            nina_tonight_config_changed();
+            bsp_display_unlock();
+        }
+    }
+    /* Tonight page layout change: rebuild the page's widgets in place. */
+    if (new_cfg->astro_layout != old_cfg->astro_layout) {
+        if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+            nina_tonight_set_layout(new_cfg->astro_layout);
+            bsp_display_unlock();
+        }
+    }
+    if (strcmp(new_cfg->astro_api_key, old_cfg->astro_api_key) != 0 ||
+        new_cfg->weather_lat != old_cfg->weather_lat ||
+        new_cfg->weather_lon != old_cfg->weather_lon ||
+        new_cfg->demo_mode != old_cfg->demo_mode) {
+        astro_client_note_config_change();
+    }
+    if (new_cfg->astro_refresh_h != old_cfg->astro_refresh_h ||
+        new_cfg->astro_slow_below != old_cfg->astro_slow_below ||
+        new_cfg->astro_stop_below != old_cfg->astro_stop_below) {
+        astro_client_reschedule();
+    }
+    if (astro_enable_changed) {
+        astro_client_ensure_running();
         topology_changed = true;    /* optional page appeared/disappeared */
     }
     /* Anonymous telemetry enable -- spawn the daily-report task. Disable needs
