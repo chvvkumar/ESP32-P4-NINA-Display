@@ -323,6 +323,62 @@ int main(void)
     check_int("lon -179.9 raw x0 is negative", r.x0, -1);
     check_int("lon -179.9 x0 wraps to tile 31", rainviewer_wrap_x(r.x0, 5), 31);
 
+    /* ---- window wider than it is tall (1024x600) ---- */
+    rainviewer_window_wh(0.0f, 0.0f, 5, 1024, 600, &w);
+    check_int("wide z5 (0,0) ox", (int)w.ox, 7680);
+    check_int("wide z5 (0,0) oy", (int)w.oy, 7892);
+    check_int("wide window width", (int)w.win_px, 1024);
+    check_int("wide window height", (int)w.win_h, 600);
+    rainviewer_window_wh(51.0f, 10.0f, 6, 1024, 600, &w);
+    check_bool("wide z6 (51,10) ox", w.ox >= 16781 && w.ox <= 16783, true);
+    check_bool("wide z6 (51,10) oy", w.oy >= 10669 && w.oy <= 10671, true);
+    rainviewer_tile_range(&w, &r);
+    check_int("wide z6 x0", r.x0, 32);
+    check_int("wide z6 x1", r.x1, 34);
+    check_int("wide z6 y0", r.y0, 20);
+    check_int("wide z6 y1", r.y1, 22);
+    rainviewer_window_wh(-41.29f, 174.78f, 5, 1024, 600, &w);
+    check_bool("wide z5 Wellington ox", w.ox >= 15633 && w.ox <= 15635, true);
+    rainviewer_tile_range(&w, &r);
+    check_int("wide Wellington x0", r.x0, 30);
+    check_int("wide Wellington x1", r.x1, 32);
+    check_int("wide Wellington tile 32 wraps", rainviewer_wrap_x(r.x1, 5), 0);
+    {
+        rainviewer_basemap_rect_t br;
+        char want[32];
+        check_bool("wide Wellington rect", rainviewer_basemap_rect(&w, &br), true);
+        check_int("wide Wellington rect x", (int)br.x, 0);
+        check_int("wide Wellington rect y", (int)br.y, 0);
+        check_bool("wide Wellington rect w", br.w >= 749 && br.w <= 751, true);
+        check_int("wide Wellington rect h", (int)br.h, 600);
+        check_bool("wide Wellington url built",
+                   rainviewer_basemap_url(url, sizeof(url), &w), true);
+        snprintf(want, sizeof(want), "WIDTH=%d&HEIGHT=600", (int)br.w);
+        check_contains("wide Wellington size follows the rect", url, want, true);
+        check_aspect("wide Wellington (east clamped)", url);
+    }
+    for (uint8_t z = 4; z <= 7; z++) {
+        char lbl[80];
+        rainviewer_window_wh(-41.29f, 174.78f, z, 1024, 600, &w);
+        rainviewer_tile_range(&w, &r);
+        snprintf(lbl, sizeof(lbl), "wide z%u x tiles in 2..3", (unsigned)z);
+        check_bool(lbl, r.x1 - r.x0 + 1 >= 2 && r.x1 - r.x0 + 1 <= 3, true);
+        snprintf(lbl, sizeof(lbl), "wide z%u y tiles in 2..3", (unsigned)z);
+        check_bool(lbl, r.y1 - r.y0 + 1 >= 2 && r.y1 - r.y0 + 1 <= 3, true);
+    }
+
+    /* ---- square 800: the values from before the window took a height ---- */
+    rainviewer_window(-41.29f, 174.78f, 5, 800, &w);
+    check_int("square 800 height equals width", (int)w.win_h, 800);
+    check_int("square 800 ox", (int)w.ox, 15746);
+    check_int("square 800 oy", (int)w.oy, 9859);
+    check_bool("square 800 url built", rainviewer_basemap_url(url, sizeof(url), &w), true);
+    check_str("square 800 basemap url unchanged", url,
+              "https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0"
+              "&REQUEST=GetMap&LAYERS=Coastlines_15m,Reference_Features_15m&CRS=EPSG:3857"
+              "&BBOX=18476969,-6034245,20037508,-4077457&WIDTH=638&HEIGHT=800"
+              "&FORMAT=image/jpeg&BGCOLOR=0x000000&TRANSPARENT=FALSE");
+
     /* ---- provider rule ---- */
     /* Wellington NZ: nowhere near a WSR-88D -> worldwide */
     check_bool("Wellington auto -> RainViewer",

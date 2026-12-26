@@ -531,6 +531,19 @@ int main(void) {
         }
     }
 
+    /* -- landscape: decode transients and the loop position ----------------- */
+    check_int("transient: radar at 1024x600",
+              (int)anim_transient_scaled(2662400u, 1024, 600), 3155437);
+    check_int("transient: Cloud Cover at 1024x600",
+              (int)anim_transient_scaled(1048576u, 1024, 600), 1242756);
+    check_int("transient: Cloud Cover split at 1024x600",
+              (int)anim_transient_scaled(1945600u, 1024, 600), 2305896);
+    check_int("transient: unchanged at 720x720",
+              (int)anim_transient_scaled(2662400u, 720, 720), 2662400);
+    check_int("loop position: newest of 10 is last", anim_loop_pos(0, 10), 9);
+    check_int("loop position: index 3 of 10 is Loop 7/10", anim_loop_pos(3, 10), 6);
+    check_int("loop position: oldest of 10 is first", anim_loop_pos(9, 10), 0);
+
     printf("\n%s (%d failures)\n", fails ? "TESTS FAILED" : "ALL TESTS PASSED", fails);
     return fails ? 1 : 0;
 }

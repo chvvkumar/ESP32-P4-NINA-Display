@@ -32,3 +32,7 @@ void demo_data_stop(void);
 
 /** True from demo_data_start() until the stop cleanup has completed. */
 bool demo_data_is_running(void);
+
+/** True while the generator writes the AllSky struct it was given. The real
+ *  AllSky poll skips its turn then, so it cannot overwrite the demo values. */
+bool demo_data_owns_allsky(void);

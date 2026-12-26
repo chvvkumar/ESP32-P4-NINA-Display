@@ -22,6 +22,13 @@
 
 /* Font exported by the generated lv_font_material_icons_idle.c */
 extern const lv_font_t lv_font_material_icons_idle;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+extern const lv_font_t lv_font_material_idle_120;
+extern const lv_font_t lv_font_material_idle_240;
+#endif
+
+/* What nina_empty_state_wait_title() answers while the link has no address. */
+#define EMPTY_STATE_WIFI_TITLE "Waiting for WiFi"
 
 /* ── Progress row geometry ─────────────────────────────────────────── *
  *                                                                       *
@@ -31,10 +38,44 @@ extern const lv_font_t lv_font_material_icons_idle;
  * (720 px disc: 720 - 2*105 = 510 px; 800 px disc: 800 - 2*118 = 564    *
  * px) and the 80%-wide container (576 px on a 720 px panel).            *
  * ───────────────────────────────────────────────────────────────────── */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define EMPTY_STATE_ROW_W   560
+#define EMPTY_STATE_SEG_H   16
+#define EMPTY_STATE_SEG_GAP 8
+#else
 #define EMPTY_STATE_ROW_W   420
 #define EMPTY_STATE_SEG_H   12
 #define EMPTY_STATE_SEG_GAP 6
+#endif
 #define EMPTY_STATE_SEG_MAX 16   /* a bigger total is clamped to this, done scaled */
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+
+#define EMPTY_STATE_ICON_FONT   (&lv_font_material_idle_120)
+#define EMPTY_STATE_TITLE_FONT  (&lv_font_montserrat_44)
+#define EMPTY_STATE_REMEDY_FONT (&lv_font_montserrat_24)
+#define EMPTY_STATE_CAP_FONT    (&lv_font_montserrat_44)
+#define EMPTY_STATE_TITLE_GAP   20   /* icon to title */
+#define EMPTY_STATE_REMEDY_GAP  16   /* title to remedy */
+#define EMPTY_STATE_ROW_MARGIN  28   /* title to progress row */
+#define EMPTY_STATE_CAP_GAP_TOP 20   /* progress row to caption */
+#define EMPTY_STATE_MID_Y       280  /* panel y of the vertical midpoint */
+
+/* Icon-beside-text composition (nina_empty_state_set_side_icon). The block is
+ * centred on the panel: icon 50..290, text 334..974. */
+#define EMPTY_STATE_SIDE_ICON_W     240
+#define EMPTY_STATE_SIDE_GAP        44
+#define EMPTY_STATE_SIDE_TEXT_W     640
+#define EMPTY_STATE_SIDE_SEG_H      18
+#define EMPTY_STATE_SIDE_ROW_MARGIN 32
+#define EMPTY_STATE_SIDE_CAP_GAP    14
+#define EMPTY_STATE_SIDE_MID_Y      298
+
+#else
+
+#define EMPTY_STATE_ICON_FONT   (&lv_font_material_icons_idle)
+#define EMPTY_STATE_REMEDY_FONT (&lv_font_montserrat_18)
+#define EMPTY_STATE_CAP_FONT    (&lv_font_montserrat_34)  /* one Montserrat step above the 32 px title */
 
 /* The face the title label is set to. Named once so the row gap below cannot
  * drift from the text it clears. */
@@ -48,6 +89,14 @@ extern const lv_font_t lv_font_material_icons_idle;
 #define EMPTY_STATE_CAP_GAP_TOP 8
 /* The spacing the icon/title/remedy stack had from the container's pad_row. */
 #define EMPTY_STATE_TEXT_GAP 12
+#define EMPTY_STATE_TITLE_GAP  EMPTY_STATE_TEXT_GAP
+#define EMPTY_STATE_REMEDY_GAP EMPTY_STATE_TEXT_GAP
+/* One blank title line plus the fixed gap, so the row sits clear of the
+ * "Loading ..." text at whatever size that face is. */
+#define EMPTY_STATE_ROW_MARGIN \
+    (EMPTY_STATE_ROW_GAP_TOP + lv_font_get_line_height(EMPTY_STATE_TITLE_FONT))
+
+#endif
 
 /* ── Internal widget-pointer struct ────────────────────────────────── */
 
@@ -71,6 +120,11 @@ typedef struct {
     uint32_t  seg_on;       /* Lit segment color, resolved by apply_colors */
     uint32_t  seg_off;      /* Unlit segment color, resolved by apply_colors */
     uint32_t  icon_color_override; /* Non-zero overrides accent color for icon */
+    int       row_w;        /* Overall width of the progress row */
+    int       seg_h;        /* Height of one segment */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    bool      side;         /* Icon beside the text instead of above it */
+#endif
     bool      busy;         /* Icon should pulse while the container is shown */
     bool      pulsing;      /* An icon pulse animation is currently running */
 } empty_state_labels_t;
@@ -88,6 +142,7 @@ static void pulse_start(empty_state_labels_t *lbls);
 static void pulse_stop(empty_state_labels_t *lbls);
 static void recenter(lv_obj_t *cont);
 static void paint_segments(empty_state_labels_t *lbls);
+static void sync_remedy(empty_state_labels_t *lbls);
 
 /* ── Public API ─────────────────────────────────────────────────────── */
 
@@ -108,6 +163,8 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
     }
     memset(lbls, 0, sizeof(empty_state_labels_t));
     lbls->icon_color_override = icon_color_override;
+    lbls->row_w = EMPTY_STATE_ROW_W;
+    lbls->seg_h = EMPTY_STATE_SEG_H;
 
     /* ── Container ──────────────────────────────────────────────────── */
     lv_obj_t *cont = lv_obj_create(parent);
@@ -122,9 +179,8 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
                           LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
-    /* Zero flex gap: every child below sets its own top margin, so the two
-     * spacings the progress row needs (18 above it, 8 above the caption) are
-     * exact and the text stack keeps the 12 px it always had. */
+    /* Zero flex gap: every child below sets its own top margin, so each
+     * spacing is exact. */
     lv_obj_set_style_pad_row(cont, 0, 0);
     lv_obj_clear_flag(cont, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -137,7 +193,7 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
     /* ── Icon label ─────────────────────────────────────────────────── */
     if (icon_codepoint && icon_codepoint[0]) {
         lv_obj_t *icon = lv_label_create(cont);
-        lv_obj_set_style_text_font(icon, &lv_font_material_icons_idle, 0);
+        lv_obj_set_style_text_font(icon, EMPTY_STATE_ICON_FONT, 0);
         lv_label_set_text(icon, icon_codepoint);
         lv_obj_set_style_text_align(icon, LV_TEXT_ALIGN_CENTER, 0);
         lbls->icon = icon;
@@ -150,7 +206,7 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
     lv_obj_set_style_text_align(title_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(title_lbl, LV_PCT(100));
     if (lbls->icon) {
-        lv_obj_set_style_margin_top(title_lbl, EMPTY_STATE_TEXT_GAP, 0);
+        lv_obj_set_style_margin_top(title_lbl, EMPTY_STATE_TITLE_GAP, 0);
     }
     lbls->title = title_lbl;
 
@@ -158,11 +214,12 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
     if (remedy && remedy[0]) {
         lv_obj_t *remedy_lbl = lv_label_create(cont);
         lv_label_set_text(remedy_lbl, remedy);
-        lv_obj_set_style_text_font(remedy_lbl, &lv_font_montserrat_18, 0);
+        lv_obj_set_style_text_font(remedy_lbl, EMPTY_STATE_REMEDY_FONT, 0);
         lv_obj_set_style_text_align(remedy_lbl, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_width(remedy_lbl, LV_PCT(100));
-        lv_obj_set_style_margin_top(remedy_lbl, EMPTY_STATE_TEXT_GAP, 0);
+        lv_obj_set_style_margin_top(remedy_lbl, EMPTY_STATE_REMEDY_GAP, 0);
         lbls->remedy = remedy_lbl;
+        sync_remedy(lbls);
     }
 
     /* ── Progress row + caption (hidden until set_progress) ─────────── *
@@ -181,11 +238,7 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
                           LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(row, EMPTY_STATE_SEG_GAP, 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-    /* One blank title line plus the fixed gap, so the row sits clear of the
-     * "Loading ..." text at whatever size that face is. */
-    lv_obj_set_style_margin_top(row,
-                                EMPTY_STATE_ROW_GAP_TOP +
-                                    lv_font_get_line_height(EMPTY_STATE_TITLE_FONT), 0);
+    lv_obj_set_style_margin_top(row, EMPTY_STATE_ROW_MARGIN, 0);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     /* Same rule as the container: never eat a tap meant for the page beneath
      * (lv_obj is clickable by default; lv_label is not). */
@@ -207,7 +260,7 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
 
     lv_obj_t *bar_lbl = lv_label_create(cont);
     lv_label_set_text(bar_lbl, "");
-    lv_obj_set_style_text_font(bar_lbl, &lv_font_montserrat_34, 0);  /* one Montserrat step above the 32 px title */
+    lv_obj_set_style_text_font(bar_lbl, EMPTY_STATE_CAP_FONT, 0);
     lv_obj_set_style_text_align(bar_lbl, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_margin_top(bar_lbl, EMPTY_STATE_CAP_GAP_TOP, 0);
     lv_obj_add_flag(bar_lbl, LV_OBJ_FLAG_HIDDEN);
@@ -220,6 +273,8 @@ lv_obj_t *nina_empty_state_create(lv_obj_t *parent,
     }
 
     /* ── Optical centering at ~42% height (D-03, Finding 3) ─────────── *
+     *                                                                    *
+     * Landscape centres on a fixed panel y instead: see recenter().     *
      *                                                                    *
      * Align the TOP of the container at y = screen_size() * 42 / 100.   *
      * After layout, lv_obj_get_height() gives the rendered height, so  *
@@ -254,6 +309,11 @@ void nina_empty_state_show(lv_obj_t *cont)
          * no-op -- remove the flag first.                               */
         lv_obj_set_style_opa(cont, LV_OPA_TRANSP, 0);
         lv_obj_remove_flag(cont, LV_OBJ_FLAG_HIDDEN);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* The consumer may have moved or resized the container or its parent
+         * since create(), and the text may have changed while hidden. */
+        recenter(cont);
+#endif
         lv_obj_fade_in(cont, 250, 0);
     }
 
@@ -293,20 +353,19 @@ void nina_empty_state_set_busy(lv_obj_t *cont, bool busy)
     }
     lbls->busy = busy;
 
+    sync_remedy(lbls);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (lbls->remedy && !lv_obj_has_flag(cont, LV_OBJ_FLAG_HIDDEN)) {
+        recenter(cont);
+    }
+#endif
+
     if (busy) {
-        /* The remedy line is the failure story ("Check the ... settings.");
-         * it must not sit under a "Connecting to X..." title. */
-        if (lbls->remedy) {
-            lv_obj_add_flag(lbls->remedy, LV_OBJ_FLAG_HIDDEN);
-        }
         /* Only pulse while visible; show() arms it otherwise. */
         if (!lv_obj_has_flag(cont, LV_OBJ_FLAG_HIDDEN)) {
             pulse_start(lbls);
         }
     } else {
-        if (lbls->remedy) {
-            lv_obj_remove_flag(lbls->remedy, LV_OBJ_FLAG_HIDDEN);
-        }
         pulse_stop(lbls);
     }
 }
@@ -344,11 +403,76 @@ void nina_empty_state_set_title(lv_obj_t *cont, const char *title)
         return;
     }
     lv_label_set_text(lbls->title, title);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    sync_remedy(lbls);
+    if (!lv_obj_has_flag(cont, LV_OBJ_FLAG_HIDDEN)) {
+        recenter(cont);
+    }
+#endif
 }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+void nina_empty_state_set_side_icon(lv_obj_t *cont)
+{
+    if (!cont) {
+        return;
+    }
+
+    empty_state_labels_t *lbls = (empty_state_labels_t *)lv_obj_get_user_data(cont);
+    if (!lbls || !lbls->icon || lbls->side) {
+        return;
+    }
+
+    /* The text needs a column of its own to sit beside the icon. */
+    lv_obj_t *col = lv_obj_create(cont);
+    if (!col) {
+        return;
+    }
+    lv_obj_remove_style_all(col);
+    lv_obj_set_size(col, EMPTY_STATE_SIDE_TEXT_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_set_size(cont, EMPTY_STATE_SIDE_ICON_W + EMPTY_STATE_SIDE_GAP + EMPTY_STATE_SIDE_TEXT_W,
+                    LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(cont,
+                          LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(cont, EMPTY_STATE_SIDE_GAP, 0);
+
+    lv_obj_set_style_text_font(lbls->icon, &lv_font_material_idle_240, 0);
+    lv_obj_set_width(lbls->icon, EMPTY_STATE_SIDE_ICON_W);
+
+    lv_obj_set_parent(lbls->title, col);
+    lv_obj_set_style_text_font(lbls->title, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_align(lbls->title, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_style_margin_top(lbls->title, 0, 0);
+    if (lbls->remedy) {
+        lv_obj_set_parent(lbls->remedy, col);
+        lv_obj_set_style_text_font(lbls->remedy, &lv_font_montserrat_28, 0);
+        lv_obj_set_style_text_align(lbls->remedy, LV_TEXT_ALIGN_LEFT, 0);
+    }
+
+    lbls->side  = true;
+    lbls->row_w = EMPTY_STATE_SIDE_TEXT_W;
+    lbls->seg_h = EMPTY_STATE_SIDE_SEG_H;
+    lv_obj_set_parent(lbls->row, col);
+    lv_obj_set_height(lbls->row, lbls->seg_h);
+    lv_obj_set_style_margin_top(lbls->row, EMPTY_STATE_SIDE_ROW_MARGIN, 0);
+    lv_obj_set_parent(lbls->bar_lbl, col);
+    lv_obj_set_style_text_font(lbls->bar_lbl, &lv_font_montserrat_36, 0);
+    lv_obj_set_style_margin_top(lbls->bar_lbl, EMPTY_STATE_SIDE_CAP_GAP, 0);
+
+    recenter(cont);
+}
+#endif
 
 const char *nina_empty_state_wait_title(const char *normal)
 {
-    return net_sta_has_ip() ? normal : "Waiting for WiFi";
+    return net_sta_has_ip() ? normal : EMPTY_STATE_WIFI_TITLE;
 }
 
 void nina_empty_state_set_progress(lv_obj_t *cont, int done, int total)
@@ -393,13 +517,13 @@ void nina_empty_state_set_progress(lv_obj_t *cont, int done, int total)
      * it (floor), so the row still fills as the work completes. */
     int n = (total > EMPTY_STATE_SEG_MAX) ? EMPTY_STATE_SEG_MAX : total;
     int lit = (total > EMPTY_STATE_SEG_MAX) ? (int)(((long)done * n) / total) : done;
-    int seg_w = (EMPTY_STATE_ROW_W - (n - 1) * EMPTY_STATE_SEG_GAP) / n;
+    int seg_w = (lbls->row_w - (n - 1) * EMPTY_STATE_SEG_GAP) / n;
     if (seg_w < 1) {
         seg_w = 1;
     }
     for (int i = 0; i < EMPTY_STATE_SEG_MAX; i++) {
         if (i < n) {
-            lv_obj_set_size(lbls->segs[i], seg_w, EMPTY_STATE_SEG_H);
+            lv_obj_set_size(lbls->segs[i], seg_w, lbls->seg_h);
             lv_obj_remove_flag(lbls->segs[i], LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(lbls->segs[i], LV_OBJ_FLAG_HIDDEN);
@@ -425,6 +549,61 @@ void nina_empty_state_set_progress(lv_obj_t *cont, int done, int total)
 /* ── Static helpers ─────────────────────────────────────────────────── */
 
 /**
+ * @brief Show the remedy line only when it fits what the title says.
+ *
+ * It is the failure story ("Check the ... settings."), so it must not sit
+ * under a "Connecting to X..." title. On landscape it also stays away while
+ * the title says the panel itself is waiting for WiFi.
+ */
+static void sync_remedy(empty_state_labels_t *lbls)
+{
+    if (!lbls->remedy) {
+        return;
+    }
+    bool hide = lbls->busy;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (strcmp(lv_label_get_text(lbls->title), EMPTY_STATE_WIFI_TITLE) == 0) {
+        hide = true;
+    }
+#endif
+    if (hide) {
+        lv_obj_add_flag(lbls->remedy, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(lbls->remedy, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/**
+ * @brief Put the block's vertical midpoint at its panel y (280 stacked, 298
+ *        beside the icon), whatever padding the parent has.
+ *
+ * Some consumers stretch the container over the whole parent as an opaque
+ * backdrop. That one must not move, so its content is shifted with padding.
+ */
+static void recenter(lv_obj_t *cont)
+{
+    empty_state_labels_t *lbls = (empty_state_labels_t *)lv_obj_get_user_data(cont);
+    int mid = (lbls && lbls->side) ? EMPTY_STATE_SIDE_MID_Y : EMPTY_STATE_MID_Y;
+    lv_area_t a;
+
+    lv_obj_update_layout(cont);
+    int cont_h = (int)lv_obj_get_height(cont);
+
+    if (lv_obj_get_style_height(cont, LV_PART_MAIN) != LV_SIZE_CONTENT) {
+        lv_obj_get_coords(cont, &a);
+        int shift = cont_h - 2 * (mid - (int)a.y1);
+        lv_obj_set_style_pad_top(cont, shift < 0 ? -shift : 0, 0);
+        lv_obj_set_style_pad_bottom(cont, shift > 0 ? shift : 0, 0);
+        lv_obj_set_style_pad_hor(cont, lv_obj_get_width(cont) / 10, 0);
+        return;
+    }
+
+    lv_obj_get_content_coords(lv_obj_get_parent(cont), &a);
+    lv_obj_align(cont, LV_ALIGN_TOP_MID, 0, mid - (int)a.y1 - cont_h / 2);
+}
+#else
+/**
  * @brief Put the container's visual midpoint back at ~42% of the panel.
  *
  * The container is LV_SIZE_CONTENT, so its height changes whenever a child
@@ -438,6 +617,7 @@ static void recenter(lv_obj_t *cont)
     int cont_h = (int)lv_obj_get_height(cont);
     lv_obj_set_y(cont, screen_size() * 42 / 100 - cont_h / 2);
 }
+#endif
 
 /**
  * @brief Colour every segment: lit ones the progress tone, the rest the track.
@@ -540,7 +720,12 @@ static void apply_colors(empty_state_labels_t *lbls,
         paint_segments(lbls);
     }
     if (lbls->bar_lbl) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        uint32_t cap_color = title_color;
+#else
+        uint32_t cap_color = remedy_color;
+#endif
         lv_obj_set_style_text_color(lbls->bar_lbl,
-                                    lv_color_hex(remedy_color), 0);
+                                    lv_color_hex(cap_color), 0);
     }
 }

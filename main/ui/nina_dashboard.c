@@ -547,11 +547,32 @@ bool nina_dashboard_page_is_available(int page_idx) {
     return get_page_obj(page_idx) != NULL;
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* The dimmer and the backdrop of the offline page take the page background. */
+static void theme_page_overlays(dashboard_page_t *p) {
+    if (!current_theme) return;
+    const lv_color_t bg = lv_color_hex(current_theme->bg_main);
+    if (p->stale_overlay)    lv_obj_set_style_bg_color(p->stale_overlay, bg, 0);
+    if (p->empty_state_cont) lv_obj_set_style_bg_color(p->empty_state_cont, bg, 0);
+}
+#endif
+
 /* Set theme colors on all widgets in a page */
 static void apply_theme_to_page(dashboard_page_t *p) {
     if (!p->page || !current_theme) return;
 
     int gb = app_config_get()->color_brightness;
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    theme_page_overlays(p);
+    if (p->layout == 0) {
+        nina_layout_dashboard_landscape_apply_theme(p);
+        if (p->empty_state_cont) {
+            nina_empty_state_apply_theme(p->empty_state_cont, current_theme, gb);
+        }
+        return;
+    }
+#endif
 
     /* Layout 1 has none of the arc-path widgets below. Re-theme the
      * layout body plus the shared empty state, then stop. */
@@ -726,15 +747,20 @@ static void create_page_overlays(dashboard_page_t *p, int page_index);
 
 /* Resolve a stored nina_layout to one this binary can actually draw.
  *
- * Layouts 2 to 4 exist only in the round build, so the square build resolves
- * them to the Dashboard HERE, at page-build time, and never rewrites the stored
- * value: a board moved back to a round panel gets the user's choice again.
- * Layouts 8 and 9 draw on both families. */
+ * Layouts 2 and 4 exist only in the round build, so the square and landscape
+ * builds resolve them to the Dashboard HERE, at page-build time, and never
+ * rewrite the stored value: a board moved back to a round panel gets the user's
+ * choice again. Layouts 8 and 9 draw on every family. */
 static uint8_t layout_for_family(uint8_t stored) {
 #if CONFIG_NINA_FAMILY_ROUND
     /* Round draws 0, 2, 4, 5, 7, 8 and 9. Image-forward (1) is a square board
      * and 3 and 6 are retired ids, so all three fall back to the Dashboard here. */
     return (stored == 2 || stored == 4 || stored == 5 || stored == 7 ||
+            stored == 8 || stored == 9) ? stored : 0;
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Landscape draws 0, 1, 5, 7, 8 and 9. Halo (2) and Orbit (4) are round
+     * only and 3 and 6 are retired ids. */
+    return (stored == 1 || stored == 5 || stored == 7 ||
             stored == 8 || stored == 9) ? stored : 0;
 #else
     /* Square draws 0, 1, 5, 7, 8 and 9. */
@@ -805,7 +831,7 @@ static void create_dashboard_page(dashboard_page_t *p, lv_obj_t *parent, int pag
 
     p->page = lv_obj_create(parent);
     lv_obj_remove_style_all(p->page);
-    lv_obj_set_size(p->page, screen_size() - 2 * OUTER_PADDING, screen_size() - 2 * OUTER_PADDING);
+    lv_obj_set_size(p->page, screen_w() - 2 * OUTER_PADDING, screen_h() - 2 * OUTER_PADDING);
     lv_obj_set_style_pad_gap(p->page, GRID_GAP, 0);
 
     /* A full-bleed layout negates the parent's padding, whatever it is (16 on
@@ -819,7 +845,7 @@ static void create_dashboard_page(dashboard_page_t *p, lv_obj_t *parent, int pag
          * layout body so it builds against the real full-panel root. The
          * shared overlays created below inherit the full-screen size, which
          * is what a full-bleed page wants. */
-        lv_obj_set_size(p->page, screen_size(), screen_size());
+        lv_obj_set_size(p->page, screen_w(), screen_h());
         lv_obj_set_pos(p->page, -parent_pad, -parent_pad);
 
         /* On a round capture layout the SPINE owns the picture: it has to exist
@@ -890,6 +916,15 @@ static void create_dashboard_page(dashboard_page_t *p, lv_obj_t *parent, int pag
     nina_layout_image_reattach_capture(page_index);
     nina_dashboard_refresh_view(page_index);
     return;
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Landscape Dashboard: full-bleed, with a small picture of its own. */
+    lv_obj_set_size(p->page, screen_w(), screen_h());
+    lv_obj_set_pos(p->page, -parent_pad, -parent_pad);
+    p->alt.inst = page_index;
+    nina_layout_dashboard_landscape_create(p, p->page, page_index);
+    create_page_overlays(p, page_index);
+    nina_layout_image_reattach_capture(page_index);
+    nina_dashboard_refresh_view(page_index);
 #else
     static lv_coord_t col_dsc[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
     static lv_coord_t row_dsc[] = {
@@ -1216,6 +1251,43 @@ static void create_dashboard_page(dashboard_page_t *p, lv_obj_t *parent, int pag
 #endif
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Where each landscape layout has room for the "Last update" badge. @c x is the
+ * badge's right edge when @c right is set, else its left edge. */
+typedef struct {
+    int16_t x, y;
+    bool right;
+    bool plain;                 /* no background, no padding */
+    uint8_t pad_ver;
+    const lv_font_t *font;
+} stale_badge_pos_t;
+
+static void place_stale_badge(lv_obj_t *lbl, uint8_t layout) {
+    static const stale_badge_pos_t POS[] = {
+        [0] = { .x = 987,  .y = 23,  .right = true,  .plain = true, .font = &lv_font_montserrat_20 },
+        [1] = { .x = 798,  .y = 45,  .right = false, .pad_ver = 2,  .font = &lv_font_montserrat_16 },
+        [5] = { .x = 648,  .y = 146, .right = true,  .pad_ver = 4,  .font = &lv_font_montserrat_20 },
+        [7] = { .x = 8,    .y = 4,   .right = false, .pad_ver = 4,  .font = &lv_font_montserrat_16 },
+        [8] = { .x = 474,  .y = 8,   .right = false, .pad_ver = 4,  .font = &lv_font_montserrat_20 },
+        [9] = { .x = 1008, .y = 12,  .right = true,  .pad_ver = 4,  .font = &lv_font_montserrat_20 },
+    };
+    if (layout >= sizeof(POS) / sizeof(POS[0]) || !POS[layout].font) layout = 0;
+    const stale_badge_pos_t *b = &POS[layout];
+
+    lv_obj_set_style_text_font(lbl, b->font, 0);
+    lv_obj_set_style_pad_ver(lbl, b->pad_ver, 0);
+    if (b->plain) {
+        lv_obj_set_style_pad_hor(lbl, 0, 0);
+        lv_obj_set_style_bg_opa(lbl, LV_OPA_TRANSP, 0);
+    }
+    if (b->right) {
+        lv_obj_align(lbl, LV_ALIGN_TOP_RIGHT, b->x - screen_w(), b->y);
+    } else {
+        lv_obj_align(lbl, LV_ALIGN_TOP_LEFT, b->x, b->y);
+    }
+}
+#endif
+
 static void create_page_overlays(dashboard_page_t *p, int page_index) {
     /* Stale data indicator — floating label in upper-right corner */
     p->lbl_stale = lv_label_create(p->page);
@@ -1243,6 +1315,9 @@ static void create_page_overlays(dashboard_page_t *p, int page_index) {
     } else {
         lv_obj_align(p->lbl_stale, LV_ALIGN_TOP_RIGHT, -4, 4);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    place_stale_badge(p->lbl_stale, p->layout);
+#endif
     lv_obj_add_flag(p->lbl_stale, LV_OBJ_FLAG_HIDDEN);
 
     /* Stale overlay — semi-transparent dim for heavily stale data (> 2 min) */
@@ -1253,6 +1328,11 @@ static void create_page_overlays(dashboard_page_t *p, int page_index) {
     lv_obj_set_style_bg_color(p->stale_overlay, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(p->stale_overlay, LV_OPA_40, 0);
     lv_obj_add_flag(p->stale_overlay, LV_OBJ_FLAG_HIDDEN);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The badge stays readable over the dimmed page. Done before the offline
+     * page exists, which must still cover the badge. */
+    lv_obj_move_foreground(p->lbl_stale);
+#endif
 
     /* Disconnected full-screen branded overlay (IDLE-04, Plan 02).
      * Floats over the bento grid; hidden initially; shown by update_disconnected_state.
@@ -1285,6 +1365,9 @@ static void create_page_overlays(dashboard_page_t *p, int page_index) {
         }
     }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    theme_page_overlays(p);
+#endif
 }
 
 /* Page indicator dots at the bottom */
@@ -1545,6 +1628,8 @@ void nina_layout_alt_set_view(dashboard_page_t *p, nina_view_mode_t mode) {
         case 0: nina_layout_dashboard_round_set_view(p, mode); break;
         case 2: nina_layout_halo_set_view(p, mode); break;
         case 4: nina_layout_orbit_set_view(p, mode); break;
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+        case 0: nina_layout_dashboard_landscape_set_view(p, mode); break;
 #endif
         case 5: nina_layout_rail_set_view(p, mode); break;
         case 7: nina_layout_rings_set_view(p, mode); break;
@@ -1716,7 +1801,7 @@ void create_nina_dashboard(lv_obj_t *parent, int instance_count) {
 
     main_cont = lv_obj_create(scr_dashboard);
     lv_obj_remove_style_all(main_cont);
-    lv_obj_set_size(main_cont, screen_size(), screen_size());
+    lv_obj_set_size(main_cont, screen_w(), screen_h());
     lv_obj_set_style_bg_color(main_cont, lv_color_hex(current_theme->bg_main), 0);
     lv_obj_set_style_bg_opa(main_cont, LV_OPA_COVER, 0);
     /* Every page now carries its own round composition, so the universal page
@@ -1884,13 +1969,12 @@ void nina_dashboard_rebuild_slot(int instance) {
         have = false;
         layout_swap = true;
         swap_in_place = (active_page == NINA_PAGE_OFFSET + instance);
-        /* Keep the retained picture when the new layout shows it with the same
-         * fit, so it appears at once. The store owns only the buffer and its
+        /* Keep the retained picture when the new layout can show the same
+         * buffer, so it appears at once. The store owns only the buffer and its
          * descriptor, no widget pointer, and the new tree reattaches it inside
          * create_dashboard_page() (nina_layout_image_reattach_capture()). */
         if (nina_layout_uses_capture(old_layout) &&
-            !(nina_layout_uses_capture(want_layout) &&
-              nina_layout_capture_fit(old_layout) == nina_layout_capture_fit(want_layout))) {
+            !nina_layout_capture_same(old_layout, want_layout)) {
             nina_layout_image_release_capture(instance);
         }
         if (pages[instance].arc_timer) {
@@ -2319,7 +2403,7 @@ void nina_dashboard_show_page_animated(int page_index, int instance_count, int e
         lv_anim_start(&a);
     } else if ((effect == 2 || effect == 3) && old_obj) {
         /* Slide left (2) or slide right (3) */
-        int slide_dist = screen_size();
+        int slide_dist = screen_w();
         /* effect 2 = slide-left: old goes left, new enters from right
          * effect 3 = slide-right: old goes right, new enters from left */
         int old_end_x   = (effect == 2) ? -slide_dist : slide_dist;

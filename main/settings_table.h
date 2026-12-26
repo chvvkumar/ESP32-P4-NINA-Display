@@ -149,6 +149,10 @@
     FLT       (moon_lat,                     "moon_lat",                     0.0f,  -90.0f, 90.0f)  /* no prior clamp; obviously-correct latitude bound */ \
     FLT       (moon_lon,                     "moon_lon",                     0.0f,  -180.0f,180.0f) /* no prior clamp; obviously-correct longitude bound */ \
     INT_RESET (solar_band,                   "solar_band",                   0,     0,     23) \
+    /* -- Picture page layouts (v85): 0 = Layout A (default), 1 = Layout B. Read on landscape panels only -- */ \
+    INT_RESET (goes_layout,                  "goes_layout",                  0,     0,     1) \
+    INT_RESET (moon_layout,                  "moon_layout",                  0,     0,     1) \
+    INT_RESET (solar_layout,                 "solar_layout",                 0,     0,     1) \
     INT       (moon_flip_u,                  "moon_flip_u",                  0,     0,     1) \
     INT       (moon_flip_v,                  "moon_flip_v",                  0,     0,     1) \
     FLT       (moon_roll_offset,             "moon_roll_offset",             -7.0f, -180.0f,180.0f) \
@@ -231,7 +235,7 @@
     INT_RESET (flights_range_nm,             "flights_range_nm",             50,    10,    250)   /* Radar Scope outer ring, nautical miles. RESET for the same reason: 0 from an unset blob must not become a 10 nm scope */ \
     INT_RESET (flights_min_el,               "flights_min_el",               10,    0,     89)    /* elevation gate in degrees; contacts below it are counted, not drawn. RESET: 0 is a legal value here, so only an out-of-range byte (>89) falls back to the default */ \
     INT_RESET (flights_up_azimuth,           "flights_up_azimuth",           0,     0,     359)   /* which azimuth is drawn "up". RESET rather than wrap: both writers (the on-device drag and the web field) already store a wrapped 0-359 value, so anything outside it is a stale byte and north-up is the safe fallback */ \
-    INT_RESET (flights_mode,                 "flights_mode",                 0,     0,     2)     /* 0 = Sky Dome (default), 1 = Radar Scope, 2 = Board. RESET, not clamp: an unknown mode (stale byte, or a mode a future firmware knows) falls back to Sky Dome rather than to the nearest bound */     /* -- ADS-B route lookup (v69) -- */     BOOL      (flights_route_lookup,         "flights_route_lookup",         true)  /* look up each flight's origin-destination pair online (adsb.im). Default on; off keeps the ADS-B page fully local */ \
+    INT_RESET (flights_mode,                 "flights_mode",                 0,     0,     3)     /* 0 = Sky Dome (default), 1 = Radar Scope, 2 = Board, 3 = Radar Scope with aircraft list (landscape; square and round keep the value and draw the Radar Scope). RESET, not clamp: an unknown mode (stale byte, or a mode a future firmware knows) falls back to Sky Dome rather than to the nearest bound */     /* -- ADS-B route lookup (v69) -- */     BOOL      (flights_route_lookup,         "flights_route_lookup",         true)  /* look up each flight's origin-destination pair online (adsb.im). Default on; off keeps the ADS-B page fully local */ \
     /* -- ADS-B Radar Scope labels (v70) -- */ \
     INT_RESET (flights_label_max,            "flights_label_max",            64,    0,     64)    /* how many Radar Scope contacts get a text label: 0 = none, 1..63 = at most N, nearest first, 64 (= ADSB_MAX_AC) = every drawn contact. RESET, not clamp: a stale byte above 64 falls back to "all", never to a partial count the user never chose */ \
     /* -- ADS-B Radar Scope icon style (v71) -- */ \

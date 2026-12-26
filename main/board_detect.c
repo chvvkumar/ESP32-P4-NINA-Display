@@ -56,6 +56,7 @@ const char *board_detect_controller_name(board_controller_t controller)
     switch (controller) {
     case BOARD_CTRL_JD9365: return "JD9365";
     case BOARD_CTRL_ST7703: return "ST7703";
+    case BOARD_CTRL_EK79007: return "EK79007";
     default:                return "unknown";
     }
 }

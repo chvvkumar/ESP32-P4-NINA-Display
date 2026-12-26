@@ -29,6 +29,9 @@ void nina_info_overlay_hide(void);
 /** Check visibility. */
 bool nina_info_overlay_visible(void);
 
+/** Rig (NINA instance index) of the open panel, -1 when hidden. Call under display lock. */
+int nina_info_overlay_get_rig(void);
+
 /** Check if an overlay data fetch has been requested. */
 bool nina_info_overlay_requested(void);
 

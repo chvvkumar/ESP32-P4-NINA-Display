@@ -1,6 +1,7 @@
 /* Host test for main/tonight_view.c over the demo forecast (main/astro_demo.json,
  * site 39.03 N, 110.32 W, first hour 2026-12-20T21:00Z). */
 #include "tonight_view.h"
+#include "moon_ephemeris.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -749,6 +750,86 @@ int main(void)
     check_str("NAN temp graph: value", graph.now_value, "--");
     check("NAN temp graph: texts ok", graph_text_ok(&graph));
     fc = demo;
+
+    /* ---- Twenty hour axis ---- */
+    {
+        static tonight_axis_t axis;
+        const uint32_t start = tonight_axis_start(&fc, &night);
+        check("axis: start on a whole hour", start != 0 && start % 3600u == 0);
+        const uint32_t axis_end = start + TONIGHT_AXIS_HOURS * 3600u;
+        bool inside = night.night_count > 0;
+        for (int i = night.night_start; i < night.night_start + night.night_count; i++) {
+            inside = inside && fc.hours[i].utc >= start && fc.hours[i].utc + 3600u <= axis_end;
+        }
+        check("axis: every night hour inside the axis", inside);
+
+        astro_night_t odd = night;
+        odd.night_start = 2;
+        odd.night_count = 20;
+        check("axis: 20 h night starts at the first night hour",
+              tonight_axis_start(&fc, &odd) == fc.hours[2].utc);
+        odd.night_count = 18;
+        check("axis: 18 h night starts at the first night hour",
+              tonight_axis_start(&fc, &odd) == fc.hours[2].utc);
+        odd.night_count = 17;
+        check("axis: 17 h night starts an hour before it",
+              tonight_axis_start(&fc, &odd) == fc.hours[2].utc - 3600u);
+        odd.night_start = -1;
+        check("axis: no night, no start", tonight_axis_start(&fc, &odd) == 0);
+
+        build(&us, &lim, now);
+        axis.start_utc = start;
+        tonight_axis_lanes(&fc, &lim, &axis);
+        bool same = view.night_hours > 0;
+        for (int i = 0; i < view.night_hours; i++) {
+            const uint32_t k = (view.hour_utc[i] - start) / 3600u;
+            same = same && k < TONIGHT_AXIS_HOURS && axis.lane[0][k] == view.cloud[i] &&
+                   axis.lane[1][k] == view.seeing[i] && axis.lane[2][k] == view.transp[i] &&
+                   axis.lane[3][k] == view.wind[i] && axis.lane[4][k] == view.frost[i];
+        }
+        check("axis: lanes equal the view's lanes on the shared night hours", same);
+
+        /* The first 4 forecast hours removed: every index moves, no time does. */
+        static tonight_axis_t cut;
+        memmove(&fc.hours[0], &fc.hours[4], (size_t)(fc.count - 4) * sizeof(fc.hours[0]));
+        fc.count -= 4;
+        cut.start_utc = start;
+        tonight_axis_lanes(&fc, &lim, &cut);
+        bool none = true, kept = true;
+        int before = 0;
+        for (int k = 0; k < TONIGHT_AXIS_HOURS; k++) {
+            const bool early = start + (uint32_t)k * 3600u < fc.hours[0].utc;
+            before += early;
+            for (int l = 0; l < TONIGHT_AXIS_LANES; l++) {
+                if (early) none = none && cut.lane[l][k] == TONIGHT_ZONE_NONE;
+                else       kept = kept && cut.lane[l][k] == axis.lane[l][k];
+            }
+        }
+        check("axis: hours before the first forecast hour are NONE", before > 0 && none);
+        check("axis: the other hours keep their place", kept);
+        fc = demo;
+
+        fc.hours[night.night_start].cloud = NAN;
+        const uint32_t gap = (fc.hours[night.night_start].utc - start) / 3600u;
+        tonight_axis_lanes(&fc, &lim, &axis);       /* over the earlier result */
+        check("axis: a NAN cloud hour is NONE", axis.lane[0][gap] == TONIGHT_ZONE_NONE &&
+              axis.lane[1][gap] == view.seeing[0]);
+        fc = demo;
+
+        tonight_axis_sky(start, LAT, LON, &axis);
+        check("axis sky: start kept, lanes untouched", axis.start_utc == start &&
+              axis.lane[1][gap] == view.seeing[0]);
+        check("axis sky: sun below -18 at the middle sample, above the horizon at the last",
+              axis.sun_alt[TONIGHT_AXIS_SAMPLES / 2] < -18.0f &&
+              axis.sun_alt[TONIGHT_AXIS_SAMPLES - 1] > 0.0f);
+        bool alt = true;
+        for (int i = 0; i < TONIGHT_AXIS_SAMPLES; i += 60) {
+            const float want = moon_altitude_deg((time_t)(start + (uint32_t)i * 600u),
+                                                 (double)LAT, (double)LON);
+            alt = alt && fabsf(axis.moon_alt[i] - want) < 0.001f;
+        }
+        check("axis sky: moon altitude equals moon_altitude_deg() at samples 0, 60 and 120", alt);
+    }
 
     printf("\n%s (%d failures)\n", fails == 0 ? "ALL PASSED" : "FAILED", fails);
     return fails == 0 ? 0 : 1;

@@ -7,6 +7,7 @@
 #   .\build_firmware.ps1 -FullClean   # Clean rebuild
 #   .\build_firmware.ps1 -Family round # Build the round-family binary (build_round/)
 #   .\build_firmware.ps1 -Family square # Explicit square build (the default)
+#   .\build_firmware.ps1 -Family landscape # Build the landscape-family binary (build_landscape/)
 #   .\build_firmware.ps1 -OTA         # Build + OTA flash to both devices
 #   .\build_firmware.ps1 -OTA -Devices "NinaDash1.lan","NinaDash2.lan"
 #   .\build_firmware.ps1 -Release      # Enforce clean tree + tag matches version.txt, fail otherwise
@@ -15,7 +16,7 @@
     Justification='Dev tool: password sourced from env var or interactive prompt; not persisted.')]
 param(
     [string]$IdfPath = "C:\Espressif\frameworks\esp-idf-v5.5.2",
-    [ValidateSet("square", "round")]
+    [ValidateSet("square", "round", "landscape")]
     [string]$Family = "square",
     [switch]$FullClean,
     [switch]$OTA,
@@ -67,13 +68,13 @@ if ($PSBoundParameters.Count -eq 0) {
                     $newPath = Read-Host "  IDF Path [$IdfPath]"
                     if (-not [string]::IsNullOrWhiteSpace($newPath)) { $IdfPath = $newPath }
                 }
-                '5' { $Family = if ($Family -eq 'square') { 'round' } else { 'square' } }
+                '5' { $Family = switch ($Family) { 'square' { 'round' } 'round' { 'landscape' } default { 'square' } } }
                 default { Write-Host "  Unknown option: $choice" -ForegroundColor Red }
             }
         }
     }
 
-    if ($Family -eq 'round' -and $OTA) { Write-Host "  OTA disabled: no round device configured" -ForegroundColor Yellow; $OTA = $false }
+    if ($Family -ne 'square' -and $OTA) { Write-Host "  OTA disabled: no $Family device configured" -ForegroundColor Yellow; $OTA = $false }
 
     # Show final summary
     $summary = @("Build")
@@ -83,6 +84,13 @@ if ($PSBoundParameters.Count -eq 0) {
     Write-Host ""
     Write-Host "  Building: $($summary -join ' + ')" -ForegroundColor Cyan
     Write-Host ""
+}
+
+# The default OTA target is a square device. Any other family must name its
+# devices, so a round or landscape image is never pushed to the default.
+if ($OTA -and $Family -ne 'square' -and -not $PSBoundParameters.ContainsKey('Devices')) {
+    Write-Error "-OTA with -Family $Family needs -Devices: the default device is a square panel."
+    exit 1
 }
 
 $ProjectDir = $PSScriptRoot

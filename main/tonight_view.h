@@ -132,6 +132,32 @@ void tonight_graph_build(const astro_forecast_t *fc, const astro_night_t *night,
                          tonight_metric_t metric, const tonight_units_t *units,
                          const tonight_limits_t *lim, uint32_t now_utc, tonight_graph_t *out);
 
+/* ---- Twenty hours on one axis: afternoon, night and morning ------------ */
+
+#define TONIGHT_AXIS_HOURS   20
+#define TONIGHT_AXIS_SAMPLES 121          /* every 10 minutes, both ends */
+#define TONIGHT_AXIS_LANES   5            /* cloud, seeing, transparency, wind, dew and frost */
+
+typedef struct {
+    uint32_t start_utc;                   /* whole hour */
+    tonight_zone_t lane[TONIGHT_AXIS_LANES][TONIGHT_AXIS_HOURS];   /* NONE: no forecast for that hour */
+    float    moon_alt[TONIGHT_AXIS_SAMPLES];
+    float    sun_alt[TONIGHT_AXIS_SAMPLES];
+} tonight_axis_t;
+
+/** First hour of the axis: 9 hours before the middle of the night hours, or the
+ *  first night hour when the night is over 18 hours long. 0 without a night. */
+uint32_t tonight_axis_start(const astro_forecast_t *fc, const astro_night_t *night);
+
+/** Set start_utc and fill both altitude series; the lanes are left alone. Slow
+ *  (121 double precision Moon positions): only the Astrospheric poll task calls
+ *  it, with neither the client mutex nor the display lock held. */
+void tonight_axis_sky(uint32_t start_utc, float lat, float lon, tonight_axis_t *out);
+
+/** Fill the lanes for the hours from @p out->start_utc on, which the caller sets
+ *  first. Hours are matched by time, not by index. The altitudes are left alone. */
+void tonight_axis_lanes(const astro_forecast_t *fc, const tonight_limits_t *lim, tonight_axis_t *out);
+
 /** Local time: "23:00" or "05:02"; on the 12 hour clock "11 PM" on the hour,
  *  else "5:02 AM". Rounded to the minute. */
 void tonight_format_hour(char *out, size_t size, uint32_t utc, const tonight_units_t *units);

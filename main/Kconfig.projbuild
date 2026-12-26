@@ -16,7 +16,20 @@ choice NINA_PANEL_FAMILY
 
     config NINA_FAMILY_ROUND
         bool "Round (3.4C 800x800 and 4C 720x720, JD9365)"
+
+    config NINA_FAMILY_LANDSCAPE
+        bool "Landscape 1024x600 (ESP32-P4-WIFI6-Touch-LCD-7B, EK79007)"
 endchoice
+
+config NINA_PROBE_PANEL_ID
+    bool "Read the panel ID at boot (bench only)"
+    depends on NINA_FAMILY_LANDSCAPE
+    default n
+    help
+        Reads the panel controller ID over MIPI-DSI before the display starts
+        and logs it. The read has no timeout: if the panel does not answer, the
+        boot stops there, before the web server starts. Enable it only on a
+        bench with a serial cable attached.
 
 # espressif/esp_hosted 3.1.0 (published 2026-11-05) made its USB host
 # dependencies conditional on these three options, with rules of the form

@@ -65,6 +65,16 @@ int main(void)
      * ("safe square side"), which is the same arithmetic, so they are not
      * re-asserted through a family macro this binary does not carry. */
 
+    printf("\n== page root width and height ==\n");
+    screen_geom_set_wh(1024, 600, 0, 0);
+    check_int("1024x600: ui_page_root_w", ui_page_root_w(), 992);
+    check_int("1024x600: ui_page_root_h", ui_page_root_h(), 568);
+    check_int("1024x600: ui_page_root_size", ui_page_root_size(), 568);
+    screen_geom_set(720, 0, 0);
+    check_int("720: ui_page_root_w", ui_page_root_w(), 688);
+    check_int("720: ui_page_root_h", ui_page_root_h(), 688);
+    check_int("720: ui_page_root_size", ui_page_root_size(), 688);
+
     printf("\n%s (%d failure%s)\n", fails == 0 ? "PASS" : "FAIL", fails, fails == 1 ? "" : "s");
     return fails == 0 ? 0 : 1;
 }

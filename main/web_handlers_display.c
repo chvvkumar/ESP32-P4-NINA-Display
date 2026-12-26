@@ -509,7 +509,7 @@ esp_err_t widget_style_post_handler(httpd_req_t *req)
 }
 
 // Handler for live screen rotation adjustment (no reboot needed)
-static void disp_set_screen_rotation(app_config_t *cfg, int v) { cfg->screen_rotation = (uint8_t)v; }
+static void disp_set_screen_rotation(app_config_t *cfg, int v) { cfg->screen_rotation = (uint8_t)screen_rotation_normalize(v); }
 static void disp_after_screen_rotation(const app_config_t *cfg, int v)
 {
     (void)cfg;
@@ -569,8 +569,8 @@ esp_err_t page_post_handler(httpd_req_t *req)
 // reused across all screenshot requests.
 //
 // The two encoder buffers below are also allocated once at boot and kept for
-// the life of the firmware. They cost 1.5 MB of PSRAM permanently
-// (720x720x2 input + 512 KB output); that was chosen deliberately because
+// the life of the firmware. They cost 1.5 to 1.8 MB of PSRAM permanently
+// (width x height x 2 input + 512 KB output); that was chosen deliberately because
 // request-time jpeg_alloc_encoder_mem() fails once the image-page frame rings
 // fragment PSRAM, and at boot the heap is still contiguous.
 static jpeg_encoder_handle_t s_jpeg_encoder = NULL;
@@ -582,9 +582,9 @@ static SemaphoreHandle_t s_screenshot_mutex = NULL;   /* serialises use of the s
 
 /* RGB565 input reserve for the screenshot encoder. Allocated once at boot from
  * screenshot_encoder_init(), which runs after board_profile_init(), so the
- * panel width is already resolved. No family-maximum rule: the panel row cannot
- * change without a restart, and a restart re-runs this. */
-#define SCREENSHOT_IN_RESERVE   ((size_t)screen_size() * (size_t)screen_size() * 2)
+ * panel width and height are already resolved. No family-maximum rule: the panel
+ * row cannot change without a restart, and a restart re-runs this. */
+#define SCREENSHOT_IN_RESERVE   ((size_t)screen_w() * (size_t)screen_h() * 2)
 #define SCREENSHOT_OUT_RESERVE  ((size_t)512 * 1024)
 
 void screenshot_encoder_init(void)

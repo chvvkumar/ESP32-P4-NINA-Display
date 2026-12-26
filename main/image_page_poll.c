@@ -174,6 +174,24 @@ static bool   s_rs_set_v    = false;
 static double s_rs_lat      = 1e9;
 static double s_rs_lon      = 1e9;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+static moon_path_t s_rs_path;            /* sky path of the cached rise and set, guarded by s_rs_mux */
+
+bool moon_path_get(moon_path_t *out)
+{
+    portENTER_CRITICAL(&s_rs_mux);
+    *out = s_rs_path;
+    portEXIT_CRITICAL(&s_rs_mux);
+    return out->valid;
+}
+
+float moon_cycle_get(void)
+{
+    /* Lock-free like moon_caption(). */
+    return s_moon_state.phase_name ? s_moon_state.cycle : -1.0f;
+}
+#endif
+
 /* Refresh the rise/set cache when stale (>= 30 s) or the location changed.
  * Call from goes_poll_task only — never with the display lock held. */
 static void moon_rise_set_refresh(void)
@@ -195,7 +213,27 @@ static void moon_rise_set_refresh(void)
     bool   rise_v = false, set_v = false;
     moon_rise_set(now, lat, lon, &rise_t, &rise_v, &set_t, &set_v);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* This task is the only writer, so its own unlocked reads are safe. */
+    moon_path_t path = s_rs_path;
+    if (!rise_v || !set_v || set_t <= rise_t) {
+        memset(&path, 0, sizeof(path));
+    } else if (!path.valid || path.rise != (int64_t)rise_t || path.set != (int64_t)set_t ||
+               lat != s_rs_lat || lon != s_rs_lon) {
+        path.valid = true;
+        path.rise  = (int64_t)rise_t;
+        path.set   = (int64_t)set_t;
+        for (int i = 0; i < MOON_PATH_N; i++) {
+            time_t t = rise_t + (time_t)((int64_t)(set_t - rise_t) * i / (MOON_PATH_N - 1));
+            path.alt[i] = moon_altitude_deg(t, lat, lon);
+        }
+    }
+#endif
+
     portENTER_CRITICAL(&s_rs_mux);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    s_rs_path    = path;
+#endif
     s_rs_rise    = rise_t;
     s_rs_rise_v  = rise_v;
     s_rs_set     = set_t;
@@ -503,7 +541,7 @@ static inline uint8_t anim_role(image_page_t *p, const app_config_t *cfg, int i)
 }
 
 /* Build the WMS GetMap URL for `token` under styles 1/2. `token` has already
- * passed image_page_radar_token() (A-Z0-9 only) and radar_wms_frame_url()
+ * passed image_page_radar_token() (A-Z0-9 only) and radar_wms_frame_url_win()
  * re-checks the alphabet, so the _loop.gif ban above cannot be bypassed here.
  * false when the token is neither a region/mosaic nor a known site (the page
  * caption names it). */
@@ -512,7 +550,13 @@ static bool radar_wms_url_for(char *url, size_t sz, const app_config_t *cfg,
 {
     float lat = 0.0f, lon = 0.0f;
     if (!radar_wms_region(token) && !radar_site_coords(token, &lat, &lon)) return false;
-    return radar_wms_frame_url(url, sz, cfg->radar_map_style, token, lat, lon, stamp);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const int win_w = screen_w(), win_h = screen_h();
+#else
+    const int win_w = 0, win_h = 0;             /* the 600 px frame */
+#endif
+    return radar_wms_frame_url_win(url, sz, cfg->radar_map_style, token, lat, lon, stamp,
+                                   win_w, win_h);
 }
 
 /* One small text document (WMS caps / WMTS DescribeDomains), TLS bundle, capped
@@ -774,7 +818,11 @@ static bool anim_holes_cb(const uint16_t *ref, int w, int h, void *arg)
 {
     const image_frame_t *f = arg;
     if (w != f->w || h != f->h) return false;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    return clouds_frame_holes_grid((const uint16_t *)f->buf, ref, w, h, w, 10, 6);
+#else
     return clouds_frame_holes((const uint16_t *)f->buf, ref, w, h, w);
+#endif
 }
 
 /* The sources whose frames the partial-frame gates judge. */
@@ -903,8 +951,10 @@ static bool anim_drop_incomplete(image_page_t *p, const app_config_t *cfg,
 static bool clouds_fetch_split(image_page_t *p, const app_config_t *cfg,
                                int i, const clouds_split_t *sp, image_frame_t *out)
 {
-    const int px = screen_size();
-    uint8_t *canvas = heap_caps_aligned_calloc(128, 1, (size_t)px * (size_t)px * 2,
+    const int cw = CLOUDS_PX_W;
+    const int ch = CLOUDS_PX_H;
+    /* 1024x600x2 and both square sizes are multiples of 128. */
+    uint8_t *canvas = heap_caps_aligned_calloc(128, 1, (size_t)cw * (size_t)ch * 2,
                                                MALLOC_CAP_SPIRAM);
     if (canvas == NULL) {
         ESP_LOGW(TAG, "%s: no PSRAM for the split canvas", p->name);
@@ -921,21 +971,21 @@ static bool clouds_fetch_split(image_page_t *p, const app_config_t *cfg,
         image_frame_t part = {0};
         esp_err_t err = image_fetch_custom(url, NULL, &part, anim_conn_get(p));
         if (err != ESP_OK || part.buf == NULL ||
-            part.w != (uint16_t)sp->px_w[k] || part.h != (uint16_t)px) {
+            part.w != (uint16_t)sp->px_w[k] || part.h != (uint16_t)ch) {
             if (part.buf) heap_caps_free(part.buf);
             heap_caps_free(canvas);
             return false;
         }
         const size_t row = (size_t)sp->px_w[k] * 2;
-        for (int y = 0; y < px; y++) {
-            memcpy(canvas + ((size_t)y * (size_t)px + (size_t)sp->px_x[k]) * 2,
+        for (int y = 0; y < ch; y++) {
+            memcpy(canvas + ((size_t)y * (size_t)cw + (size_t)sp->px_x[k]) * 2,
                    part.buf + (size_t)y * row, row);
         }
         heap_caps_free(part.buf);            /* before the NEXT part is fetched */
     }
     out->buf      = canvas;
-    out->w        = (uint16_t)px;
-    out->h        = (uint16_t)px;
+    out->w        = (uint16_t)cw;
+    out->h        = (uint16_t)ch;
     out->stamp_ms = esp_timer_get_time() / 1000;
     return true;
 }
@@ -1089,7 +1139,7 @@ static void anim_rejudge_head(image_page_t *p, const app_config_t *cfg, uint32_t
 /* A DATE-LINE SPLIT frame is different again: the panel-sized canvas is already
  * allocated and held while one part decodes, so the transient over the frame is
  * a near-panel-wide RGB888 buffer (up to 1.5x a frame, since a part can be
- * CLOUDS_PX-1 wide) plus that part's compressed download, not half a frame. The
+ * CLOUDS_PX_W-1 wide) plus that part's compressed download, not half a frame. The
  * two parts never coexist -- clouds_fetch_split() frees each before fetching
  * the next -- so this is one part, not two. Do NOT raise
  * ANIM_DECODE_TRANSIENT_HW_BYTES to cover it: that figure was lowered
@@ -1131,7 +1181,10 @@ static bool anim_decode_headroom(image_page_t *p, bool newest)
         transient = (sp.parts == 2) ? ANIM_DECODE_TRANSIENT_SPLIT_BYTES
                                     : ANIM_DECODE_TRANSIENT_HW_BYTES;
     }
-    const size_t need = (size_t)screen_size() * screen_size() * 2 + transient;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    transient = anim_transient_scaled(transient, screen_w(), screen_h());
+#endif
+    const size_t need = (size_t)screen_w() * screen_h() * 2 + transient;
     if (!newest) {
         if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= need) return true;
         ESP_LOGW(TAG, "%s backfill stopped: PSRAM headroom", p->name);
@@ -1269,6 +1322,12 @@ static bool net_poll_once(void *arg)
     }
     if (have && !manual && age_ms < (int64_t)image_page_interval_ms(p)) return true;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* A new attempt the user asked for: the reason of the last one is spent.
+     * Clearing it takes the "Could not load" state down. */
+    if (manual && image_page_shows_error(p->src)) image_page_set_error(p, "");
+#endif
+
     /* Loading overlay: manual request, or nothing on screen yet (page entry
      * without a warm frame). Periodic refreshes over a good frame never flash it. */
     char label[48];
@@ -1313,7 +1372,7 @@ static bool net_poll_once(void *arg)
             err = cfg->goes_region[0] ? image_fetch_goes(cfg->goes_region, &fresh) : ESP_FAIL;
             break;
         case IMG_SRC_SOLAR:
-            err = image_fetch_solar(cfg->solar_band, &fresh);
+            err = image_fetch_solar(image_page_solar_band(cfg), &fresh);
             break;
         case IMG_SRC_RADAR:
         case IMG_SRC_CLOUDS: {
@@ -1445,6 +1504,7 @@ static bool net_poll_once(void *arg)
             /* Last, with the ring at its most complete this pass: give the head
              * the neighbour it never had at insert. */
             anim_rejudge_head(p, cfg, ring_gen);
+            image_page_ring_settle(p, ring_gen);
         } else {
             image_page_commit_frame(p, &fresh, false);
         }

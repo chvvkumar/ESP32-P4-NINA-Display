@@ -488,6 +488,57 @@ int main(void)
         CHECK(cfg.clouds_show_overlay == false, "clouds_show_overlay defaults to hidden");
     }
 
+    /* ── 11. Picture page layouts (config v85) ──
+     * 0 = Layout A (default), 1 = Layout B, anything else falls back to
+     * Layout A. The three bytes sit right after the last v84 field, so a v84
+     * blob is an exact prefix of the v85 struct. */
+    printf("11. picture page layouts\n");
+    {
+        app_config_t cfg;
+        memset(&cfg, 0xFF, sizeof(cfg));
+        settings_defaults_apply(&cfg);
+        CHECK(APP_CONFIG_VERSION >= 85, "config version covers the layout fields");
+        CHECK(cfg.goes_layout == 0 && cfg.moon_layout == 0 && cfg.solar_layout == 0,
+              "all three layouts default to Layout A");
+
+        cJSON *root = cJSON_CreateObject();
+        cJSON_AddNumberToObject(root, "goes_layout", 1);
+        cJSON_AddNumberToObject(root, "moon_layout", 1);
+        cJSON_AddNumberToObject(root, "solar_layout", 1);
+        settings_json_parse(root, &cfg);
+        cJSON_Delete(root);
+        CHECK(cfg.goes_layout == 1 && cfg.moon_layout == 1 && cfg.solar_layout == 1,
+              "Layout B is stored for all three");
+
+        cfg.goes_layout = 2;
+        cfg.moon_layout = 7;
+        cfg.solar_layout = 255;
+        CHECK(settings_clamp_apply(&cfg), "an unknown layout is reported as fixed");
+        CHECK(cfg.goes_layout == 0 && cfg.moon_layout == 0 && cfg.solar_layout == 0,
+              "an unknown layout falls back to Layout A");
+
+        size_t last_v84 = offsetof(app_config_t, astro_lim_wind_fair);
+        CHECK(offsetof(app_config_t, goes_layout)  == last_v84 + 1 &&
+              offsetof(app_config_t, moon_layout)  == last_v84 + 2 &&
+              offsetof(app_config_t, solar_layout) == last_v84 + 3,
+              "layouts directly follow the last v84 field");
+    }
+
+    /* ── 12. ADS-B view 3 (Radar Scope with aircraft list) ──
+     * Legal on every panel shape: a panel that cannot draw it shows the Radar
+     * Scope and keeps the stored 3. */
+    printf("12. flights_mode accepts 0 to 3\n");
+    {
+        app_config_t cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        settings_defaults_apply(&cfg);
+        CHECK(cfg.flights_mode == 0, "flights_mode defaults to Sky Dome");
+        cfg.flights_mode = 3;
+        CHECK(!settings_clamp_apply(&cfg) && cfg.flights_mode == 3, "a stored 3 is kept");
+        cfg.flights_mode = 4;
+        CHECK(settings_clamp_apply(&cfg) && cfg.flights_mode == 0, "4 falls back to Sky Dome");
+    }
+
     printf("\n%s: %d failure(s)\n", fails == 0 ? "PASS" : "FAIL", fails);
     return fails == 0 ? 0 : 1;
 }

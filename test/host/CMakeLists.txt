@@ -490,6 +490,7 @@ add_nina_host_test(test_tonight_view
         ${CMAKE_CURRENT_SOURCE_DIR}/test_tonight_view.c
         ${NINA_REPO_ROOT}/main/tonight_view.c
         ${NINA_REPO_ROOT}/main/astro_forecast.c
+        ${NINA_REPO_ROOT}/main/moon_ephemeris.c
 )
 target_compile_definitions(test_tonight_view PRIVATE
     NINA_DEMO_JSON="${NINA_REPO_ROOT}/main/astro_demo.json"
@@ -498,3 +499,123 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang" AND NOT WIN32)
     target_compile_options(test_tonight_view PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(test_tonight_view PRIVATE -fsanitize=address,undefined)
 endif()
+
+# ---------------------------------------------------------------------------
+# test_summary_land_geom -- row placement of the landscape Summary page
+# (main/ui/summary_land_geom.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_summary_land_geom
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_summary_land_geom.c
+)
+
+# ---------------------------------------------------------------------------
+# test_sun_channels -- the Sun page channel table, arc row layout, touch hit
+# area and chooser idle timer (main/sun_channels.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_sun_channels
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_sun_channels.c
+)
+
+# ---------------------------------------------------------------------------
+# test_moon_panel -- next phases and sky path arithmetic of the landscape Moon
+# page (main/moon_panel.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_moon_panel
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_moon_panel.c
+)
+
+# ---------------------------------------------------------------------------
+# test_ui_text_subset -- the digit-only font guard (main/ui/ui_text_subset.h).
+# Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_ui_text_subset
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_ui_text_subset.c
+)
+
+# ---------------------------------------------------------------------------
+# test_tile_layout -- row rearrangement and label sizes for tile pages on a
+# wide panel (main/ui/tile_layout.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_tile_layout
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_tile_layout.c
+)
+
+# ---------------------------------------------------------------------------
+# test_image_layout_ls: composition, picture box and never-enlarge fit of the
+# landscape image pages (main/image_layout_ls.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_image_layout_ls
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_image_layout_ls.c
+)
+
+# ---------------------------------------------------------------------------
+# test_cover_tint: album cover background colour and gradient
+# (main/cover_tint.c). Integer only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_cover_tint
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_cover_tint.c
+        ${NINA_REPO_ROOT}/main/cover_tint.c
+)
+
+# ---------------------------------------------------------------------------
+# test_ui_land_geom: landscape placement math (main/ui/ui_land_geom.h).
+# Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_ui_land_geom
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_ui_land_geom.c
+)
+
+# ---------------------------------------------------------------------------
+# test_clouds_wms_wide: Cloud Cover window math at 1024x600, 720 and 800
+# (main/clouds_wms.h).
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_clouds_wms_wide
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_clouds_wms_wide.c
+        ${NINA_REPO_ROOT}/main/screen_geom.c
+)
+
+# ---------------------------------------------------------------------------
+# test_nina_land_math: trend graph and power cell arithmetic of the landscape
+# NINA layouts (main/nina_land_math.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_nina_land_math
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_nina_land_math.c
+)
+
+# ---------------------------------------------------------------------------
+# test_tonight_land_geom: axis start kept for a night and sky map spans of
+# the landscape Tonight page (main/ui/tonight_land_geom.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_tonight_land_geom
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_tonight_land_geom.c
+)
+
+# ---------------------------------------------------------------------------
+# test_sysinfo_history: history ring of the System page
+# (main/ui/sysinfo_history.h). Header-only.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_sysinfo_history
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_sysinfo_history.c
+)
+
+# ---------------------------------------------------------------------------
+# test_sky_pano: the panorama projection of the landscape Horizon page
+# (main/sky_pano.h): the linear map, the wrap line, the tube aim, and the paths
+# of targets that never set, pass near the zenith or belong to southern sites.
+# ---------------------------------------------------------------------------
+add_nina_host_test(test_sky_pano
+    SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_sky_pano.c
+)

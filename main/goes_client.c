@@ -86,6 +86,15 @@ static const char *SOLAR_LABELS[SOLAR_BAND_COUNT] = {
     "SUVI 94","SUVI 131","SUVI 171","SUVI 195","SUVI 284","SUVI 304"
 };
 
+/* 560 px at 4.3714 shows the same 2448 arcseconds as 720 px at 3.4. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define SUVI_PX     560
+#define SUVI_SCALE  "4.3714"
+#else
+#define SUVI_PX     screen_size()
+#define SUVI_SCALE  "3.4"
+#endif
+
 /* Helioviewer sourceId per SUVI band, in SOLAR_LABELS order from index 18. */
 static const int SUVI_SOURCE_IDS[SOLAR_BAND_COUNT - SOLAR_SUVI_FIRST] = {
     2000, 2001, 2002, 2003, 2004, 2005
@@ -111,9 +120,9 @@ void solar_band_url(uint8_t idx, char *out, size_t sz)
     strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%SZ", &utc);
     snprintf(out, sz,
              "https://api.helioviewer.org/v2/takeScreenshot/"
-             "?date=%s&imageScale=3.4&layers=%%5B%d,1,100%%5D"
+             "?date=%s&imageScale=" SUVI_SCALE "&layers=%%5B%d,1,100%%5D"
              "&x0=0&y0=0&width=%d&height=%d&display=true&watermark=false",
-             ts, SUVI_SOURCE_IDS[idx - SOLAR_SUVI_FIRST], screen_size(), screen_size());
+             ts, SUVI_SOURCE_IDS[idx - SOLAR_SUVI_FIRST], SUVI_PX, SUVI_PX);
 }
 
 const char *solar_band_label(uint8_t idx) { return idx < SOLAR_BAND_COUNT ? SOLAR_LABELS[idx] : SOLAR_LABELS[0]; }

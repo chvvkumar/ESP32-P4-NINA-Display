@@ -17,6 +17,7 @@
 #include "ui/page_registry.h"           /* page_ref_navigate, PAGE_REF_ID_MAX, PAGE_REF_SETTINGS */
 #include "settings_table.h"             /* settings_json_serialize/parse — table-driven config JSON */
 #include "nina_profile_sets.h"          /* NPS_STORE_MAX, NPS_ID_MAX */
+#include "json_client.h"                /* TILES_STORE_MAX: a restored tile layout must fit the store */
 
 extern const uint8_t config_html_start[] asm("_binary_config_ui_html_start");
 extern const uint8_t config_html_end[]   asm("_binary_config_ui_html_end");
@@ -715,6 +716,9 @@ static const backup_field_t s_backup_fields[] = {
     {"moon_lat",                   "Moon Latitude",        "Moon", false, false},
     {"moon_lon",                   "Moon Longitude",       "Moon", false, false},
     {"solar_band",                 "Solar Band",           "Solar", false, false},
+    {"goes_layout",                "GOES Layout",          "GOES", false, false},    /* v85 */
+    {"moon_layout",                "Moon Layout",          "Moon", false, false},    /* v85 */
+    {"solar_layout",               "Solar Layout",         "Solar", false, false},   /* v85 */
     {"moon_drag_light_mode",       "Moon Drag Lighting",   "Moon", false, false},
     {"goes_vflip",                 "GOES Flip Vertical",   "GOES", false, false},
     {"goes_hflip",                 "GOES Flip Horizontal", "GOES", false, false},
@@ -833,11 +837,11 @@ static const restore_strmax_t s_restore_strmax[] = {
     {"custom_image_url",    256},
     {"custom_image_header", 256},
     {"flights_url",         128},
-    {"json_tiles_config",   JSON_TILES_CONFIG_MAX},
+    {"json_tiles_config",   TILES_STORE_MAX},
     {"nina_profile_sets_1", NPS_STORE_MAX},
     {"nina_profile_sets_2", NPS_STORE_MAX},
     {"nina_profile_sets_3", NPS_STORE_MAX},
-    {"ha_tiles_config",     HA_TILES_CONFIG_MAX},
+    {"ha_tiles_config",     TILES_STORE_MAX},
     {"json_url",            256},
     {"json_auth_header",    256},
     {"ha_base_url",         256},
@@ -867,50 +871,32 @@ static bool is_url_field(const char *json_key) {
     return false;
 }
 
-/* Numeric fields with a confirmable [min,max] clamp. Ranges sourced directly
- * from app_config.c validate_config() (line refs in comments). is_float marks
- * fields clamped as floats so the message formats sensibly. Out-of-range
- * values are silently clamped on restore, so these are WARNINGS only. */
+/* Numeric fields with a confirmable [min,max] range. Every ranged row of
+ * SETTINGS_TABLE is expanded here, so the preview uses the range the restore
+ * enforces. Only fields that are not table rows are written out; their ranges
+ * come from validate_config() in app_config.c. is_float marks fields clamped as
+ * floats so the message formats sensibly. Out-of-range values are silently
+ * adjusted on restore, so these are WARNINGS only. */
 typedef struct { const char *json_key; double min; double max; bool is_float; } restore_numrange_t;
+#define NUMRANGE_NONE(...)
+#define NUMRANGE_INT(field, json_key, def, min, max) {json_key, min, max, false},
+#define NUMRANGE_FLT(field, json_key, def, min, max) {json_key, min, max, true},
 static const restore_numrange_t s_restore_numrange[] = {
-    {"color_brightness",        0,    100,   false},  /* app_config.c:2468 */
-    {"brightness",              0,    100,   false},  /* app_config.c:2476 */
-    {"auto_rotate_interval_s",  1,    3600,  false},  /* app_config.c:2498 (0 invalid) */
-    {"auto_rotate_effect",      0,    3,     false},  /* app_config.c:2502 */
-    {"update_rate_s",           1,    10,    false},  /* app_config.c:2516 */
-    {"graph_update_interval_s", 2,    30,    false},  /* app_config.c:2520 */
-    {"connection_timeout_s",    2,    30,    false},  /* app_config.c:2524 */
-    {"toast_duration_s",        3,    30,    false},  /* app_config.c:2528 */
-    {"screen_sleep_timeout_s",  10,   3600,  false},  /* app_config.c:2532 */
-    {"idle_poll_interval_s",    5,    120,   false},  /* app_config.c:2536 */
-    {"screen_rotation",         0,    3,     false},  /* app_config.c:2544 */
-    {"allsky_update_interval_s",1,    300,   false},  /* app_config.c:2548 */
-    {"json_update_interval_s",  5,    300,   false},  /* app_config.c validate_config (out of range -> 30) */
-    {"ha_update_interval_s",    5,    300,   false},  /* app_config.c validate_config (out of range -> 30) */
-    {"octoprint_update_interval_s", 2, 300,  false},  /* settings_table.h INT row (clamped to bound) */
-    {"octoprint_image_source",  0,    1,     false},  /* settings_table.h INT_RESET row (out of range -> 0) */
-    {"octoprint_layout",        0,    6,     false},  /* settings_table.h INT_RESET row (out of range -> 0) */
-    {"clock_layout",            0,    6,     false},  /* settings_table.h INT_RESET row (out of range -> 0) */
-    {"nina_layout_1",           0,    9,     false},  /* app_config.c validate_config (out of range -> 0) */
-    {"nina_layout_2",           0,    9,     false},  /* app_config.c validate_config (out of range -> 0) */
-    {"nina_layout_3",           0,    9,     false},  /* app_config.c validate_config (out of range -> 0) */
-    {"allsky_dew_offset",       -50,  50,    true},   /* app_config.c:2552 */
-    {"goes_update_interval_s",  300,  7200,  false},  /* app_config.c:2556 */
-    {"solar_update_interval_s", 300,  7200,  false},  /* settings_table.h INT_RESET row (out of range -> 600) */
-    {"moon_update_interval_s",  10,   3600,  false},  /* settings_table.h INT_RESET row (out of range -> 60) */
-    {"custom_orientation",      0,    3,     false},  /* app_config.c:2590 */
-    {"custom_update_interval_s",10,   7200,  false},  /* app_config.c:2594 */
-    {"moon_bg_style",           0,    3,     false},  /* app_config.c:2569 */
-    {"solar_band",              0,    17,    false},  /* app_config.c:2573 */
-    {"moon_drag_light_mode",    0,    2,     false},  /* app_config.c:2577 */
-    {"moon_roll_offset",        -180, 180,   true},   /* app_config.c:2589 */
-    {"moon_yaw_offset",         -180, 180,   true},   /* app_config.c:2594 */
-    {"moon_pitch_offset",       -90,  90,    true},   /* app_config.c:2599 */
-    {"moon_spin_return_s",      3,    60,    false},  /* app_config.c:2608 */
-    {"nav_grace_s",             10,   300,   false},  /* app_config.c:2624 */
-    {"spotify_poll_interval_ms",1000, 30000, false},  /* app_config.c:2626 */
+    SETTINGS_TABLE(NUMRANGE_NONE, NUMRANGE_INT, NUMRANGE_INT, NUMRANGE_FLT, NUMRANGE_FLT,
+                   NUMRANGE_NONE, NUMRANGE_NONE, NUMRANGE_NONE)
+    {"update_rate_s",           1,    10,    false},
+    {"graph_update_interval_s", 2,    30,    false},
+    {"json_update_interval_s",  5,    300,   false},
+    {"ha_update_interval_s",    5,    300,   false},
+    {"nina_layout_1",           0,    9,     false},
+    {"nina_layout_2",           0,    9,     false},
+    {"nina_layout_3",           0,    9,     false},
+    {"moon_drag_light_mode",    0,    2,     false},
     {NULL, 0, 0, false}
 };
+#undef NUMRANGE_NONE
+#undef NUMRANGE_INT
+#undef NUMRANGE_FLT
 
 /* Append a {severity, message} object to the validation_notes array.
  * Sets *blocked = true when severity is "error". */
@@ -1309,7 +1295,7 @@ static bool validate_config_fields(cJSON *root, httpd_req_t *req)
          * ha_config_post_handler exactly. */
         !validate_string_len(root, "json_url", sizeof(((app_config_t *)0)->json_url)) ||
         !validate_string_len(root, "json_auth_header", sizeof(((app_config_t *)0)->json_auth_header)) ||
-        !validate_string_len(root, "json_tiles_config", JSON_TILES_CONFIG_MAX) ||
+        !validate_string_len(root, "json_tiles_config", TILES_STORE_MAX) ||
         !validate_string_len(root, "nina_profile_sets_1", NPS_STORE_MAX) ||
         !validate_string_len(root, "nina_profile_sets_2", NPS_STORE_MAX) ||
         !validate_string_len(root, "nina_profile_sets_3", NPS_STORE_MAX) ||
@@ -1318,7 +1304,7 @@ static bool validate_config_fields(cJSON *root, httpd_req_t *req)
         !validate_string_len(root, "nina_profile_id_3", NPS_ID_MAX) ||
         !validate_string_len(root, "ha_base_url", sizeof(((app_config_t *)0)->ha_base_url)) ||
         !validate_string_len(root, "ha_token", sizeof(((app_config_t *)0)->ha_token)) ||
-        !validate_string_len(root, "ha_tiles_config", HA_TILES_CONFIG_MAX) ||
+        !validate_string_len(root, "ha_tiles_config", TILES_STORE_MAX) ||
         /* OctoPrint page fields. Unlike the JSON/HA block above these DO arrive
          * in the main config POST body (they are SETTINGS_TABLE rows), so this
          * length gate runs on the normal save path as well as on restore. */

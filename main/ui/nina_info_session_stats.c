@@ -53,6 +53,7 @@ static lv_obj_t *content_root = NULL;
 /* Card/section/kv factories are shared: ui_card/ui_section_label/ui_kv (ui_helpers.h).
  * This page uses card pad 14 / row gap 8, key font 20, value font 22. */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static lv_obj_t *make_hero_block(lv_obj_t *parent, const char *title,
                                   const lv_font_t *val_font, uint32_t color) {
     int gb = current_theme ? app_config_get()->color_brightness : 100;
@@ -89,6 +90,7 @@ static lv_obj_t *make_divider(lv_obj_t *parent) {
     }
     return div;
 }
+#endif
 
 /* Both durations here arrive as float seconds (session accumulators); the
  * shared formatter takes whole seconds, so truncate at the boundary. */
@@ -101,6 +103,35 @@ static void fmt_duration_f(char *buf, size_t sz, float seconds) {
 void build_session_stats_content(lv_obj_t *content) {
     content_root = content;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const lv_font_t *f22 = &lv_font_montserrat_22;
+    info_land_frame(content);
+
+    lv_obj_t *card = info_land_card(content, 0, 0, 992, 108, "SESSION TOTALS");
+    lv_obj_t *row = info_land_row(card);
+    lbl_exposures_val = info_land_cell(row, "EXPOSURES", &lv_font_montserrat_36);
+    info_land_divider(row);
+    lbl_integration_val = info_land_cell(row, "INTEGRATION", &lv_font_montserrat_28);
+    info_land_divider(row);
+    lbl_efficiency_val = info_land_cell(row, "EFFICIENCY", &lv_font_montserrat_36);
+    ui_set_theme_text_color(lbl_efficiency_val, UI_THEME_COLOR(progress_color));
+
+    card = info_land_card(content, 0, 122, 488, 250, "GUIDING (RMS)");
+    lbl_rms_avg_val = info_land_kv(card, "Average", f22);
+    lbl_rms_min_val = info_land_kv(card, "Best", f22);
+    lbl_rms_max_val = info_land_kv(card, "Worst", f22);
+    ui_set_theme_text_color(lbl_rms_avg_val, UI_THEME_COLOR(rms_color));
+
+    card = info_land_card(content, 504, 122, 488, 250, "FOCUS (HFR)");
+    lbl_hfr_avg_val = info_land_kv(card, "Average", f22);
+    lbl_hfr_min_val = info_land_kv(card, "Best", f22);
+    lbl_hfr_max_val = info_land_kv(card, "Worst", f22);
+    ui_set_theme_text_color(lbl_hfr_avg_val, UI_THEME_COLOR(hfr_color));
+
+    row = info_land_foot(content, "SESSION");
+    lbl_duration_val   = info_land_cell(row, "DURATION", f22);
+    lbl_datapoints_val = info_land_cell(row, "DATA POINTS", f22);
+#else
     lv_obj_remove_style_all(content);
     lv_obj_set_width(content, LV_PCT(100));
     lv_obj_set_flex_grow(content, 1);
@@ -195,6 +226,8 @@ void build_session_stats_content(lv_obj_t *content) {
         lbl_duration_val   = ui_kv(card, "Duration", &lv_font_montserrat_20, &lv_font_montserrat_22);
         lbl_datapoints_val = ui_kv(card, "Data Points", &lv_font_montserrat_20, &lv_font_montserrat_22);
     }
+
+#endif
 
     /* ── No-data label ── */
     lbl_no_data = lv_label_create(content);

@@ -37,21 +37,18 @@
 #define WIFI_RESCAN_H     72
 #define WIFI_EYE_SZ       72
 #define WIFI_KB_H        380
-#define WIFI_SCAN_MAX     20   /* backend dedupes and caps at 20 strongest */
-#define WIFI_SLOT_COUNT    3   /* cfg->wifi_networks[3] */
-#define WIFI_OK_COLOR    0x2FA84F   /* success green (no theme field for it) */
 #define WIFI_DANGER_COLOR 0xB02A2A  /* matches settings_hub HUB_DANGER_COLOR */
 
 /* ── Static state ────────────────────────────────────────────────────── */
 /* Candidate network handed from scan -> password -> connect. 33 bytes: a
  * scanned SSID can be a full 32 chars. Empty ssid = hidden-network variant. */
-static char s_cand_ssid[33];
+char wifi_cand_ssid[33];
 static bool s_cand_secured = false;
 
 /* Scan result snapshot (copied under the backend mutex). File-scope so row
  * callbacks can read it after any rebuild. */
-static wifi_join_ap_t s_scan[WIFI_SCAN_MAX];
-static int            s_scan_count = 0;
+wifi_join_ap_t wifi_scan_list[WIFI_SCAN_MAX];
+int            wifi_scan_count = 0;
 
 /* WiFi-home FORGET two-tap confirm */
 static int         s_forget_armed = -1;    /* slot index, -1 = disarmed */
@@ -61,12 +58,12 @@ static lv_timer_t *s_forget_timer = NULL;  /* 5 s disarm */
 /* Connect-result auto-return */
 static lv_timer_t *s_result_timer = NULL;  /* 2 s SUCCESS -> WiFi home */
 
-/* Password screen. wifi_connect_obj and wifi_kb_obj are published to the round
- * fit pass through settings_wifi_internal.h (and so lose the s_ prefix, which
- * this codebase reserves for statics); the others stay file-local. */
-static lv_obj_t *s_pw_ta   = NULL;
-static lv_obj_t *s_ssid_ta = NULL;     /* hidden-network variant only */
-static lv_obj_t *s_eye_lbl = NULL;
+/* Password screen. Published to the round fit pass and the landscape builder
+ * through settings_wifi_internal.h (and so without the s_ prefix, which this
+ * codebase reserves for statics). */
+lv_obj_t *wifi_pw_ta       = NULL;
+lv_obj_t *wifi_ssid_ta     = NULL;     /* hidden-network variant only */
+lv_obj_t *wifi_eye_lbl     = NULL;
 lv_obj_t *wifi_connect_obj = NULL;
 lv_obj_t *wifi_kb_obj      = NULL;
 
@@ -80,33 +77,23 @@ lv_obj_t *wifi_prow_obj   = NULL;
 lv_obj_t *wifi_srow_obj   = NULL;
 lv_obj_t *wifi_rescan_obj = NULL;
 bool      wifi_hidden_variant = false;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+bool      wifi_wrong_password = false;
+#endif
 
 /* ── Forward declarations ────────────────────────────────────────────── */
+#if !CONFIG_NINA_FAMILY_LANDSCAPE   /* landscape: settings_wifi_landscape.c */
 static void build_wifi_home(lv_obj_t *root);
 static void build_wifi_scan(lv_obj_t *root);
 static void build_wifi_password(lv_obj_t *root);
 static void build_wifi_connect(lv_obj_t *root);
 static lv_obj_t *wifi_make_btn(lv_obj_t *parent, const char *text, int w, int h,
                                lv_event_cb_t cb, void *user_data);
-static lv_obj_t *wifi_make_spinner(lv_obj_t *parent);
+#endif
 static void wifi_ui_notify(void);
 static void wifi_screen_delete_cb(lv_event_t *e);
-static void wifi_saved_row_cb(lv_event_t *e);
-static void wifi_forget_cb(lv_event_t *e);
 static void wifi_forget_disarm_cb(lv_timer_t *t);
-static void wifi_add_cb(lv_event_t *e);
-static void wifi_rescan_cb(lv_event_t *e);
-static void wifi_scan_row_cb(lv_event_t *e);
-static void wifi_hidden_row_cb(lv_event_t *e);
-static void wifi_ta_event_cb(lv_event_t *e);
-static void wifi_eye_cb(lv_event_t *e);
-static void wifi_connect_btn_cb(lv_event_t *e);
-static void wifi_kb_ready_cb(lv_event_t *e);
 static void wifi_do_connect(void);
-static void wifi_connect_gate_update(void);
-static void wifi_cancel_cb(lv_event_t *e);
-static void wifi_try_again_cb(lv_event_t *e);
-static void wifi_result_back_cb(lv_event_t *e);
 static void wifi_result_timer_cb(lv_timer_t *t);
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -116,9 +103,9 @@ static void wifi_result_timer_cb(lv_timer_t *t);
 void settings_wifi_set_candidate(const char *ssid, bool secured)
 {
     if (ssid) {
-        strlcpy(s_cand_ssid, ssid, sizeof(s_cand_ssid));
+        strlcpy(wifi_cand_ssid, ssid, sizeof(wifi_cand_ssid));
     } else {
-        s_cand_ssid[0] = '\0';
+        wifi_cand_ssid[0] = '\0';
     }
     s_cand_secured = secured;
 }
@@ -138,6 +125,9 @@ void settings_wifi_build(lv_obj_t *root, hub_screen_t which)
     wifi_srow_obj   = NULL;
     wifi_rescan_obj = NULL;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    settings_wifi_landscape_build(root, which);
+#else
     switch (which) {
     case HUB_SCREEN_WIFI_SCAN:
         build_wifi_scan(root);
@@ -153,6 +143,7 @@ void settings_wifi_build(lv_obj_t *root, hub_screen_t which)
         build_wifi_home(root);
         break;
     }
+#endif
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -165,6 +156,16 @@ void settings_wifi_build(lv_obj_t *root, hub_screen_t which)
 static void wifi_ui_notify(void)
 {
     hub_screen_t cur = settings_hub_current();
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* A refused password goes back to the password screen, which says so. */
+    if (cur == HUB_SCREEN_WIFI_CONNECT && s_cand_secured &&
+        wifi_join_get_state() == WIFI_JOIN_FAIL_AUTH) {
+        wifi_join_ack_result();
+        wifi_wrong_password = true;
+        settings_hub_goto(HUB_SCREEN_WIFI_PASSWORD);
+        return;
+    }
+#endif
     if (cur == HUB_SCREEN_WIFI_SCAN || cur == HUB_SCREEN_WIFI_CONNECT) {
         settings_hub_goto(cur);   /* rebuild reads wifi_join_get_state() */
     }
@@ -185,10 +186,10 @@ static void wifi_screen_delete_cb(lv_event_t *e)
     }
     s_forget_armed = -1;
     s_forget_lbl   = NULL;
-    s_pw_ta        = NULL;
-    s_ssid_ta      = NULL;
+    wifi_pw_ta     = NULL;
+    wifi_ssid_ta   = NULL;
     wifi_connect_obj = NULL;
-    s_eye_lbl      = NULL;
+    wifi_eye_lbl   = NULL;
     wifi_kb_obj    = NULL;
 
     wifi_list_obj   = NULL;
@@ -197,6 +198,7 @@ static void wifi_screen_delete_cb(lv_event_t *e)
     wifi_rescan_obj = NULL;
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* Solid button in the hub's style: bento_border fill, progress on press. */
 static lv_obj_t *wifi_make_btn(lv_obj_t *parent, const char *text, int w, int h,
                                lv_event_cb_t cb, void *user_data)
@@ -219,8 +221,9 @@ static lv_obj_t *wifi_make_btn(lv_obj_t *parent, const char *text, int w, int h,
     }
     return btn;
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
-static lv_obj_t *wifi_make_spinner(lv_obj_t *parent)
+lv_obj_t *wifi_make_spinner(lv_obj_t *parent)
 {
     lv_obj_t *spinner = lv_spinner_create(parent);
     lv_spinner_set_anim_params(spinner, 1000, 270);
@@ -234,6 +237,7 @@ static lv_obj_t *wifi_make_spinner(lv_obj_t *parent)
     return spinner;
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* 96 px list-row shell shared by the saved and scan lists. */
 static lv_obj_t *wifi_make_row(lv_obj_t *parent, lv_event_cb_t cb, void *user_data)
 {
@@ -258,12 +262,13 @@ static lv_obj_t *wifi_make_row(lv_obj_t *parent, lv_event_cb_t cb, void *user_da
     }
     return row;
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  4a. WiFi home — connected row, 3 saved slots, ADD NETWORK
  * ════════════════════════════════════════════════════════════════════════ */
 
-static void wifi_saved_row_cb(lv_event_t *e)
+void wifi_saved_row_cb(lv_event_t *e)
 {
     int slot = (int)(intptr_t)lv_event_get_user_data(e);
     const app_config_t *cfg = app_config_get();
@@ -273,7 +278,7 @@ static void wifi_saved_row_cb(lv_event_t *e)
     if (cfg->wifi_networks[slot].ssid[0] == '\0') {
         return;
     }
-    if (wifi_join_active()) {
+    if (wifi_join_active() || wifi_join_scan_running()) {
         /* Scan/join owns the radio right now — refuse rather than race it. */
         nina_toast_show_fmt(TOAST_INFO, "Busy, try again");
         return;
@@ -283,18 +288,28 @@ static void wifi_saved_row_cb(lv_event_t *e)
     wifi_switch_to_network(slot);
 }
 
+/* Text of a FORGET button between its two taps. */
+static void wifi_forget_show(lv_obj_t *lbl, bool armed)
+{
+    lv_label_set_text(lbl, armed ? "SURE?" : "FORGET");
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The landscape builder keeps the warning look in the checked state. */
+    lv_obj_set_state(lv_obj_get_parent(lbl), LV_STATE_CHECKED, armed);
+#endif
+}
+
 static void wifi_forget_disarm_cb(lv_timer_t *t)
 {
     LV_UNUSED(t);
     s_forget_timer = NULL;   /* repeat_count 1: LVGL deletes the timer itself */
     s_forget_armed = -1;
     if (s_forget_lbl) {
-        lv_label_set_text(s_forget_lbl, "FORGET");
+        wifi_forget_show(s_forget_lbl, false);
     }
     s_forget_lbl = NULL;
 }
 
-static void wifi_forget_cb(lv_event_t *e)
+void wifi_forget_cb(lv_event_t *e)
 {
     int slot = (int)(intptr_t)lv_event_get_user_data(e);
     if (slot < 0 || slot >= WIFI_SLOT_COUNT) {
@@ -304,13 +319,13 @@ static void wifi_forget_cb(lv_event_t *e)
     if (s_forget_armed != slot) {
         /* First tap (or a different row's FORGET): arm a 5 s confirm. */
         if (s_forget_lbl) {
-            lv_label_set_text(s_forget_lbl, "FORGET");   /* disarm the other row */
+            wifi_forget_show(s_forget_lbl, false);   /* disarm the other row */
         }
         s_forget_armed = slot;
         lv_obj_t *btn = lv_event_get_target_obj(e);
         s_forget_lbl = lv_obj_get_child(btn, 0);
         if (s_forget_lbl) {
-            lv_label_set_text(s_forget_lbl, "SURE?");
+            wifi_forget_show(s_forget_lbl, true);
         }
         if (s_forget_timer) {
             lv_timer_delete(s_forget_timer);
@@ -336,11 +351,13 @@ static void wifi_forget_cb(lv_event_t *e)
         app_config_save(snap);
         heap_caps_free(snap);
     }
-    /* LAST statement: the rebuild deletes this button — no widget access after. */
-    settings_hub_goto(HUB_SCREEN_WIFI_HOME);
+    /* LAST statement: the rebuild deletes this button, no widget access after.
+     * Square and round show FORGET on the home screen only; landscape also
+     * shows it above the scan list, which must stay open. */
+    settings_hub_goto(settings_hub_current());
 }
 
-static void wifi_add_cb(lv_event_t *e)
+void wifi_add_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     /* Fresh scan on every ADD entry; false = already busy, build renders it. */
@@ -348,17 +365,24 @@ static void wifi_add_cb(lv_event_t *e)
     settings_hub_goto(HUB_SCREEN_WIFI_SCAN);
 }
 
-static void build_wifi_home(lv_obj_t *root)
+/* Tidy up a terminal join state the user walked away from (e.g. exited
+ * settings during a connect). ack is not navigation, so it is safe inside a
+ * build. */
+void wifi_home_begin(void)
 {
-    const app_config_t *cfg = app_config_get();
-
-    /* Tidy up a terminal join state the user walked away from (e.g. exited
-     * settings during a connect). ack is not navigation — safe inside build. */
     wifi_join_state_t st = wifi_join_get_state();
     if (st == WIFI_JOIN_SUCCESS || st == WIFI_JOIN_FAIL_AUTH ||
         st == WIFI_JOIN_FAIL_NO_AP || st == WIFI_JOIN_FAIL_TIMEOUT) {
         wifi_join_ack_result();
     }
+}
+
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
+static void build_wifi_home(lv_obj_t *root)
+{
+    const app_config_t *cfg = app_config_get();
+
+    wifi_home_begin();
 
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(root, 6, 0);
@@ -425,12 +449,13 @@ static void build_wifi_home(lv_obj_t *root)
                  &lv_font_montserrat_24, UI_THEME_COLOR(label_color));
     }
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  4b. Scan list — spinner, sorted rows, RESCAN, failure state
  * ════════════════════════════════════════════════════════════════════════ */
 
-static void wifi_rescan_cb(lv_event_t *e)
+void wifi_rescan_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     if (wifi_join_start_scan()) {
@@ -439,44 +464,65 @@ static void wifi_rescan_cb(lv_event_t *e)
     }
 }
 
-static void wifi_scan_row_cb(lv_event_t *e)
+void wifi_scan_row_cb(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx < 0 || idx >= s_scan_count) {
+    if (idx < 0 || idx >= wifi_scan_count) {
         return;
     }
-    if (s_scan[idx].secured) {
-        settings_wifi_set_candidate(s_scan[idx].ssid, true);
+    if (wifi_scan_list[idx].secured) {
+        settings_wifi_set_candidate(wifi_scan_list[idx].ssid, true);
         settings_hub_goto(HUB_SCREEN_WIFI_PASSWORD);
     } else {
         /* Open network: skip the password screen, connect straight away.
-         * s_scan is file-scope — the pointer stays valid past the rebuild. */
-        settings_wifi_set_candidate(s_scan[idx].ssid, false);
-        wifi_join_start_connect(s_scan[idx].ssid, "");
+         * wifi_scan_list is file-scope: the pointer stays valid past the rebuild. */
+        settings_wifi_set_candidate(wifi_scan_list[idx].ssid, false);
+        wifi_join_start_connect(wifi_scan_list[idx].ssid, "");
         settings_hub_goto(HUB_SCREEN_WIFI_CONNECT);
     }
 }
 
-static void wifi_hidden_row_cb(lv_event_t *e)
+void wifi_hidden_row_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     settings_wifi_set_candidate("", true);   /* empty SSID = hidden variant */
     settings_hub_goto(HUB_SCREEN_WIFI_PASSWORD);
 }
 
-/* 4-bar RSSI glyph: filled count from thresholds -55/-67/-75 (int math only). */
+int wifi_rssi_level(int rssi)
+{
+    if (rssi >= -55) {
+        return 4;
+    }
+    if (rssi >= -67) {
+        return 3;
+    }
+    if (rssi >= -75) {
+        return 2;
+    }
+    return 1;
+}
+
+wifi_join_state_t wifi_scan_begin(void)
+{
+    /* Kick a scan only from a cold state. SCANNING = one is in flight;
+     * SCAN_DONE/SCAN_FAILED = render the result (a notify-rebuild lands here
+     * and restarting would loop scan -> notify -> rebuild -> scan forever). */
+    wifi_join_state_t st = wifi_join_get_state();
+    if (st != WIFI_JOIN_SCANNING && st != WIFI_JOIN_SCAN_DONE &&
+        st != WIFI_JOIN_SCAN_FAILED) {
+        if (wifi_join_start_scan()) {
+            st = wifi_join_get_state();
+        }
+    }
+    return st;
+}
+
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
+/* 4-bar RSSI glyph. */
 static void wifi_make_rssi_bars(lv_obj_t *parent, int rssi)
 {
-    int filled;
-    if (rssi >= -55) {
-        filled = 4;
-    } else if (rssi >= -67) {
-        filled = 3;
-    } else if (rssi >= -75) {
-        filled = 2;
-    } else {
-        filled = 1;
-    }
+    int filled = wifi_rssi_level(rssi);
 
     lv_obj_t *bars = lv_obj_create(parent);
     lv_obj_remove_style_all(bars);
@@ -484,12 +530,14 @@ static void wifi_make_rssi_bars(lv_obj_t *parent, int rssi)
     lv_obj_set_flex_flow(bars, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(bars, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_set_style_pad_column(bars, 4, 0);
-    lv_obj_clear_flag(bars, LV_OBJ_FLAG_SCROLLABLE);
+    /* Glyph and bars let taps through to the network row. */
+    lv_obj_clear_flag(bars, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     static const int heights[4] = {12, 19, 26, 34};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *bar = lv_obj_create(bars);
         lv_obj_remove_style_all(bar);
+        lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_size(bar, 10, heights[i]);
         lv_obj_set_style_radius(bar, 2, 0);
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
@@ -503,16 +551,7 @@ static void wifi_make_rssi_bars(lv_obj_t *parent, int rssi)
 
 static void build_wifi_scan(lv_obj_t *root)
 {
-    /* Kick a scan only from a cold state. SCANNING = one is in flight;
-     * SCAN_DONE/SCAN_FAILED = render the result (a notify-rebuild lands here
-     * — restarting would loop scan -> notify -> rebuild -> scan forever). */
-    wifi_join_state_t st = wifi_join_get_state();
-    if (st != WIFI_JOIN_SCANNING && st != WIFI_JOIN_SCAN_DONE &&
-        st != WIFI_JOIN_SCAN_FAILED) {
-        if (wifi_join_start_scan()) {
-            st = wifi_join_get_state();
-        }
-    }
+    wifi_join_state_t st = wifi_scan_begin();
 
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(root, 8, 0);
@@ -556,7 +595,7 @@ static void build_wifi_scan(lv_obj_t *root)
 
     /* SCAN_DONE (or a stale busy-connect state, which renders an empty list):
      * the one permitted scroller in Panel Mode. */
-    s_scan_count = wifi_join_get_scan_results(s_scan, WIFI_SCAN_MAX);
+    wifi_scan_count = wifi_join_get_scan_results(wifi_scan_list, WIFI_SCAN_MAX);
 
     lv_obj_t *list = lv_obj_create(root);
     lv_obj_remove_style_all(list);
@@ -568,23 +607,23 @@ static void build_wifi_scan(lv_obj_t *root)
     lv_obj_set_scrollbar_mode(list, LV_SCROLLBAR_MODE_AUTO);
     wifi_list_obj = list;
 
-    if (s_scan_count == 0) {
+    if (wifi_scan_count == 0) {
         ui_label(list, "No networks found", &lv_font_montserrat_28, UI_THEME_COLOR(label_color));
     }
 
-    for (int i = 0; i < s_scan_count; i++) {
-        if (strlen(s_scan[i].ssid) > 31) {
+    for (int i = 0; i < wifi_scan_count; i++) {
+        if (strlen(wifi_scan_list[i].ssid) > 31) {
             /* Cannot be persisted into wifi_network_t.ssid[32]; a truncated
              * save would poison the reconnect walk — don't offer it. */
             continue;
         }
         lv_obj_t *row = wifi_make_row(list, wifi_scan_row_cb, (void *)(intptr_t)i);
-        lv_obj_t *ssid = ui_label(row, s_scan[i].ssid, &lv_font_montserrat_32,
+        lv_obj_t *ssid = ui_label(row, wifi_scan_list[i].ssid, &lv_font_montserrat_32,
                                   UI_THEME_COLOR(text_color));
         lv_obj_set_flex_grow(ssid, 1);
         lv_label_set_long_mode(ssid, LV_LABEL_LONG_DOT);
-        wifi_make_rssi_bars(row, (int)s_scan[i].rssi);
-        if (s_scan[i].secured) {
+        wifi_make_rssi_bars(row, (int)wifi_scan_list[i].rssi);
+        if (wifi_scan_list[i].secured) {
             /* Secured marker (LVGL ships no padlock glyph). */
             ui_label(row, LV_SYMBOL_WIFI, &lv_font_montserrat_28, UI_THEME_COLOR(label_color));
         }
@@ -594,6 +633,7 @@ static void build_wifi_scan(lv_obj_t *root)
     lv_obj_t *hidden = wifi_make_row(list, wifi_hidden_row_cb, NULL);
     ui_label(hidden, "Hidden network...", &lv_font_montserrat_32, UI_THEME_COLOR(label_color));
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  4c. Password entry — textarea, eye toggle, CONNECT gate, keyboard
@@ -601,20 +641,20 @@ static void build_wifi_scan(lv_obj_t *root)
 
 /* Enable CONNECT only when the input can possibly work: SSID present (typed,
  * for the hidden variant) and >= 8 password chars unless the network is open. */
-static void wifi_connect_gate_update(void)
+void wifi_connect_gate_update(void)
 {
     if (!wifi_connect_obj) {
         return;
     }
     bool ok = true;
-    if (s_cand_ssid[0] == '\0') {
-        const char *sid = s_ssid_ta ? lv_textarea_get_text(s_ssid_ta) : "";
+    if (wifi_cand_ssid[0] == '\0') {
+        const char *sid = wifi_ssid_ta ? lv_textarea_get_text(wifi_ssid_ta) : "";
         if (sid[0] == '\0') {
             ok = false;
         }
     }
     if (s_cand_secured) {
-        const char *pw = s_pw_ta ? lv_textarea_get_text(s_pw_ta) : "";
+        const char *pw = wifi_pw_ta ? lv_textarea_get_text(wifi_pw_ta) : "";
         if (strlen(pw) < 8) {
             ok = false;
         }
@@ -624,11 +664,14 @@ static void wifi_connect_gate_update(void)
     } else {
         lv_obj_add_state(wifi_connect_obj, LV_STATE_DISABLED);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    settings_wifi_landscape_gate(ok);
+#endif
 }
 
 /* FOCUSED: dock the keyboard onto the focused textarea. VALUE_CHANGED:
  * re-evaluate the CONNECT gate. */
-static void wifi_ta_event_cb(lv_event_t *e)
+void wifi_ta_event_cb(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     if (code == LV_EVENT_FOCUSED) {
@@ -642,67 +685,68 @@ static void wifi_ta_event_cb(lv_event_t *e)
     }
 }
 
-static void wifi_eye_cb(lv_event_t *e)
+void wifi_eye_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
-    if (!s_pw_ta) {
+    if (!wifi_pw_ta) {
         return;
     }
-    bool now_hidden = !lv_textarea_get_password_mode(s_pw_ta);
-    lv_textarea_set_password_mode(s_pw_ta, now_hidden);
-    if (s_eye_lbl) {
-        lv_label_set_text(s_eye_lbl, now_hidden ? LV_SYMBOL_EYE_OPEN : LV_SYMBOL_EYE_CLOSE);
+    bool now_hidden = !lv_textarea_get_password_mode(wifi_pw_ta);
+    lv_textarea_set_password_mode(wifi_pw_ta, now_hidden);
+    if (wifi_eye_lbl) {
+        lv_label_set_text(wifi_eye_lbl, now_hidden ? LV_SYMBOL_EYE_OPEN : LV_SYMBOL_EYE_CLOSE);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Large dots, or letters small enough for 63 of them. */
+    lv_obj_set_style_text_font(wifi_pw_ta, now_hidden ? &lv_font_montserrat_40
+                                                      : &lv_font_montserrat_22, 0);
+#endif
 }
 
 static void wifi_do_connect(void)
 {
-    if (s_cand_ssid[0] == '\0') {
-        /* Hidden-network variant: take the typed SSID. */
-        if (!s_ssid_ta) {
-            return;
-        }
-        char typed[33];
-        strlcpy(typed, lv_textarea_get_text(s_ssid_ta), sizeof(typed));
-        if (typed[0] == '\0') {
-            return;
-        }
-        strlcpy(s_cand_ssid, typed, sizeof(s_cand_ssid));
+    const bool hidden = wifi_cand_ssid[0] == '\0';
+    if (hidden && (!wifi_ssid_ta || lv_textarea_get_text(wifi_ssid_ta)[0] == '\0')) {
+        return;
     }
 
     char pw[65];
     pw[0] = '\0';
-    if (s_pw_ta) {
-        strlcpy(pw, lv_textarea_get_text(s_pw_ta), sizeof(pw));
+    if (wifi_pw_ta) {
+        strlcpy(pw, lv_textarea_get_text(wifi_pw_ta), sizeof(pw));
     }
     if (s_cand_secured && strlen(pw) < 8) {
-        return;   /* gate should have blocked this; defensive */
+        return;   /* the keyboard's OK key gets here past the CONNECT gate */
+    }
+    if (hidden) {
+        /* Take the typed name only now: once set, the name field is ignored. */
+        strlcpy(wifi_cand_ssid, lv_textarea_get_text(wifi_ssid_ta), sizeof(wifi_cand_ssid));
     }
 
-    wifi_join_start_connect(s_cand_ssid, pw);
+    wifi_join_start_connect(wifi_cand_ssid, pw);
     /* LAST statement: deletes the textareas this function just read. */
     settings_hub_goto(HUB_SCREEN_WIFI_CONNECT);
 }
 
-static void wifi_connect_btn_cb(lv_event_t *e)
+void wifi_connect_btn_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     wifi_do_connect();
 }
 
 /* Keyboard checkmark key. */
-static void wifi_kb_ready_cb(lv_event_t *e)
+void wifi_kb_ready_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     wifi_do_connect();
 }
 
-/* One-line themed textarea for the password screen. */
-static lv_obj_t *wifi_make_ta(lv_obj_t *parent, const char *placeholder,
-                              int h, uint32_t max_len)
+/* Themed textarea for the password screen. */
+lv_obj_t *wifi_make_ta(lv_obj_t *parent, const char *placeholder,
+                       int h, uint32_t max_len, bool wrap)
 {
     lv_obj_t *ta = lv_textarea_create(parent);
-    lv_textarea_set_one_line(ta, true);
+    lv_textarea_set_one_line(ta, !wrap);
     lv_textarea_set_placeholder_text(ta, placeholder);
     lv_textarea_set_max_length(ta, max_len);
     lv_obj_set_height(ta, h);
@@ -721,9 +765,10 @@ static lv_obj_t *wifi_make_ta(lv_obj_t *parent, const char *placeholder,
     return ta;
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void build_wifi_password(lv_obj_t *root)
 {
-    bool hidden_variant = (s_cand_ssid[0] == '\0');
+    bool hidden_variant = (wifi_cand_ssid[0] == '\0');
     wifi_hidden_variant = hidden_variant;
     /* Above-keyboard budget is 308 px (688 root - 380 keyboard):
      * normal 72+88+96+2x6 = 268; hidden 72+72+72+72+3x6 = 306. */
@@ -734,7 +779,7 @@ static void build_wifi_password(lv_obj_t *root)
     lv_obj_set_style_pad_row(root, 6, 0);
 
     lv_obj_t *header = settings_hub_make_header(root,
-        hidden_variant ? "HIDDEN NETWORK" : s_cand_ssid);
+        hidden_variant ? "HIDDEN NETWORK" : wifi_cand_ssid);
     /* An SSID can be 32 chars — keep the centered title off the BACK button. */
     lv_obj_t *title = lv_obj_get_child(header, 1);
     if (title) {
@@ -750,7 +795,7 @@ static void build_wifi_password(lv_obj_t *root)
         lv_obj_set_flex_flow(srow, LV_FLEX_FLOW_ROW);
         lv_obj_clear_flag(srow, LV_OBJ_FLAG_SCROLLABLE);
         /* 31 max: wifi_network_t.ssid[32] must hold it NUL-terminated. */
-        s_ssid_ta = wifi_make_ta(srow, "Network name", row_h, 31);
+        wifi_ssid_ta = wifi_make_ta(srow, "Network name", row_h, 31, false);
         wifi_srow_obj = srow;
     }
 
@@ -764,12 +809,12 @@ static void build_wifi_password(lv_obj_t *root)
     lv_obj_clear_flag(prow, LV_OBJ_FLAG_SCROLLABLE);
     wifi_prow_obj = prow;
 
-    s_pw_ta = wifi_make_ta(prow, "Password", row_h, 63);
-    lv_textarea_set_password_mode(s_pw_ta, true);
+    wifi_pw_ta = wifi_make_ta(prow, "Password", row_h, 63, false);
+    lv_textarea_set_password_mode(wifi_pw_ta, true);
 
     lv_obj_t *eye = wifi_make_btn(prow, LV_SYMBOL_EYE_OPEN, WIFI_EYE_SZ, WIFI_EYE_SZ,
                                   wifi_eye_cb, NULL);
-    s_eye_lbl = lv_obj_get_child(eye, 0);
+    wifi_eye_lbl = lv_obj_get_child(eye, 0);
 
     /* CONNECT — disabled until the gate passes */
     wifi_connect_obj = wifi_make_btn(root, "CONNECT", LV_PCT(100), connect_h,
@@ -786,28 +831,29 @@ static void build_wifi_password(lv_obj_t *root)
         lv_obj_set_style_bg_color(wifi_kb_obj, lv_color_hex(current_theme->bg_main), 0);
         lv_obj_set_style_bg_opa(wifi_kb_obj, LV_OPA_COVER, 0);
     }
-    lv_keyboard_set_textarea(wifi_kb_obj, hidden_variant ? s_ssid_ta : s_pw_ta);
+    lv_keyboard_set_textarea(wifi_kb_obj, hidden_variant ? wifi_ssid_ta : wifi_pw_ta);
     lv_obj_add_event_cb(wifi_kb_obj, wifi_kb_ready_cb, LV_EVENT_READY, NULL);
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  4d. Connect result — chrome-free, driven by wifi_join_get_state()
  * ════════════════════════════════════════════════════════════════════════ */
 
-static void wifi_cancel_cb(lv_event_t *e)
+void wifi_cancel_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     wifi_join_cancel();   /* backend rejoins the previous network */
     settings_hub_goto(HUB_SCREEN_WIFI_HOME);
 }
 
-static void wifi_try_again_cb(lv_event_t *e)
+void wifi_try_again_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     wifi_join_ack_result();
     if (!s_cand_secured) {
         /* Open network never had a password screen — retry directly. */
-        wifi_join_start_connect(s_cand_ssid, "");
+        wifi_join_start_connect(wifi_cand_ssid, "");
         settings_hub_goto(HUB_SCREEN_WIFI_CONNECT);
     } else {
         /* Password screen rebuilds with a cleared field. */
@@ -815,7 +861,7 @@ static void wifi_try_again_cb(lv_event_t *e)
     }
 }
 
-static void wifi_result_back_cb(lv_event_t *e)
+void wifi_result_back_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     wifi_join_ack_result();
@@ -833,6 +879,17 @@ static void wifi_result_timer_cb(lv_timer_t *t)
     settings_hub_goto(HUB_SCREEN_WIFI_HOME);
 }
 
+/* Success shows for 2 s, then the saved networks come back. */
+void wifi_result_timer_start(void)
+{
+    if (s_result_timer) {
+        lv_timer_delete(s_result_timer);
+    }
+    s_result_timer = lv_timer_create(wifi_result_timer_cb, 2000, NULL);
+    lv_timer_set_repeat_count(s_result_timer, 1);
+}
+
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* TRY AGAIN + BACK pair for the failure states. */
 static void wifi_make_fail_buttons(lv_obj_t *parent)
 {
@@ -860,7 +917,7 @@ static void build_wifi_connect(lv_obj_t *root)
     if (st == WIFI_JOIN_CONNECTING || st == WIFI_JOIN_REJOINING) {
         wifi_make_spinner(root);
         if (st == WIFI_JOIN_CONNECTING) {
-            snprintf(buf, sizeof(buf), "Connecting to %.32s...", s_cand_ssid);
+            snprintf(buf, sizeof(buf), "Connecting to %.32s...", wifi_cand_ssid);
         } else {
             snprintf(buf, sizeof(buf), "Restoring previous network...");
         }
@@ -879,11 +936,7 @@ static void build_wifi_connect(lv_obj_t *root)
         snprintf(buf, sizeof(buf), "Connected, %d dBm", (int)wifi_join_success_rssi());
         ui_label(root, buf, &lv_font_montserrat_32, UI_THEME_COLOR(text_color));
         /* Slot already saved by the backend; auto-return after 2 s. */
-        if (s_result_timer) {
-            lv_timer_delete(s_result_timer);
-        }
-        s_result_timer = lv_timer_create(wifi_result_timer_cb, 2000, NULL);
-        lv_timer_set_repeat_count(s_result_timer, 1);
+        wifi_result_timer_start();
         return;
     }
 
@@ -904,3 +957,4 @@ static void build_wifi_connect(lv_obj_t *root)
              &lv_font_montserrat_24, UI_THEME_COLOR(label_color));
     wifi_make_fail_buttons(root);
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */

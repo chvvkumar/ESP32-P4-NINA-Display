@@ -17,8 +17,21 @@
 #include "nina_tonight.h"
 #include "nina_tonight_graph.h"
 #include "screen_geom.h"
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "tonight_axis_graph.h"
+#include "ui_text_fit.h"
+#endif
 #include "ui_helpers.h"
 #include "ui_round.h"
+
+/* The tiles' graph screens: landscape shares the ones of the whole night
+ * layout. Both sets have the same open, close, visible, destroy, apply_theme. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define GRAPH(op) tonight_axis_graph_##op
+LV_FONT_DECLARE(lv_font_montserrat_bold_56);
+#else
+#define GRAPH(op) nina_tonight_graph_##op
+#endif
 
 #define COLS            16          /* hours drawn; longer nights are cut off */
 #define ROWS            3           /* cloud, seeing, transparency */
@@ -32,6 +45,7 @@
 #define COLOR_NO_GO     0xef4444u
 #define COLOR_NO_DATA   0x404040u
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* Positions and fonts per panel shape. On round panels the body is the square
  * inscribed in the circle (510 or 564 px). The title and age go in the cap above
  * it and the button in the cap below. */
@@ -50,6 +64,7 @@ static const layout_t k_layout = SCREEN_ROUND
                   &lv_font_montserrat_32, &lv_font_montserrat_22, &lv_font_montserrat_20,
                   &lv_font_montserrat_18, NULL, &lv_font_montserrat_32,
                   &lv_font_montserrat_16 };
+#endif
 
 typedef struct {
     lv_obj_t *name;
@@ -67,6 +82,7 @@ static tile_t      s_tile[TILES];
 static const astro_forecast_t *s_fc;    /* owned by the page */
 static bool        s_can_refresh;
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void set_hidden(lv_obj_t *obj, bool hidden)
 {
     if (hidden) {
@@ -75,6 +91,7 @@ static void set_hidden(lv_obj_t *obj, bool hidden)
         lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
     }
 }
+#endif
 
 static struct tm local_time(uint32_t utc)
 {
@@ -157,6 +174,7 @@ static void render_credits(const astro_status_t *st, time_t now)
     }
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static lv_obj_t *plain_box(lv_obj_t *parent, int w, int h)
 {
     lv_obj_t *o = lv_obj_create(parent);
@@ -166,6 +184,7 @@ static lv_obj_t *plain_box(lv_obj_t *parent, int w, int h)
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     return o;
 }
+#endif
 
 static lv_obj_t *text_at(lv_obj_t *parent, const lv_font_t *font, lv_align_t align, int x, int y)
 {
@@ -176,7 +195,11 @@ static lv_obj_t *text_at(lv_obj_t *parent, const lv_font_t *font, lv_align_t ali
 
 static void show_message(const char *text)
 {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    tonight_axis_graph_clear();     /* closes it too, which shows the body */
+#else
     nina_tonight_graph_close();     /* nothing to plot; this also shows the body */
+#endif
     lv_label_set_text(s_message, text);
     set_hidden(s_message, false);
     set_hidden(s_body, true);
@@ -303,13 +326,18 @@ static void render_hours(const astro_night_t *n)
 static void show_refresh(const astro_status_t *st)
 {
     s_can_refresh = nina_tonight_can_refresh(st);
-    set_hidden(s_refresh, !s_can_refresh || nina_tonight_graph_visible());
+    set_hidden(s_refresh, !s_can_refresh || GRAPH(visible)());
     lv_obj_set_style_opa(s_refresh, st->busy ? LV_OPA_40 : LV_OPA_COVER, 0);
 }
 
+static const char *const k_row_name[ROWS] = { "Cloud", "Seeing", "Clarity" };
+static const char *const k_tile_name[TILES] = {
+    "CLOUD", "SEEING", "TRANSPARENCY", "WIND", "LOW TEMP", "MOON"
+};
+
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void create_hours(lv_obj_t *parent, int w)
 {
-    static const char *const names[ROWS] = { "Cloud", "Seeing", "Clarity" };
     const int label_w = k_layout.label_w, cell_h = k_layout.cell_h, top = k_layout.hours_y;
     const int cell_w = (w - label_w) / COLS;
 
@@ -317,7 +345,7 @@ static void create_hours(lv_obj_t *parent, int w)
         const int y = top + r * (cell_h + 4);
         lv_obj_t *l = text_at(parent, k_layout.row, LV_ALIGN_TOP_LEFT, 0,
                               y + (cell_h - lv_font_get_line_height(k_layout.row)) / 2);
-        lv_label_set_text(l, names[r]);
+        lv_label_set_text(l, k_row_name[r]);
         for (int c = 0; c < COLS; c++) {
             s_cell[r][c] = plain_box(parent, cell_w - 3, cell_h);
             lv_obj_set_pos(s_cell[r][c], label_w + c * cell_w, y);
@@ -345,6 +373,19 @@ static void open_tile(tonight_metric_t metric)
     set_hidden(s_refresh, true);
     nina_tonight_graph_open(metric);
 }
+#else
+/* The body and the button give way to an open graph and come back. */
+static void graph_changed(bool open)
+{
+    set_hidden(s_refresh, open || !s_can_refresh);
+    set_hidden(s_body, open);
+}
+
+static void open_tile(tonight_metric_t metric)
+{
+    tonight_axis_graph_open(metric);
+}
+#endif
 
 static void tile_cb(lv_event_t *e)
 {
@@ -361,15 +402,13 @@ static void classic_open_graph(tonight_metric_t metric)
     if (!s_root || !s_fc || !lv_obj_has_flag(s_message, LV_OBJ_FLAG_HIDDEN)) {
         return;
     }
-    nina_tonight_graph_close();     /* releases the freeze that open retakes */
+    GRAPH(close)();                 /* releases the freeze that open retakes */
     open_tile(metric);
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void create_tiles(lv_obj_t *parent, int w)
 {
-    static const char *const names[TILES] = {
-        "CLOUD", "SEEING", "TRANSPARENCY", "WIND", "LOW TEMP", "MOON"
-    };
     const int tile_w = (w - 2 * GAP) / 3;
     const int top = k_layout.tiles_y;
     const int tile_h = (w - top - GAP - FOOTER_H) / 2;
@@ -381,7 +420,7 @@ static void create_tiles(lv_obj_t *parent, int w)
         lv_obj_set_style_pad_all(box, k_layout.tile_pad, 0);
         lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_event_cb(box, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        s_tile[i].name = create_small_label(box, names[i]);
+        s_tile[i].name = create_small_label(box, k_tile_name[i]);
         if (k_layout.tile_name) {
             lv_obj_set_style_text_font(s_tile[i].name, k_layout.tile_name, 0);
         }
@@ -392,6 +431,7 @@ static void create_tiles(lv_obj_t *parent, int w)
         lv_label_set_text(s_tile[i].arrow, LV_SYMBOL_RIGHT);
     }
 }
+#endif
 
 void nina_tonight_place_round_button(lv_obj_t *btn)
 {
@@ -415,6 +455,11 @@ static void create_refresh_button(void)
 {
     s_refresh = lv_button_create(s_root);
     lv_obj_remove_style_all(s_refresh);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const lv_font_t *const icon = &lv_font_montserrat_28;   /* placed by the message or the night */
+    lv_obj_set_style_radius(s_refresh, 16, 0);
+#else
+    const lv_font_t *const icon = &lv_font_montserrat_24;
     if (SCREEN_ROUND) {
         nina_tonight_place_round_button(s_refresh);
     } else {
@@ -422,17 +467,148 @@ static void create_refresh_button(void)
         lv_obj_align(s_refresh, LV_ALIGN_TOP_RIGHT, 0, 42);
     }
     lv_obj_set_style_radius(s_refresh, 14, 0);
+#endif
     lv_obj_set_style_bg_opa(s_refresh, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(s_refresh, refresh_cb, LV_EVENT_CLICKED, NULL);
-    s_refresh_label = ui_label(s_refresh, LV_SYMBOL_REFRESH, &lv_font_montserrat_24,
+    s_refresh_label = ui_label(s_refresh, LV_SYMBOL_REFRESH, icon,
                                UI_THEME_COLOR(text_color));
     lv_obj_center(s_refresh_label);
 }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* ---- Landscape: absolute panel pixels, the root is the whole panel ------ */
+
+#define LEFT_X      37              /* text of the left card */
+#define LEFT_W      262
+#define FOOT_BOTTOM 565
+#define FOOT_SPACE  4               /* between footer lines: 22 px a line */
+#define TILE_W      213
+#define TILE_TEXT_W 179
+
+static lv_obj_t *s_card[2];         /* left card, hour strip card */
+
+static lv_obj_t *land_card(int x, int y, int w, int h)
+{
+    lv_obj_t *box = create_bento_box(s_body);
+    lv_obj_set_size(box, w, h);
+    lv_obj_set_pos(box, x, y);
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    return box;
+}
+
+static lv_obj_t *land_wrapped(const lv_font_t *font, int y)
+{
+    lv_obj_t *l = text_at(s_body, font, LV_ALIGN_TOP_LEFT, LEFT_X, y);
+    lv_obj_set_width(l, LEFT_W);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    return l;
+}
+
+static void land_create(void)
+{
+    s_card[0] = land_card(16, 16, 304, 568);
+    s_title = text_at(s_body, &lv_font_montserrat_16, LV_ALIGN_TOP_LEFT, LEFT_X, 37);
+    lv_obj_set_style_text_letter_space(s_title, 1, 0);
+    s_verdict = text_at(s_body, &lv_font_montserrat_bold_56, LV_ALIGN_TOP_LEFT, LEFT_X, 74);
+    s_window = text_at(s_body, &lv_font_montserrat_28, LV_ALIGN_TOP_LEFT, LEFT_X, 167);
+    s_detail = land_wrapped(&lv_font_montserrat_22, 213);
+    s_age = land_wrapped(&lv_font_montserrat_16, FOOT_BOTTOM - 44);
+    lv_obj_set_style_text_line_space(s_age, FOOT_SPACE, 0);
+    s_credits = land_wrapped(&lv_font_montserrat_16, FOOT_BOTTOM - 22);
+    lv_obj_set_style_text_line_space(s_credits, FOOT_SPACE, 0);
+
+    s_card[1] = land_card(336, 16, 672, 208);
+    for (int r = 0; r < ROWS; r++) {
+        const int y = 33 + 50 * r;
+        lv_obj_t *l = text_at(s_body, &lv_font_montserrat_20, LV_ALIGN_TOP_LEFT, 355,
+                              y + (44 - lv_font_get_line_height(&lv_font_montserrat_20)) / 2);
+        lv_label_set_text(l, k_row_name[r]);
+        for (int c = 0; c < COLS; c++) {
+            s_cell[r][c] = plain_box(s_body, 31, 44);
+            lv_obj_set_pos(s_cell[r][c], 447 + (3407 * c + 50) / 100, y);
+            lv_obj_set_style_radius(s_cell[r][c], 4, 0);
+            lv_obj_set_style_bg_opa(s_cell[r][c], LV_OPA_COVER, 0);
+        }
+    }
+    for (int c = 0; c < COLS; c++) {
+        s_hour[c] = text_at(s_body, &lv_font_montserrat_18, LV_ALIGN_TOP_LEFT,
+                            447 + (3407 * c + 50) / 100, 183);
+        lv_obj_set_width(s_hour[c], 31);
+        lv_obj_set_style_text_align(s_hour[c], LV_TEXT_ALIGN_CENTER, 0);
+    }
+
+    for (int i = 0; i < TILES; i++) {
+        static const int k_x[3] = { 336, 565, 795 };
+        lv_obj_t *box = land_card(k_x[i % 3], 240 + 180 * (i / 3), TILE_W, 164);
+        lv_obj_set_style_pad_all(box, 16, 0);       /* 17 with the border */
+        lv_obj_add_event_cb(box, tile_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        s_tile[i].name = create_small_label(box, k_tile_name[i]);
+        lv_obj_set_style_text_font(s_tile[i].name, &lv_font_montserrat_16, 0);
+        lv_obj_align(s_tile[i].name, LV_ALIGN_TOP_LEFT, 0, 0);
+        s_tile[i].value = text_at(box, &lv_font_montserrat_44, LV_ALIGN_TOP_LEFT, 0, 57 - 17);
+        s_tile[i].note = text_at(box, &lv_font_montserrat_18, LV_ALIGN_TOP_LEFT, 0, 125 - 17);
+        s_tile[i].arrow = text_at(box, &lv_font_montserrat_18, LV_ALIGN_TOP_RIGHT, 0, 0);
+        lv_label_set_text(s_tile[i].arrow, LV_SYMBOL_RIGHT);
+    }
+}
+
+static int land_foot_height(lv_obj_t *label)
+{
+    lv_point_t p;
+    lv_text_get_size(&p, lv_label_get_text(label), &lv_font_montserrat_16, 0, FOOT_SPACE, LEFT_W,
+                     LV_TEXT_FLAG_NONE);
+    return (int)p.y + FOOT_SPACE;
+}
+
+/* After the writers: fits the one-line texts to their width, and stacks the footer and the button from the bottom up. */
+static void land_fit(void)
+{
+    static const lv_font_t *const window[] = {
+        &lv_font_montserrat_28, &lv_font_montserrat_26, &lv_font_montserrat_24,
+    };
+    static const lv_font_t *const value[] = {
+        &lv_font_montserrat_44, &lv_font_montserrat_36, &lv_font_montserrat_32,
+    };
+    static const lv_font_t *const note[] = { &lv_font_montserrat_18, &lv_font_montserrat_16 };
+
+    ui_fit_label(s_window, window, 3, LEFT_W);
+    for (int i = 0; i < TILES; i++) {
+        ui_fit_label_font(s_tile[i].value, value, 3, TILE_TEXT_W);
+        ui_fit_label(s_tile[i].note, note, 2, TILE_TEXT_W);
+    }
+
+    const int credits_y = FOOT_BOTTOM - land_foot_height(s_credits);
+    const int age_y = credits_y - land_foot_height(s_age);
+    lv_obj_set_y(s_credits, credits_y + FOOT_SPACE / 2);
+    lv_obj_set_y(s_age, age_y + FOOT_SPACE / 2);
+    lv_obj_set_size(s_refresh, LEFT_W, 64);
+    lv_obj_set_pos(s_refresh, LEFT_X, age_y - 14 - 64);
+}
+#endif
 
 /* ---- Layout ops --------------------------------------------------------- */
 
 static lv_obj_t *classic_create(lv_obj_t *root, int root_w)
 {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    s_root = root;
+    s_fc = NULL;
+
+    s_message = text_at(s_root, &lv_font_montserrat_32, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_width(s_message, 928);
+    lv_obj_set_style_text_line_space(s_message, 10, 0);
+    lv_obj_set_style_text_align(s_message, LV_TEXT_ALIGN_CENTER, 0);
+
+    s_body = plain_box(s_root, root_w, screen_h());
+    land_create();
+    lv_label_set_text(s_title, "TONIGHT");
+    create_refresh_button();
+    if (!tonight_axis_graph_create(s_root, root_w, screen_h(), graph_changed)) {
+        s_root = NULL;              /* the page deletes what was built */
+        return NULL;
+    }
+    return s_body;
+#else
     /* Square panels use all of main_cont. Round ones use the whole panel, with
      * the body in the inscribed square. */
     const int inset = ui_page_inset() > MAIN_PAD ? ui_page_inset() : MAIN_PAD;
@@ -472,11 +648,12 @@ static lv_obj_t *classic_create(lv_obj_t *root, int root_w)
         return NULL;
     }
     return s_body;
+#endif
 }
 
 static void classic_destroy(void)
 {
-    nina_tonight_graph_destroy();   /* closes it first, which ends the page-change freeze */
+    GRAPH(destroy)();               /* closes it first, which ends the page-change freeze */
     if (s_root) {
         lv_obj_clean(s_root);
     }
@@ -489,6 +666,10 @@ static void classic_show_message(const char *text, const astro_status_t *st)
     if (st) {
         show_refresh(st);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_size(s_refresh, 136, 64);
+    lv_obj_set_pos(s_refresh, 872, 16);
+#endif
     show_message(text);
 }
 
@@ -496,12 +677,14 @@ static void classic_update(const tonight_view_t *view, const astro_forecast_t *f
                            const astro_night_t *n, const astro_dew_t *dew, const moon_night_t *moon,
                            const astro_status_t *st, uint32_t now_utc)
 {
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
     (void)view;     /* this design reads the forecast and the night directly */
+#endif
     const time_t now = (time_t)now_utc;
     s_fc = fc;
     show_refresh(st);
     set_hidden(s_message, true);
-    set_hidden(s_body, nina_tonight_graph_visible());
+    set_hidden(s_body, GRAPH(visible)());
 
     char text[96];
     if (st->busy) {
@@ -536,8 +719,18 @@ static void classic_update(const tonight_view_t *view, const astro_forecast_t *f
 
     render_hours(n);
     render_tiles(n, dew);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const tonight_axis_graph_in_t in = {
+        .view = view, .fc = fc, .night = n, .dew = dew, .moon = moon, .now_utc = now_utc,
+    };
+    tonight_axis_graph_update(&in);
+#else
     nina_tonight_graph_update(s_fc, n, moon, st->lat, st->lon, now_utc);
+#endif
     render_moon(n, st);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    land_fit();
+#endif
 }
 
 /* Put every label on the main text colour. */
@@ -563,7 +756,7 @@ static void classic_apply_theme(void)
     ui_set_theme_text_color(s_title, UI_THEME_COLOR(label_color));
     ui_set_theme_text_color(s_age, UI_THEME_COLOR(label_color));
     ui_set_theme_text_color(s_credits, UI_THEME_COLOR(label_color));
-    nina_tonight_graph_apply_theme();
+    GRAPH(apply_theme)();
     if (current_theme) {
         lv_obj_set_style_bg_color(s_refresh, lv_color_hex(current_theme->bento_border), 0);
         lv_obj_set_style_bg_color(s_refresh, lv_color_hex(current_theme->progress_color), LV_STATE_PRESSED);
@@ -574,6 +767,10 @@ static void classic_apply_theme(void)
         ui_set_theme_text_color(s_tile[i].arrow, UI_THEME_COLOR(label_color));
         ui_styles_set_widget_draw_cbs(lv_obj_get_parent(s_tile[i].name));
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    ui_styles_set_widget_draw_cbs(s_card[0]);
+    ui_styles_set_widget_draw_cbs(s_card[1]);
+#endif
 }
 
 static const tonight_layout_ops_t s_classic_ops = {
@@ -582,8 +779,8 @@ static const tonight_layout_ops_t s_classic_ops = {
     .update        = classic_update,
     .show_message  = classic_show_message,
     .apply_theme   = classic_apply_theme,
-    .close_graph   = nina_tonight_graph_close,
-    .graph_visible = nina_tonight_graph_visible,
+    .close_graph   = GRAPH(close),
+    .graph_visible = GRAPH(visible),
     .open_graph    = classic_open_graph,
 };
 

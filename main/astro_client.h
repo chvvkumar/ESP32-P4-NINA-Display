@@ -16,6 +16,10 @@
 
 #include "astro_budget.h"
 #include "astro_forecast.h"
+#include "sdkconfig.h"
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "tonight_view.h"
+#endif
 
 typedef enum {
     ASTRO_STATE_LOADING = 0,
@@ -69,3 +73,13 @@ void astro_client_refresh(void);
 /* The refresh interval or a credit threshold changed: recompute when the next fetch is due. Fetches
  * now only if the new interval has already passed. */
 void astro_client_reschedule(void);
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Copy the cached Moon and Sun samples for this start (tonight_axis_start())
+ * into @p out, with start_utc; its lanes are left alone. False, with @p out
+ * untouched, when they are not ready: the poll task then computes them and
+ * raises the status generation, which redraws the page. Also false when the
+ * data was busy or @p start_utc is 0. Bounded wait, so the page may call it
+ * under the display lock. */
+bool astro_client_axis_sky(uint32_t start_utc, float lat, float lon, tonight_axis_t *out);
+#endif

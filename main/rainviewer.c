@@ -6,14 +6,16 @@
  * ONE FRAME = one panel-sized RGB565 PSRAM buffer that starts as a copy of the
  * cached basemap and has 4 to 9 decoded RainViewer tiles alpha-pasted over it.
  * The result is exactly panel sized, so it enters the animation ring at native
- * size and playback needs no scale at all.
+ * size and playback needs no scale at all. On landscape the frame is wider than
+ * it is tall: the width is the row stride of the frame and of the cache.
  *
  * THE BASEMAP IS CACHED, THE TILES ARE NOT. The map does not change between
  * loop frames, so it is fetched and decoded once per window and reused; the
  * rain does, so every frame fetches its own tiles. rainviewer_release() drops
  * the cache when the page parks or the window moves.
  *
- * MEMORY: the cache is one panel frame (about 1 MB at 720 px) and each build
+ * MEMORY: the cache is one panel frame (about 1 MB at 720x720, 1.2 MB at
+ * 1024x600) and each build
  * allocates one more, plus a single decoded tile at a time (512 x 512 RGBA =
  * 1 MB) and its compressed bytes. Peak is therefore about 4 MB on top of the
  * ring -- and only about 3 MB once the basemap is cached, because the frame is
@@ -129,13 +131,15 @@ void rainviewer_release(void)
 /* The window this configuration asks for. */
 static void rv_window(const app_config_t *c, rainviewer_win_t *w)
 {
-    rainviewer_window(c->weather_lat, c->weather_lon, c->radar_zoom, RAINVIEWER_PX, w);
+    rainviewer_window_wh(c->weather_lat, c->weather_lon, c->radar_zoom,
+                         screen_w(), screen_h(), w);
 }
 
 static bool rv_same_window(const rainviewer_win_t *a, const rainviewer_win_t *b)
 {
     return a->ox == b->ox && a->oy == b->oy &&
-           a->world_px == b->world_px && a->win_px == b->win_px && a->zoom == b->zoom;
+           a->world_px == b->world_px && a->win_px == b->win_px &&
+           a->win_h == b->win_h && a->zoom == b->zoom;
 }
 
 int rainviewer_refresh(const app_config_t *c, uint32_t *stamps, int max_out)
@@ -253,14 +257,14 @@ static bool rv_basemap_ensure(const rainviewer_win_t *w)
         return rv_basemap_fail("basemap wrong size");
     }
 
-    if (rect.x == 0 && rect.y == 0 && rect.w == w->win_px && rect.h == w->win_px) {
+    if (rect.x == 0 && rect.y == 0 && rect.w == w->win_px && rect.h == w->win_h) {
         s_base = (uint16_t *)pix;   /* the whole window: the decode IS the cache */
     } else {
         /* Clamped at the world edge: keep the cache panel sized and black
          * outside the world so a frame build stays one memcpy. The decode
          * transient and the cache overlap for the length of this copy, which is
          * still under the ~1.5 MB the decode itself peaked at. */
-        size_t bytes = ((size_t)w->win_px * (size_t)w->win_px * 2u + 127u) & ~(size_t)127u;
+        size_t bytes = ((size_t)w->win_px * (size_t)w->win_h * 2u + 127u) & ~(size_t)127u;
         uint16_t *base = (uint16_t *)heap_caps_aligned_calloc(128, 1, bytes, MALLOC_CAP_SPIRAM);
         if (base == NULL) {
             heap_caps_free(pix);
@@ -287,17 +291,17 @@ static bool rv_basemap_ensure(const rainviewer_win_t *w)
  * the 5/6/5 channels are expanded to 8 bits, blended, and re-packed. Pure --
  * nothing here touches the cache, the network or LVGL, so it lifts into a
  * header for a host test unchanged if one is ever wanted. */
-static void rv_paste_tile(uint16_t *dst, int dst_px, const uint8_t *rgba,
+static void rv_paste_tile(uint16_t *dst, int dst_w, int dst_h, const uint8_t *rgba,
                           int tw, int th, int dx, int dy)
 {
     for (int y = 0; y < th; y++) {
         int py = dy + y;
-        if (py < 0 || py >= dst_px) continue;
+        if (py < 0 || py >= dst_h) continue;
         const uint8_t *srow = rgba + (size_t)y * (size_t)tw * 4u;
-        uint16_t      *drow = dst + (size_t)py * (size_t)dst_px;
+        uint16_t      *drow = dst + (size_t)py * (size_t)dst_w;
         for (int x = 0; x < tw; x++) {
             int px = dx + x;
-            if (px < 0 || px >= dst_px) continue;
+            if (px < 0 || px >= dst_w) continue;
             uint32_t a = srow[(size_t)x * 4u + 3u];
             if (a == 0u) continue;                       /* fully clear: keep the map */
             uint32_t sr = srow[(size_t)x * 4u + 0u];
@@ -320,7 +324,7 @@ static void rv_paste_tile(uint16_t *dst, int dst_px, const uint8_t *rgba,
 
 /* Fetch and paste one tile. Returns false when the tile could not be used;
  * the caller carries on with the next one. */
-static bool rv_add_tile(uint16_t *frame, int frame_px, const app_config_t *c,
+static bool rv_add_tile(uint16_t *frame, const app_config_t *c,
                         const rainviewer_win_t *w, const char *path,
                         int tx, int ty)
 {
@@ -364,7 +368,7 @@ static bool rv_add_tile(uint16_t *frame, int frame_px, const app_config_t *c,
         stbi_image_free(rgba);
         return false;
     }
-    rv_paste_tile(frame, frame_px, rgba, tw, th,
+    rv_paste_tile(frame, (int)w->win_px, (int)w->win_h, rgba, tw, th,
                   tx * RAINVIEWER_TILE_PX - (int)w->ox,
                   ty * RAINVIEWER_TILE_PX - (int)w->oy);
     stbi_image_free(rgba);
@@ -382,8 +386,9 @@ bool rainviewer_build_frame(const app_config_t *c, int i,
 
     rainviewer_win_t w;
     rv_window(c, &w);
-    int px = (int)w.win_px;
-    if (px < 1) return false;
+    int fw = (int)w.win_px;
+    int fh = (int)w.win_h;
+    if (fw < 1 || fh < 1) return false;
 
     /* Basemap FIRST: its decode transient is ~1.5 MB and is released before the
      * frame is allocated, so the two never sit in PSRAM together. */
@@ -391,15 +396,15 @@ bool rainviewer_build_frame(const app_config_t *c, int i,
 
     /* 128-byte aligned so the PPA can read the frame straight out of the ring,
      * matching what the decoders hand back everywhere else. */
-    size_t sz = ((size_t)px * (size_t)px * 2u + 127u) & ~(size_t)127u;
+    size_t sz = ((size_t)fw * (size_t)fh * 2u + 127u) & ~(size_t)127u;
     uint16_t *frame = (uint16_t *)heap_caps_aligned_calloc(128, 1, sz, MALLOC_CAP_SPIRAM);
     if (frame == NULL) {
-        ESP_LOGW(TAG, "no PSRAM for a %dx%d radar frame", px, px);
+        ESP_LOGW(TAG, "no PSRAM for a %dx%d radar frame", fw, fh);
         return false;
     }
 
     if (have_base) {
-        memcpy(frame, s_base, (size_t)px * (size_t)px * 2u);
+        memcpy(frame, s_base, (size_t)fw * (size_t)fh * 2u);
     }
     /* else: calloc already left it black, which is a usable picture. */
 
@@ -410,7 +415,7 @@ bool rainviewer_build_frame(const app_config_t *c, int i,
     for (int ty = r.y0; ty <= r.y1 && !aborted; ty++) {
         for (int tx = r.x0; tx <= r.x1; tx++) {
             tried++;
-            if (rv_add_tile(frame, px, c, &w, s_frames[i].path, tx, ty)) {
+            if (rv_add_tile(frame, c, &w, s_frames[i].path, tx, ty)) {
                 got++;
                 continue;
             }
@@ -426,7 +431,7 @@ bool rainviewer_build_frame(const app_config_t *c, int i,
              aborted ? " (aborted after first failure)" : "");
 
     *out_buf = (uint8_t *)frame;
-    *out_w = (uint16_t)px;
-    *out_h = (uint16_t)px;
+    *out_w = (uint16_t)fw;
+    *out_h = (uint16_t)fh;
     return true;
 }

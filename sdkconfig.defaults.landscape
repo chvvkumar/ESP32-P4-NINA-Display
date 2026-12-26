@@ -1,0 +1,17 @@
+# Landscape family: Waveshare ESP32-P4-WIFI6-Touch-LCD-7B, 1024x600, EK79007.
+# Layered on top of sdkconfig.defaults. It does not override an existing
+# build_landscape/sdkconfig: delete that file after changing this one.
+CONFIG_NINA_FAMILY_LANDSCAPE=y
+
+# The landscape family never draws rim text (LVGL default is y)
+CONFIG_LV_USE_ARCLABEL=n
+
+# Built-in 44 px face, used by the landscape pages.
+CONFIG_LV_FONT_MONTSERRAT_44=y
+
+# Silicon line. Revisions below 3.0 and 3.x need different binaries.
+# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set
+CONFIG_ESP32P4_REV_MIN_300=y
+
+# Keeps the 3.x QIO bootloader under the 0x6000 bytes before the partition table.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y

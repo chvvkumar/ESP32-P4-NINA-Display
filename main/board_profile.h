@@ -24,10 +24,11 @@ extern "C" {
 #endif
 
 typedef struct {
-    const char *id;           /* "4b", "3.4c", "4c" */
+    const char *id;           /* "4b", "3.4c", "4c", "7b" */
     const char *ha_model;     /* MQTT Home Assistant device model string */
     int         panel_type;   /* BSP_PANEL_* row id */
-    int         width;        /* panel width in pixels, height is the same */
+    int         width;        /* panel width in pixels */
+    int         height;       /* panel height in pixels */
     bool        is_round;
     int         safe_inset;   /* pixels from each edge to the safe square */
     int         safe_radius;  /* pixels from centre to the safe circle */
@@ -45,7 +46,7 @@ bool board_display_present(void);
 /** @brief Profile id string, or "unknown" when validation failed. */
 const char *board_profile_id(void);
 
-/** @brief "square" or "round", from the compiled family. */
+/** @brief "square", "round" or "landscape", from the compiled family. */
 const char *board_profile_shape(void);
 
 /** @brief NVS board/panel value: 1 = 3.4in 800x800, 2 = 4.0in 720x720. */

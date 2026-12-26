@@ -69,6 +69,63 @@ static inline float nina_plan_item_span(const nina_plan_item_t *it)
     return (it->exposure_s > 0.0f) ? it->exposure_s : 1.0f;
 }
 
+/* Images finished in the running round. With a running item (@p running_idx
+ * >= 0): items before it count in full, it counts its completed, items after it
+ * count 0 (their completed is left over from the previous round). With -1: the
+ * sum of completed over enabled items. */
+static inline int nina_plan_round_finished(const nina_plan_t *plan, int n_items,
+                                           int running_idx)
+{
+    int finished = 0;
+    for (int i = 0; i < n_items; i++) {
+        const int w = nina_plan_item_weight(&plan->items[i]);
+        int c = plan->items[i].completed;
+        if (c < 0) {
+            c = 0;
+        }
+        if (c > w) {
+            c = w;
+        }
+        if (running_idx < 0) {
+            finished += plan->items[i].enabled ? c : 0;
+        } else if (i < running_idx) {
+            finished += w;
+        } else if (i == running_idx) {
+            finished += c;
+        }
+    }
+    return finished;
+}
+
+/* Image counts across all rounds. Returns false (outputs untouched) when there
+ * is no plan. */
+static inline bool nina_plan_image_totals(const nina_plan_t *plan, int *done, int *total)
+{
+    if (!plan || plan->n_items <= 0 || plan->total_images <= 0) {
+        return false;
+    }
+    const int n_items = plan->n_items > NINA_PLAN_MAX_ITEMS ? NINA_PLAN_MAX_ITEMS : plan->n_items;
+    const int rounds = plan->rounds > 0 ? plan->rounds : 1;
+    int round_done = plan->round_done;
+    if (round_done < 0) {
+        round_done = 0;
+    }
+    if (round_done > rounds - 1) {
+        round_done = rounds - 1;
+    }
+    const int running_idx = (plan->running_idx >= 0 && plan->running_idx < n_items)
+                                ? plan->running_idx : -1;
+
+    int d = round_done * (plan->total_images / rounds)
+            + nina_plan_round_finished(plan, n_items, running_idx);
+    if (d > plan->total_images) {
+        d = plan->total_images;
+    }
+    *done = d;
+    *total = plan->total_images;
+    return true;
+}
+
 /* Fill @p out with the ordered segment list. Returns the count (0 when the
  * plan hides: n_items == 0 or total_images <= 1). @p exp_frac is the live
  * exposure fraction 0..1 of the running image.
@@ -117,36 +174,13 @@ static inline int nina_plan_segments(const nina_plan_t *plan, float exp_frac,
     /* Images per round, how many of them the running round has finished, and
      * the round's drawn width (seconds, or images when no exposure is known). */
     int round_images = 0;
-    int round_finished = 0;
     float round_span = 0.0f;
     for (int i = 0; i < n_items; i++) {
         const int w = nina_plan_item_weight(&plan->items[i]);
         round_images += w;
         round_span += (float)w * nina_plan_item_span(&plan->items[i]);
-        if (running_idx >= 0) {
-            if (i < running_idx) {
-                round_finished += w;
-            } else if (i == running_idx) {
-                int c = plan->items[i].completed;
-                if (c < 0) {
-                    c = 0;
-                }
-                if (c > w) {
-                    c = w;
-                }
-                round_finished += c;
-            }
-        } else {
-            int c = plan->items[i].completed;
-            if (c < 0) {
-                c = 0;
-            }
-            if (c > w) {
-                c = w;
-            }
-            round_finished += plan->items[i].enabled ? c : 0;
-        }
     }
+    const int round_finished = nina_plan_round_finished(plan, n_items, running_idx);
     if (round_images <= 0) {
         return 0;
     }

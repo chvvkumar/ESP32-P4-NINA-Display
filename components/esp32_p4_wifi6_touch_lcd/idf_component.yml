@@ -10,8 +10,9 @@ dependencies:
   lvgl/lvgl: '>=8,<10'
   waveshare/esp_lcd_st7703: '*'
   espressif/esp_lcd_jd9365: "~1.0.4"
-description: Waveshare ESP32-P4 720x720 square (ST7703) and 800x800 / 720x720 round
-  (JD9365) boards
+  espressif/esp_lcd_ek79007: "~2.0.2"
+description: Waveshare ESP32-P4 720x720 square (ST7703), 800x800 / 720x720 round
+  (JD9365) and 1024x600 landscape (EK79007) boards
 repository: git://github.com/waveshareteam/Waveshare-ESP32-components.git
 repository_info:
   commit_sha: 42d31e94fa5430769725779ab88881100df66716

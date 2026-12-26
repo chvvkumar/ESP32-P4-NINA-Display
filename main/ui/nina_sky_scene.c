@@ -55,6 +55,7 @@
 #include "display_defs.h"
 #include "moon_ephemeris.h"
 #include "sky_night_math.h"
+#include "sky_pano.h"
 #include "sky_rig_draw.h"
 #include "sky_rig_model.h"
 #include "sky_stars.h"
@@ -77,8 +78,9 @@ static const char *TAG = "sky_scene";
                                 * about 260k tiny copies a frame; 16 px is 45. Costs
                                 * SCN_STRIP_W * 1600 bytes of PSRAM per strip. */
 #define SCN_COMPASS_MIN_PX 96.0f /* least centre-to-centre spacing of two labels */
+#define SCN_COMPASS_RIG_PX 34    /* panorama: no label this close to the telescope box */
 #define SCN_COL_W       6      /* land column width, px */
-#define SCN_COL_MAX     136    /* column runs: ceil(800 / SCN_COL_W) = 134 at most */
+#define SCN_COL_MAX     172    /* column runs: ceil(1024 / SCN_COL_W) = 171 at most */
 #define SCN_COL_MERGE   2      /* px: neighbour columns this close share one rectangle */
 #define SCN_EDGE_W      7      /* land-coloured line along the outline, px */
 #define SCN_BEAM_MAX    6
@@ -249,7 +251,7 @@ typedef struct { int16_t x[3], y[3]; } tri_px_t;
 typedef struct { int16_t x1, x2, y; } col_px_t;   /* land rectangle x1..x2, y..floor_y-1 */
 typedef struct { int16_t x1, y1, x2, y2; uint8_t w, pad; } grass_px_t;
 /* Label centre x on the horizon row; rank 2 = N E S W, 1 = NE SE SW NW,
- * 0 = degrees; hw = half the label box width, px. No padding. */
+ * 0 = degrees; hw = half the label box width, px, 0 = tick only. No padding. */
 typedef struct { int16_t x; uint16_t az; uint8_t rank, hw; } compass_px_t;
 /* r2 = diameter in px (the radius in half pixels), a = opacity 0..255,
  * tint = 0..4 (PAL_STAR_0 + tint), halo = 1 for a soft halo. No padding. */
@@ -266,7 +268,7 @@ typedef struct {
     col_px_t  cols[SCN_COL_MAX];
     grass_px_t grass[SCN_GRASS_N];
     compass_px_t compass[SCN_COMPASS_MAX];
-    int16_t   floor_y;            /* first row of the yard floor (level horizon), 0..size */
+    int16_t   floor_y;            /* first row of the yard floor (level horizon), 0..h */
     int16_t   glow_y;             /* row where the sky reaches its glow colour */
     seg_px_t  beam[SCN_BEAM_MAX];
     seg_px_t  flip;
@@ -345,7 +347,11 @@ struct nina_sky_scene_s {
     int         gb;
     nina_sky_scene_opts_t opts;
     sky_frame_t frame;
-    int         size;
+    sky_pano_t  pano;             /* opts.panorama only; yaw_deg is set by project() */
+    float       pano_sy_from, pano_sy_goal;   /* its vertical scale eases with the camera */
+    int         w, h;             /* panel size, px */
+    int         unit;             /* 720ths of this many px: the scale of the few sizes that
+                                   * follow the panel (its side; 720 on landscape, so 1:1) */
 
     /* copied inputs */
     bool    have_site;
@@ -453,7 +459,7 @@ struct nina_sky_scene_s {
     float   col_az[SCN_COL_MAX];   /* azimuth of each column top */
     int16_t span_hold;             /* sky gradient span held for the glide, 0 = none */
     int16_t span_last;             /* span of the last frame drawn with the camera still */
-    float   col_cap[SCN_COL_MAX];  /* size - y of the skyline behind the camera, 1e9 = none */
+    float   col_cap[SCN_COL_MAX];  /* h - y of the skyline behind the camera, 1e9 = none */
     float   col_lay[SCN_COL_MAX];  /* tops of the hill layer being merged */
 
     /* exposure ring input */
@@ -468,7 +474,7 @@ struct nina_sky_scene_s {
      * at twilight); at full night only level 0 is baked and drawn. */
     uint16_t sky_strips[SCN_SKY_LEVELS][SCN_STRIP_W * SCN_STRIP_MAX];
     lv_image_dsc_t sky_dsc[SCN_SKY_LEVELS];
-    uint32_t sky_key[8];
+    uint32_t sky_key[9];
     uint16_t strip_floor[SCN_STRIP_W * SCN_STRIP_MAX];
     lv_image_dsc_t strip_floor_dsc;
     uint32_t strip_floor_key[6];
@@ -511,7 +517,7 @@ static void     project_pulse(nina_sky_scene_t *s, int64_t now_us);
 static void     project_rig(nina_sky_scene_t *s, const sky_cam_t *cam, const sky_pose_t *pose,
                             bool parked);
 static int16_t  rig_xy(float v);
-static sky_pose_t pose_now(nina_sky_scene_t *s, int64_t now_us, bool *parked);
+static sky_pose_t pose_now(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us, bool *parked);
 static void     trail_step(nina_sky_scene_t *s, int64_t now_us);
 static void     sweep_step(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us);
 static void     project_events(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us);
@@ -536,10 +542,14 @@ static void     probe_ready_cb(lv_event_t *e);
 static void     probe_report(nina_sky_scene_t *s);
 static uint32_t fnv1a(const void *data, size_t n);
 static int16_t  to_px(float v);
-static bool     clip_seg(float *x1, float *y1, float *x2, float *y2, float lo, float hi);
+static bool     clip_seg(float *x1, float *y1, float *x2, float *y2, float lo, float xhi, float yhi);
+static int      sun_range(const nina_sky_scene_t *s);
 static bool     add_seg(const nina_sky_scene_t *s, seg_px_t *arr, uint16_t *n, int max,
                         float x1, float y1, float x2, float y2);
-static bool     proj_dir(const sky_cam_t *cam, sky_v3_t dir, float *x, float *y);
+static bool     proj_dir(const nina_sky_scene_t *s, const sky_cam_t *cam, sky_v3_t dir,
+                         float *x, float *y);
+static bool     pano_cut(const nina_sky_scene_t *s, float xa, float xb);
+static sky_cam_pose_t cam_level(const nina_sky_scene_t *s, float yaw_deg);
 static void     emit_arc(nina_sky_scene_t *s, const sky_cam_t *cam, float h0, float h1,
                          seg_px_t *out, uint16_t *n);
 static void     arrow_tri(tri_px_t *t, float x, float y, float ang_deg);
@@ -606,12 +616,12 @@ static int16_t to_px(float v)
     return (int16_t)floorf(v + 0.5f);
 }
 
-/* Liang-Barsky against the square [lo, hi] on both axes. */
-static bool clip_seg(float *x1, float *y1, float *x2, float *y2, float lo, float hi)
+/* Liang-Barsky against x in [lo, xhi] and y in [lo, yhi]. */
+static bool clip_seg(float *x1, float *y1, float *x2, float *y2, float lo, float xhi, float yhi)
 {
     const float dx = *x2 - *x1, dy = *y2 - *y1;
     const float p[4] = { -dx, dx, -dy, dy };
-    const float q[4] = { *x1 - lo, hi - *x1, *y1 - lo, hi - *y1 };
+    const float q[4] = { *x1 - lo, xhi - *x1, *y1 - lo, yhi - *y1 };
     float t0 = 0.0f, t1 = 1.0f;
     for (int i = 0; i < 4; i++) {
         if (fabsf(p[i]) < 1e-6f) {
@@ -651,7 +661,8 @@ static bool add_seg(const nina_sky_scene_t *s, seg_px_t *arr, uint16_t *n, int m
     if ((int)*n >= max) {
         return false;
     }
-    if (!clip_seg(&x1, &y1, &x2, &y2, -SCN_CLIP_PAD, (float)s->size + SCN_CLIP_PAD)) {
+    if (!clip_seg(&x1, &y1, &x2, &y2, -SCN_CLIP_PAD, (float)s->w + SCN_CLIP_PAD,
+                  (float)s->h + SCN_CLIP_PAD)) {
         return false;
     }
     seg_px_t *g = &arr[*n];
@@ -663,9 +674,34 @@ static bool add_seg(const nina_sky_scene_t *s, seg_px_t *arr, uint16_t *n, int m
     return true;
 }
 
-static bool proj_dir(const sky_cam_t *cam, sky_v3_t dir, float *x, float *y)
+/* Screen position of a sky direction: the panorama when it is on, else the
+ * camera. Points and tube directions always use the camera. */
+static bool proj_dir(const nina_sky_scene_t *s, const sky_cam_t *cam, sky_v3_t dir,
+                     float *x, float *y)
 {
+    if (s->opts.panorama) {
+        sky_pano_screen(&s->pano, dir, x, y);
+        return true;
+    }
     return sky_cam_screen(cam, sky_cam_dir(cam, dir), x, y);
+}
+
+/* True when a sky segment between these columns must be dropped: it crosses
+ * the panorama's wrap line and would run across the whole panel. */
+static bool pano_cut(const nina_sky_scene_t *s, float xa, float xb)
+{
+    return s->opts.panorama && sky_pano_wraps(&s->pano, xa, xb);
+}
+
+/* The view with nothing to frame: level and at the fixed zoom for the
+ * panorama, else 10 degrees up at 90 degrees across. */
+static sky_cam_pose_t cam_level(const nina_sky_scene_t *s, float yaw_deg)
+{
+    sky_cam_pose_t p;
+    p.yaw_deg = yaw_deg;
+    p.pitch_deg = s->opts.panorama ? 0.0f : 10.0f;
+    p.focal_px = s->opts.panorama ? SKY_PANO_FOCAL : sky_frame_half(&s->frame);   /* half / tan(45 deg) */
+    return p;
 }
 
 static bool in_box(const lv_area_t *b, int grow, int x, int y)
@@ -764,12 +800,14 @@ static void palette_build(nina_sky_scene_t *s)
 
 static void frame_init(nina_sky_scene_t *s)
 {
-    const int S = screen_size();
     const int band = s->opts.ground_band_top;
     sky_frame_t *f = &s->frame;
     memset(f, 0, sizeof(*f));
-    s->size = S;
+    s->w = screen_w();
+    s->h = screen_h();
+    s->unit = screen_is_landscape() ? 720 : screen_size();
     if (SCREEN_ROUND) {
+        const int S = screen_size();
         int r = screen_safe_radius() - 8;
         if (r <= 0) {
             r = S / 2 - 8;
@@ -785,10 +823,24 @@ static void frame_init(nina_sky_scene_t *s)
         f->round = false;
         f->x0 = 24.0f;
         f->y0 = 24.0f;
-        f->x1 = (float)(S - 24);
-        f->y1 = (band > 0) ? (float)band : (float)(S - 24);
-        f->px = (float)(S / 2);
+        f->x1 = (float)(s->w - 24);
+        f->y1 = (band > 0) ? (float)band : (float)(s->h - 24);
+        f->px = (float)(s->w / 2);
         f->py = 0.5f * (f->y0 + f->y1);
+        if (screen_is_landscape()) {
+            /* Limits how far the view zooms out: by its height alone the wide
+             * panel would shrink the telescope to about 66 px. */
+            f->zoom_half = 0.425f * (float)s->w;
+        }
+    }
+    if (s->opts.panorama) {
+        f->py = SKY_PANO_FLOOR_Y;   /* the camera is level: one horizon row for both */
+        s->pano.cx = f->px;
+        s->pano.floor_y = SKY_PANO_FLOOR_Y;
+        s->pano.sx = SKY_PANO_PX_PER_DEG;
+        s->pano.sy = SKY_PANO_PX_PER_DEG;
+        s->pano_sy_from = s->pano.sy;
+        s->pano_sy_goal = s->pano.sy;
     }
 }
 
@@ -814,9 +866,7 @@ nina_sky_scene_t *nina_sky_scene_create(lv_obj_t *parent, const nina_sky_scene_o
     s->cam_placeholder = true;
     s->goal_pending = true;
     s->cam_mode = CAM_MODE_NONE;
-    s->cam_goal.yaw_deg = 0.0f;
-    s->cam_goal.pitch_deg = 10.0f;
-    s->cam_goal.focal_px = sky_frame_half(&s->frame);   /* half / tan(45 deg) */
+    s->cam_goal = cam_level(s, 0.0f);
     s->cam_now = s->cam_goal;
     s->cam_from = s->cam_goal;
     s->left_min = -1;
@@ -829,7 +879,7 @@ nina_sky_scene_t *nina_sky_scene_create(lv_obj_t *parent, const nina_sky_scene_o
 
     s->obj = lv_obj_create(parent);
     lv_obj_remove_style_all(s->obj);
-    lv_obj_set_size(s->obj, s->size, s->size);
+    lv_obj_set_size(s->obj, s->w, s->h);
     lv_obj_set_pos(s->obj, 0, 0);
     lv_obj_remove_flag(s->obj, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s->obj, LV_OBJ_FLAG_SCROLLABLE);
@@ -1173,8 +1223,9 @@ void nina_sky_scene_update(nina_sky_scene_t *s, const nina_client_t *d, int inst
         sky_cam_t gc;
         float gx = 0.0f, gy = 0.0f;
         sky_cam_setup(&gc, &s->cam_goal, &s->frame);
+        s->pano.yaw_deg = s->cam_goal.yaw_deg;   /* project() sets the drawn yaw again */
         if (ha_east != s->prev_ha_east ||
-            !proj_dir(&gc, s->target_vec, &gx, &gy) ||
+            !proj_dir(s, &gc, s->target_vec, &gx, &gy) ||
             !sky_frame_contains(&s->frame, gx, gy, SKY_FIT_MARGIN_PX)) {
             s->goal_pending = true;
         }
@@ -1353,11 +1404,24 @@ static void goal_compute(nina_sky_scene_t *s, bool want_work)
     sky_cam_pose_t goal;
     const bool was_placeholder = s->cam_placeholder;
     if (!s->have_site) {
-        goal.yaw_deg = 0.0f;
-        goal.pitch_deg = 10.0f;
-        goal.focal_px = sky_frame_half(&s->frame);   /* half / tan(45 deg) */
+        goal = cam_level(s, 0.0f);
+        s->pano_sy_goal = SKY_PANO_PX_PER_DEG;
         s->cam_mode = CAM_MODE_NONE;
         s->cam_placeholder = true;
+    } else if (s->opts.panorama) {
+        /* Only the yaw is decided. The vertical scale lets the highest point
+         * of tonight's path, its meridian sample, stay on the frame. */
+        float top = 0.0f;
+        if (s->have_target) {
+            goal = cam_level(s, sky_cam_up_yaw(&s->path, s->dec_deg, s->lat));
+            sky_vec_to_altaz(s->path.dir[(SKY_PATH_N - 1) / 2], &top, NULL);
+        } else {
+            goal = cam_level(s, sky_cam_home_yaw(s->lat));
+        }
+        s->pano_sy_goal = sky_pano_y_scale(top);
+        s->cam_mode = s->have_target ? CAM_MODE_WORK : CAM_MODE_HOME;
+        s->cam_placeholder = false;
+        s->goal_lat = s->lat;
     } else {
         /* The row the level horizon may not sink below. Layout 9 has no
          * readout band, and with nothing holding the horizon a high target
@@ -1365,7 +1429,7 @@ static void goal_compute(nina_sky_scene_t *s, bool want_work)
          * the telescope left the frame: keep a strip of ground there too. */
         const float gbt = (s->opts.ground_band_top > 0)
                               ? (float)s->opts.ground_band_top
-                              : (float)s->size * (s->frame.round ? 0.80f : 0.90f);
+                              : (float)s->h * (s->frame.round ? 0.80f : 0.90f);
         if (want_work) {
             /* Frame every sample above the outline, not just the working run:
              * a jagged horizon can make that run a sliver of a few low samples
@@ -1397,17 +1461,24 @@ static void goal_compute(nina_sky_scene_t *s, bool want_work)
         s->cam_placeholder = false;
         s->goal_lat = s->lat;
     }
+    /* The panorama's goal does not depend on the time, so a target that stays
+     * outside the frame asks for the same goal on every poll: turning the
+     * stars each time would repaint the idle panel. */
+    if (!s->opts.panorama || goal.yaw_deg != s->cam_goal.yaw_deg) {
+        s->sky_turn_due = true;
+    }
     s->cam_goal = goal;
-    s->sky_turn_due = true;
 
     const float dyaw = fabsf(sky_wrap180(goal.yaw_deg - s->cam_now.yaw_deg));
     const float dpitch = fabsf(goal.pitch_deg - s->cam_now.pitch_deg);
     const float dfoc = fabsf(goal.focal_px - s->cam_now.focal_px);
     if (was_placeholder || (dyaw <= 1.0f && dpitch <= 1.0f && dfoc <= 0.02f * s->cam_now.focal_px)) {
         s->cam_now = goal;
+        s->pano.sy = s->pano_sy_goal;
         s->flying = false;
     } else {
         s->cam_from = s->cam_now;
+        s->pano_sy_from = s->pano.sy;
         s->fly_t0_us = esp_timer_get_time();
         s->flying = true;
     }
@@ -1457,9 +1528,12 @@ static void tick_cb(lv_timer_t *t)
         const float k = (float)(now - s->fly_t0_us) / ((float)SKY_FLY_MS * 1000.0f);
         if (k >= 1.0f) {
             s->cam_now = s->cam_goal;
+            s->pano.sy = s->pano_sy_goal;
             s->flying = false;
         } else {
-            s->cam_now = sky_cam_pose_lerp(s->cam_from, s->cam_goal, sky_smoothstep(k));
+            const float e = sky_smoothstep(k);
+            s->cam_now = sky_cam_pose_lerp(s->cam_from, s->cam_goal, e);
+            s->pano.sy = s->pano_sy_from + (s->pano_sy_goal - s->pano_sy_from) * e;
         }
     }
     if (s->pointing_valid && s->have_aim_disp && !s->aim_settled) {
@@ -1523,15 +1597,15 @@ static void emit_arc(nina_sky_scene_t *s, const sky_cam_t *cam, float h0, float 
     }
     float h = h0;
     float px = 0.0f, py = 0.0f;
-    bool pv = proj_dir(cam, sky_hadec_to_vec(h, s->dec_deg, s->lat), &px, &py);
+    bool pv = proj_dir(s, cam, sky_hadec_to_vec(h, s->dec_deg, s->lat), &px, &py);
     for (int guard = 0; guard < SCN_SEG_MAX && h < h1; guard++) {
         float hn = floorf(h / SKY_PATH_STEP_DEG) * SKY_PATH_STEP_DEG + SKY_PATH_STEP_DEG;
         if (hn > h1) {
             hn = h1;
         }
         float x = 0.0f, y = 0.0f;
-        const bool v = proj_dir(cam, sky_hadec_to_vec(hn, s->dec_deg, s->lat), &x, &y);
-        if (pv && v) {
+        const bool v = proj_dir(s, cam, sky_hadec_to_vec(hn, s->dec_deg, s->lat), &x, &y);
+        if (pv && v && !pano_cut(s, px, x)) {
             (void)add_seg(s, out, n, SCN_SEG_MAX, px, py, x, y);
         }
         h = hn;
@@ -1548,6 +1622,7 @@ static void project(nina_sky_scene_t *s)
     const sky_frame_t *fr = &s->frame;
     sky_cam_t cam;
     sky_cam_setup(&cam, &s->cam_now, fr);
+    s->pano.yaw_deg = s->cam_now.yaw_deg;
     float x = 0.0f, y = 0.0f;
     const int64_t now_us = esp_timer_get_time();
     dl->lite = (SCN_FLY_LITE && s->flying) ? 1 : 0;
@@ -1564,9 +1639,9 @@ static void project(nina_sky_scene_t *s)
     if (dl->sky_tw_q > 0) {
         float saz = 0.0f;
         sky_vec_to_altaz(s->sun_w, NULL, &saz);
-        const bool vis = proj_dir(&cam, sky_altaz_to_vec(0.0f, saz), &x, &y);
+        const bool vis = proj_dir(s, &cam, sky_altaz_to_vec(0.0f, saz), &x, &y);
         dl->sun_x = to_px(sky_sun_side_x(vis, x, sky_wrap180(saz - s->cam_now.yaw_deg),
-                                         (float)s->size));
+                                         (float)s->w));
     }
 
     /* Path, split at the target. */
@@ -1600,7 +1675,7 @@ static void project(nina_sky_scene_t *s)
 
         /* Rise and set marks. */
         if (p->has_rise &&
-            proj_dir(&cam, sky_hadec_to_vec(p->rise_ha_deg, s->dec_deg, s->lat), &x, &y) &&
+            proj_dir(s, &cam, sky_hadec_to_vec(p->rise_ha_deg, s->dec_deg, s->lat), &x, &y) &&
             sky_frame_contains(fr, x, y, 0.0f)) {
             dl->rise_in = 1;
             dl->rise_x = to_px(x);
@@ -1608,7 +1683,7 @@ static void project(nina_sky_scene_t *s)
             dl->rise_fill = s->info.target_up ? 0 : 1;
         }
         if (p->has_set &&
-            proj_dir(&cam, sky_hadec_to_vec(p->set_ha_deg, s->dec_deg, s->lat), &x, &y) &&
+            proj_dir(s, &cam, sky_hadec_to_vec(p->set_ha_deg, s->dec_deg, s->lat), &x, &y) &&
             sky_frame_contains(fr, x, y, 0.0f)) {
             dl->set_in = 1;
             dl->set_x = to_px(x);
@@ -1620,10 +1695,10 @@ static void project(nina_sky_scene_t *s)
     if (s->have_target && s->info.flip_known) {
         const float hf = sky_ha_after_minutes(s->ha_now, s->info.minutes_to_flip);
         float x2 = 0.0f, y2 = 0.0f;
-        if (proj_dir(&cam, sky_hadec_to_vec(hf, s->dec_deg, s->lat), &x, &y) &&
+        if (proj_dir(s, &cam, sky_hadec_to_vec(hf, s->dec_deg, s->lat), &x, &y) &&
             sky_frame_contains(fr, x, y, 0.0f)) {
             float tx = 0.0f, ty = 1.0f;
-            if (proj_dir(&cam, sky_hadec_to_vec(hf + 1.0f, s->dec_deg, s->lat), &x2, &y2)) {
+            if (proj_dir(s, &cam, sky_hadec_to_vec(hf + 1.0f, s->dec_deg, s->lat), &x2, &y2)) {
                 const float l = sqrtf((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y));
                 if (l > 1e-3f) {
                     tx = (x2 - x) / l;
@@ -1640,7 +1715,11 @@ static void project(nina_sky_scene_t *s)
 
     /* Target marker or amber edge arrow. */
     if (s->have_target) {
-        const sky_v3_t tc = sky_cam_dir(&cam, s->target_vec);
+        /* Panorama: the camera ray through the target's panorama pixel, so
+         * the marker and the edge arrow below read the same either way. */
+        const sky_v3_t tc = sky_cam_dir(&cam, s->opts.panorama
+                                                  ? sky_pano_aim(&s->pano, &cam, s->target_vec)
+                                                  : s->target_vec);
         float ang = 0.0f;
         if (sky_cam_screen(&cam, tc, &x, &y) && sky_frame_contains(fr, x, y, 0.0f)) {
             const float soft = sky_hfr_soft(s->hfr_now, s->hfr_good, s->hfr_ok);
@@ -1668,8 +1747,8 @@ static void project(nina_sky_scene_t *s)
      * the level horizon row: altitude 0 projects to one screen row (no roll). */
     {
         const float yaw = s->cam_now.yaw_deg;
-        const float sz = (float)s->size;
-        int ncol = (s->size + SCN_COL_W - 1) / SCN_COL_W;
+        const float sw = (float)s->w, sh = (float)s->h;
+        int ncol = (s->w + SCN_COL_W - 1) / SCN_COL_W;
         if (ncol > SCN_COL_MAX) {
             ncol = SCN_COL_MAX;
         }
@@ -1684,18 +1763,21 @@ static void project(nina_sky_scene_t *s)
             if (alt < 0.0f) {
                 alt = 0.0f;
             }
-            s->hz_ok[i] = proj_dir(&cam, sky_altaz_to_vec(alt, az), &s->hz_x[i], &s->hz_y[i]);
+            s->hz_ok[i] = proj_dir(s, &cam, sky_altaz_to_vec(alt, az), &s->hz_x[i], &s->hz_y[i]);
         }
         float zen_x = 0.0f, zen_y = 0.0f;
-        const bool zen_ok = proj_dir(&cam, sky_altaz_to_vec(90.0f, yaw), &zen_x, &zen_y);
+        const bool zen_ok = proj_dir(s, &cam, sky_altaz_to_vec(90.0f, yaw), &zen_x, &zen_y);
         for (int i = 1; i < SCN_HZ_PTS; i++) {
             if (!s->hz_ok[i - 1] || !s->hz_ok[i]) {
                 continue;
             }
             const float hx0 = s->hz_x[i - 1], hy0 = s->hz_y[i - 1];
             const float hx1 = s->hz_x[i], hy1 = s->hz_y[i];
+            if (pano_cut(s, hx0, hx1)) {
+                continue;
+            }
             float ex1 = hx0, ey1 = hy0, ex2 = hx1, ey2 = hy1;
-            if (dl->n_hz < SCN_HZ_MAX && clip_seg(&ex1, &ey1, &ex2, &ey2, -8.0f, sz + 8.0f)) {
+            if (dl->n_hz < SCN_HZ_MAX && clip_seg(&ex1, &ey1, &ex2, &ey2, -8.0f, sw + 8.0f, sh + 8.0f)) {
                 seg_px_t *g = &dl->hz[dl->n_hz++];
                 g->x1 = to_px(ex1);
                 g->y1 = to_px(ey1);
@@ -1727,7 +1809,8 @@ static void project(nina_sky_scene_t *s)
              * becomes a cap from row 0 down to the line instead.
              * ponytail: a column the outline folds short of gets neither fill;
              * count crossings per column if a sliver of sky ever shows there. */
-            bool behind = fabsf(az0 + 0.5f * SCN_HZ_STEP_DEG - yaw) > 90.0f;
+            bool behind = !s->opts.panorama &&   /* nothing folds over in a panorama */
+                          fabsf(az0 + 0.5f * SCN_HZ_STEP_DEG - yaw) > 90.0f;
             /* Sky is the side of the outline the zenith is on. A steep folded
              * run (a tall obstruction near the frame edge) still has the zenith
              * above it, so its land is below like any other column top. */
@@ -1740,8 +1823,8 @@ static void project(nina_sky_scene_t *s)
                 const float k = (fabsf(hdx) > 1e-6f) ? (xc - hx0) / hdx : 0.0f;
                 const float yc = hy0 + (hy1 - hy0) * k;
                 if (behind) {
-                    if (sz - yc < s->col_cap[c]) {
-                        s->col_cap[c] = sz - yc;   /* mirrored, so cols_merge() keeps the lowest line */
+                    if (sh - yc < s->col_cap[c]) {
+                        s->col_cap[c] = sh - yc;   /* mirrored, so cols_merge() keeps the lowest line */
                     }
                     continue;
                 }
@@ -1753,13 +1836,13 @@ static void project(nina_sky_scene_t *s)
         }
 
         /* The level horizon row. */
-        float fx = 0.0f, fy = sz;
-        (void)proj_dir(&cam, sky_altaz_to_vec(0.0f, yaw), &fx, &fy);
+        float fx = 0.0f, fy = sh;
+        (void)proj_dir(s, &cam, sky_altaz_to_vec(0.0f, yaw), &fx, &fy);
         if (!(fy > 0.0f)) {
             fy = 0.0f;
         }
-        if (fy > sz) {
-            fy = sz;
+        if (fy > sh) {
+            fy = sh;
         }
         dl->floor_y = to_px(fy);
 
@@ -1776,10 +1859,10 @@ static void project(nina_sky_scene_t *s)
             }
         }
         cols_merge(s, s->col_top, ncol, dl->floor_y, SCN_COL_MERGE, false, dl->cols, &dl->n_cols);
-        cols_merge(s, s->col_cap, ncol, (int16_t)s->size, SCN_COL_MERGE, false, dl->cols_cap,
+        cols_merge(s, s->col_cap, ncol, (int16_t)s->h, SCN_COL_MERGE, false, dl->cols_cap,
                    &dl->n_cols_cap);
         for (int i = 0; i < dl->n_cols_cap; i++) {
-            dl->cols_cap[i].y = (int16_t)(s->size - dl->cols_cap[i].y);   /* back to a screen row */
+            dl->cols_cap[i].y = (int16_t)(s->h - dl->cols_cap[i].y);   /* back to a screen row */
         }
         dl->glow_y = (int16_t)((deep > 0) ? deep : dl->floor_y);
         /* The sky gradient spans the rows down to the glow row. That row moves
@@ -1841,8 +1924,6 @@ static void project(nina_sky_scene_t *s)
                                                               PAL_RAW[PAL_HAZE_DUSK]),
                                               PAL_RAW[PAL_RIM], 0.5f));
         }
-
-        project_compass(s, &cam);
     }
 
     /* Grass: SCN_GRASS_N blades at fixed pseudo-random spots on the ground
@@ -1874,7 +1955,7 @@ static void project(nina_sky_scene_t *s)
             if (ay < (float)dl->floor_y) {
                 continue;
             }
-            if (!clip_seg(&ax, &ay, &tx, &ty, 0.0f, (float)s->size)) {
+            if (!clip_seg(&ax, &ay, &tx, &ty, 0.0f, (float)s->w, (float)s->h)) {
                 continue;
             }
             float w = 0.025f * cam.focal_px / ca.z;
@@ -1900,7 +1981,7 @@ static void project(nina_sky_scene_t *s)
     dl->accent = s->accent;
     if (s->have_site) {
         bool parked = false;
-        const sky_pose_t pose = pose_now(s, now_us, &parked);
+        const sky_pose_t pose = pose_now(s, &cam, now_us, &parked);
         project_rig(s, &cam, &pose, parked);
 
         if (!parked) {
@@ -1940,6 +2021,8 @@ static void project(nina_sky_scene_t *s)
         memset(&s->rig_box, 0, sizeof(s->rig_box));
     }
 
+    project_compass(s, &cam);   /* after the telescope: it reads its box */
+
     /* Sky decor last: it keeps clear of the target, the path and the
      * telescope box of this same projection. */
     project_figs(s, &cam);
@@ -1956,8 +2039,8 @@ static void project(nina_sky_scene_t *s)
         lv_text_get_size(&tsz, SCN_UNSAFE_TXT, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         dl->unsafe_w = (int16_t)(tsz.x + 4);
         dl->unsafe_h = (int16_t)lv_font_get_line_height(font);
-        dl->unsafe_x = (int16_t)(s->size / 2 - dl->unsafe_w / 2);
-        dl->unsafe_y = (int16_t)((fr->round ? 104 : 44) * s->size / 720);
+        dl->unsafe_x = (int16_t)(s->w / 2 - dl->unsafe_w / 2);
+        dl->unsafe_y = (int16_t)((fr->round ? 104 : screen_is_landscape() ? 40 : 44) * s->unit / 720);
     }
 
     project_ring(s);
@@ -1967,8 +2050,9 @@ static void project(nina_sky_scene_t *s)
  * the live pose of the displayed aim, or, for SKY_POLE_EASE_MS after a change
  * of pier side, the pose part way from the one drawn when it began to the live
  * one, through the pole. Stores the drawn axis state and pose, which the next
- * ease, the trail and the sweep start from. Needs a site. */
-static sky_pose_t pose_now(nina_sky_scene_t *s, int64_t now_us, bool *parked)
+ * ease, the trail and the sweep start from. Needs a site. In a panorama the
+ * tube is turned to the drawn place of the aim, where its beam must end. */
+static sky_pose_t pose_now(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us, bool *parked)
 {
     if (s->at_park || !s->pointing_valid || !s->have_aim_disp) {
         /* ponytail: the parked pose is drawn snapped, not animated from the last pointing. */
@@ -1977,7 +2061,8 @@ static sky_pose_t pose_now(nina_sky_scene_t *s, int64_t now_us, bool *parked)
         return sky_mount_rest_pose(s->lat);
     }
     *parked = false;
-    sky_pose_t pose = sky_mount_pose(s->lat, s->aim_disp, (sky_pier_t)s->pier,
+    const sky_v3_t tube = s->opts.panorama ? sky_pano_aim(&s->pano, cam, s->aim_disp) : s->aim_disp;
+    sky_pose_t pose = sky_mount_pose(s->lat, tube, (sky_pier_t)s->pier,
                                      s->have_target ? s->ha_now : 1.0f);
     sky_axis_t ax = sky_axis_from_pose(&pose, s->lat);
     if (s->easing) {
@@ -2015,8 +2100,10 @@ static void trail_step(nina_sky_scene_t *s, int64_t now_us)
         return;
     }
     /* The first point needs a real move ahead of it: the small catch-up steps
-     * of ordinary tracking must not start a trail (and a timer run). */
-    if (s->trail_n == 0 && !s->easing && sky_sep_deg(dir, s->aim_target) < SCN_TRAIL_MIN_DEG) {
+     * of ordinary tracking must not start a trail (and a timer run). In a
+     * panorama the drawn tube is not the true aim, so compare true with true. */
+    if (s->trail_n == 0 && !s->easing &&
+        sky_sep_deg(s->opts.panorama ? s->aim_disp : dir, s->aim_target) < SCN_TRAIL_MIN_DEG) {
         return;
     }
     if (s->trail_n >= SCN_TRAIL_MAX) {
@@ -2078,7 +2165,8 @@ static void sweep_step(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us
     s->sweep.r = r;
 }
 
-/* The slew trail and the sweep arc into the draw list. Trail: one piece
+/* The slew trail and the sweep arc into the draw list, both through the camera:
+ * the trail holds tube directions, not sky directions. Trail: one piece
  * between two neighbouring points that are both on the panel, thinner and
  * fainter with the age of the newer one. Sweep: the arc about the mount head
  * from its start angle to where the tube mouth is now, as short flat-ended
@@ -2087,13 +2175,13 @@ static void sweep_step(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us
 static void project_events(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us)
 {
     dl_t *dl = &s->dl;
-    const float sz = (float)s->size;
+    const float sw = (float)s->w, sh = (float)s->h;
     float px = 0.0f, py = 0.0f;
     bool pv = false;
     for (int i = 0; i < s->trail_n && i < SCN_TRAIL_MAX; i++) {
         float tx = 0.0f, ty = 0.0f;
-        const bool v = proj_dir(cam, s->trail[i].dir, &tx, &ty) &&
-                       tx >= 0.0f && tx <= sz && ty >= 0.0f && ty <= sz;
+        const bool v = sky_cam_screen(cam, sky_cam_dir(cam, s->trail[i].dir), &tx, &ty) &&
+                       tx >= 0.0f && tx <= sw && ty >= 0.0f && ty <= sh;
         float life = 1.0f - (float)(now_us - s->trail[i].t_us) / (SKY_TRAIL_S * 1e6f);
         if (life > 1.0f) {
             life = 1.0f;
@@ -2148,7 +2236,7 @@ static void project_events(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t no
                 float x1 = qx, y1 = qy, x2 = nx, y2 = ny;
                 qx = nx;
                 qy = ny;
-                if (!clip_seg(&x1, &y1, &x2, &y2, -8.0f, sz + 8.0f)) {
+                if (!clip_seg(&x1, &y1, &x2, &y2, -8.0f, sw + 8.0f, sh + 8.0f)) {
                     continue;
                 }
                 trail_px_t *t = &dl->sweep[dl->n_sweep++];
@@ -2262,8 +2350,8 @@ static void cols_merge(const nina_sky_scene_t *s, const float *tops, int ncol, i
             continue;
         }
         int cx2 = c * SCN_COL_W + SCN_COL_W - 1;
-        if (cx2 > s->size - 1) {
-            cx2 = s->size - 1;
+        if (cx2 > s->w - 1) {
+            cx2 = s->w - 1;
         }
         if (in_run) {
             const int16_t lo = (int16_t)((tt < rmin) ? tt : rmin);
@@ -2302,18 +2390,19 @@ static void project_compass(nina_sky_scene_t *s, const sky_cam_t *cam)
 {
     dl_t *dl = &s->dl;
     const sky_frame_t *fr = &s->frame;
-    const float sz = (float)s->size;
+    const float sw = (float)s->w;
     const float fy = (float)dl->floor_y;
-    const bool band = s->opts.ground_band_top > 0 && s->opts.ground_band_top < s->size;
-    const int floor_end = band ? s->opts.ground_band_top - 1 : s->size - 1;
+    const bool band = s->opts.ground_band_top > 0 && s->opts.ground_band_top < s->h;
+    const int floor_end = band ? s->opts.ground_band_top - 1 : s->h - 1;
     if (dl->floor_y - 1 > floor_end) {
         return;
     }
-    const int step = sky_compass_step(cam->focal_px * tanf(SKY_DEG2RAD), SCN_COMPASS_MIN_PX);
+    const float px_deg = s->opts.panorama ? s->pano.sx : cam->focal_px * tanf(SKY_DEG2RAD);
+    const int step = sky_compass_step(px_deg, SCN_COMPASS_MIN_PX);
     for (int a = 0; a < 360; a += step) {
         float mx = 0.0f, my = 0.0f;
         if (dl->n_compass < SCN_COMPASS_MAX &&
-            proj_dir(cam, sky_altaz_to_vec(0.0f, (float)a), &mx, &my) && mx >= 0.0f && mx <= sz) {
+            proj_dir(s, cam, sky_altaz_to_vec(0.0f, (float)a), &mx, &my) && mx >= 0.0f && mx <= sw) {
             char buf[16];
             int rank = 0;
             const char *txt = sky_compass_label(a, buf, sizeof(buf), &rank);
@@ -2334,11 +2423,18 @@ static void project_compass(nina_sky_scene_t *s, const sky_cam_t *cam)
                 m->az = (uint16_t)a;
                 m->rank = (uint8_t)rank;
                 m->hw = (uint8_t)hw;
+                /* Panorama: a letter half hidden by the telescope is left out,
+                 * its tick stays. */
+                if (s->opts.panorama && dl->n_rig > 0 &&
+                    mx > (float)(s->rig_box.x1 - SCN_COMPASS_RIG_PX) &&
+                    mx < (float)(s->rig_box.x2 + SCN_COMPASS_RIG_PX)) {
+                    m->hw = 0;
+                }
             }
         }
         if (dl->n_compass_minor < SCN_COMPASS_MAX &&
-            proj_dir(cam, sky_altaz_to_vec(0.0f, (float)a + 0.5f * (float)step), &mx, &my) &&
-            mx >= 0.0f && mx <= sz && sky_frame_contains(fr, mx, fy - 2.0f, -8.0f)) {
+            proj_dir(s, cam, sky_altaz_to_vec(0.0f, (float)a + 0.5f * (float)step), &mx, &my) &&
+            mx >= 0.0f && mx <= sw && sky_frame_contains(fr, mx, fy - 2.0f, -8.0f)) {
             dl->compass_minor[dl->n_compass_minor++] = to_px(mx);
         }
     }
@@ -2364,9 +2460,9 @@ static void project_left(nina_sky_scene_t *s, const sky_cam_t *cam, float now_u,
     const float end = now_u + span;
     emit_arc(s, cam, now_u, end, dl->left, &dl->n_left);
     float ex = 0.0f, ey = 0.0f, qx = 0.0f, qy = 0.0f;
-    if (proj_dir(cam, sky_hadec_to_vec(end, s->dec_deg, s->lat), &ex, &ey) &&
+    if (proj_dir(s, cam, sky_hadec_to_vec(end, s->dec_deg, s->lat), &ex, &ey) &&
         sky_frame_contains(&s->frame, ex, ey, 0.0f) &&
-        proj_dir(cam, sky_hadec_to_vec(end - 0.5f, s->dec_deg, s->lat), &qx, &qy)) {
+        proj_dir(s, cam, sky_hadec_to_vec(end - 0.5f, s->dec_deg, s->lat), &qx, &qy)) {
         const float dx = ex - qx, dy = ey - qy;
         const float l = sqrtf(dx * dx + dy * dy);
         if (l > 1e-3f) {
@@ -2507,7 +2603,7 @@ static void project_figs(nina_sky_scene_t *s, const sky_cam_t *cam)
     const float fra = s->have_target ? s->ra_h : 0.0f;
     const float fdec = s->have_target ? s->dec_deg : ((s->lat >= 0.0f) ? 90.0f : -90.0f);
     const float tx = (float)dl->target_x, ty = (float)dl->target_y;
-    const float max_len = 0.8f * (float)s->size;
+    const float max_len = 0.8f * (float)s->w;
     for (int r = 0; r < SKY_FIG_RUN_N; r++) {
         const sky_fig_run_t *run = &SKY_FIG_RUNS[r];
         if (run->fig >= SKY_FIG_N ||
@@ -2519,8 +2615,8 @@ static void project_figs(nina_sky_scene_t *s, const sky_cam_t *cam)
         for (int j = 0; j < (int)run->n; j++) {
             float bx = 0.0f, by = 0.0f;
             const int si = SKY_FIG_IDX[run->first + j];
-            const bool bvis = si < SKY_STAR_N && proj_dir(cam, s->star_w[si], &bx, &by);
-            if (j > 0 && av && bvis) {
+            const bool bvis = si < SKY_STAR_N && proj_dir(s, cam, s->star_w[si], &bx, &by);
+            if (j > 0 && av && bvis && !pano_cut(s, ax, bx)) {
                 const float dx = bx - ax, dy = by - ay;
                 const float len = sqrtf(dx * dx + dy * dy);
                 const float mx = 0.5f * (ax + bx) - tx, my = 0.5f * (ay + by) - ty;
@@ -2574,7 +2670,7 @@ static void project_stars(nina_sky_scene_t *s, const sky_cam_t *cam)
     const sky_frame_t *fr = &s->frame;
     const bool lite = SCN_FLY_LITE && s->flying;
     const bool near_moon = s->have_bodies && s->wash > 0.0f;
-    const bool words = (s->opts.ground_band_top == 0);   /* layout 9 */
+    const bool words = (s->opts.ground_band_top == 0 && !s->opts.panorama);   /* layout 9 */
     const float limit = sky_star_limit(s->tw, s->wash);
     const float tx = (float)dl->target_x, ty = (float)dl->target_y;
     for (int i = 0; i < SKY_STAR_N && dl->n_stars < SKY_STAR_N; i++) {
@@ -2583,7 +2679,7 @@ static void project_stars(nina_sky_scene_t *s, const sky_cam_t *cam)
         if (st->mag > limit || (lite && st->mag > 3.0f)) {
             continue;
         }
-        if (!proj_dir(cam, s->star_w[i], &px, &py) || !sky_frame_contains(fr, px, py, 0.0f) ||
+        if (!proj_dir(s, cam, s->star_w[i], &px, &py) || !sky_frame_contains(fr, px, py, 0.0f) ||
             py > (float)dl->glow_y) {
             continue;
         }
@@ -2633,7 +2729,7 @@ static void project_pole_moon(nina_sky_scene_t *s, const sky_cam_t *cam)
     if (!s->have_site) {
         return;
     }
-    if (proj_dir(cam, sky_pole(s->lat), &x, &y) && sky_frame_contains(fr, x, y, 0.0f) &&
+    if (proj_dir(s, cam, sky_pole(s->lat), &x, &y) && sky_frame_contains(fr, x, y, 0.0f) &&
         y < (float)dl->glow_y &&
         !(dl->target_in &&
           fabsf(x - (float)dl->target_x) + fabsf(y - (float)dl->target_y) < 44.0f)) {
@@ -2649,7 +2745,7 @@ static void project_pole_moon(nina_sky_scene_t *s, const sky_cam_t *cam)
     if (!s->have_bodies || !s->have_lst || s->moon_w.z <= -0.0349f) {
         return;
     }
-    if (!proj_dir(cam, s->moon_w, &x, &y) || !sky_frame_contains(fr, x, y, 0.0f) ||
+    if (!proj_dir(s, cam, s->moon_w, &x, &y) || !sky_frame_contains(fr, x, y, 0.0f) ||
         y > (float)(dl->glow_y + 20)) {
         return;
     }
@@ -2664,7 +2760,7 @@ static void project_pole_moon(nina_sky_scene_t *s, const sky_cam_t *cam)
     dl->moon_x = to_px(x);
     dl->moon_y = to_px(y);
     dl->moon_il_q = (uint8_t)(il * 32.0f + 0.5f);
-    dl->moon_glow_r = (int16_t)((50.0f + 60.0f * il) * (float)s->size / 720.0f);
+    dl->moon_glow_r = (int16_t)((50.0f + 60.0f * il) * (float)s->unit / 720.0f);
 
     /* Screen angle of the lit side: a point a little way from the Moon along
      * the great circle toward the Sun. */
@@ -2672,7 +2768,7 @@ static void project_pole_moon(nina_sky_scene_t *s, const sky_cam_t *cam)
     const sky_v3_t tv = sky_v3_sub(s->sun_w, sky_v3_scale(s->moon_w, sky_v3_dot(s->sun_w, s->moon_w)));
     if (sky_v3_len(tv) > 1e-4f) {
         float sx = 0.0f, sy = 0.0f;
-        if (proj_dir(cam, sky_v3_add(s->moon_w, sky_v3_scale(sky_v3_norm(tv), 0.04f)), &sx, &sy)) {
+        if (proj_dir(s, cam, sky_v3_add(s->moon_w, sky_v3_scale(sky_v3_norm(tv), 0.04f)), &sx, &sy)) {
             ang = atan2f(sy - y, sx - x);
         }
     }
@@ -3087,6 +3183,14 @@ static void strip_dsc_set(lv_image_dsc_t *dsc, const uint16_t *buf, int rows)
     dsc->data = (const uint8_t *)buf;
 }
 
+/* Distance from the Sun's column at which its glow has ended, px. Shared by
+ * the bake and the draw, which must agree on it. */
+static int sun_range(const nina_sky_scene_t *s)
+{
+    const int r = 9 * s->w / 10;
+    return (r < 1) ? 1 : r;
+}
+
 /* The sky strips. Row colour: a three-stop gradient from the top of the panel
  * to the glow row (the deepest dip of the skyline), the Sun-side glow mixed in
  * by its true radial distance from (Sun column, glow row), then the unsafe
@@ -3110,9 +3214,9 @@ static void sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl)
     if (span < 1) {
         span = 1;
     }
-    const uint32_t key[8] = {
+    const uint32_t key[9] = {
         (uint32_t)rows, (uint32_t)span, dl->sky_tw_q, dl->sky_ml_q, dl->unsafe,
-        (uint32_t)s->gb, s->red_night ? 1u : 0u, (uint32_t)s->size,
+        (uint32_t)s->gb, s->red_night ? 1u : 0u, (uint32_t)s->w, (uint32_t)s->h,
     };
     if (memcmp(key, s->sky_key, sizeof(key)) == 0 && s->sky_dsc[0].data != NULL) {
         return;
@@ -3125,9 +3229,9 @@ static void sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl)
                                      PAL_RAW[PAL_SKY_TOP_DUSK], PAL_RAW[PAL_SKY_GLOW_DUSK],
                                      PAL_RAW[PAL_SKY_TOP_MOON], PAL_RAW[PAL_SKY_GLOW_MOON],
                                      sky_haze_colour(tw, PAL_RAW[PAL_HAZE], PAL_RAW[PAL_HAZE_DUSK]));
-    const float R = 0.9f * (float)s->size;
+    const float R = (float)sun_range(s);
     const int levels = (dl->sky_tw_q > 0) ? SCN_SKY_LEVELS : 1;
-    int tint = 140 * s->size / 720;
+    int tint = 140 * s->unit / 720;
     if (tint > span) {
         tint = span;
     }
@@ -3230,10 +3334,7 @@ static void draw_sky(nina_sky_scene_t *s, lv_layer_t *layer, const lv_area_t *oa
         draw_strip(layer, &s->sky_dsc[0], &a);
         return;
     }
-    int R = 9 * s->size / 10;
-    if (R < 1) {
-        R = 1;
-    }
+    const int R = sun_range(s);
     int run_x = 0, run_lv = -1;
     for (int x = 0; x < w; x += 2) {
         int dx = x + 1 - (int)dl->sun_x;
@@ -3413,8 +3514,8 @@ static void draw_decor(nina_sky_scene_t *s, const dctx_t *c)
     /* haze: three bands above each run, stronger toward the skyline (the look
      * of three stacked 5 percent fills, without the overdraw), each cut to the
      * rows that show: on the panel and above the readout band */
-    const bool band = s->opts.ground_band_top > 0 && s->opts.ground_band_top < s->size;
-    const int vis_end = band ? s->opts.ground_band_top - 1 : s->size - 1;
+    const bool band = s->opts.ground_band_top > 0 && s->opts.ground_band_top < s->h;
+    const int vis_end = band ? s->opts.ground_band_top - 1 : s->h - 1;
     static const int16_t haze_top[3] = { SCN_HAZE_H0, SCN_HAZE_H1, SCN_HAZE_H2 };
     static const int16_t haze_end[3] = { SCN_HAZE_H1 + 1, SCN_HAZE_H2 + 1, 1 };
     static const uint8_t haze_pct[3] = { 5, 10, 15 };
@@ -3496,8 +3597,8 @@ static void draw_land(const nina_sky_scene_t *s, const dctx_t *c)
     const dl_t *dl = &s->dl;
     const uint32_t *P = s->pal;
     /* Nothing is drawn under the readout band: it is painted over the land. */
-    const bool band = s->opts.ground_band_top > 0 && s->opts.ground_band_top < s->size;
-    const int vis_end = band ? s->opts.ground_band_top - 1 : s->size - 1;
+    const bool band = s->opts.ground_band_top > 0 && s->opts.ground_band_top < s->h;
+    const int vis_end = band ? s->opts.ground_band_top - 1 : s->h - 1;
     const int land_end = (dl->floor_y - 1 < vis_end) ? dl->floor_y - 1 : vis_end;
     for (int i = 0; i < dl->n_cols; i++) {
         const col_px_t *k = &dl->cols[i];
@@ -3568,7 +3669,9 @@ static void draw_compass(const nina_sky_scene_t *s, const dctx_t *c)
             ld.font = font;
             ld.opa = OPA_PCT(label_pct[rank]);
             ld.text = sky_compass_label(m->az, buf, sizeof(buf), NULL);
-            lv_draw_label(c->layer, &ld, &ta);
+            if (m->hw > 0) {
+                lv_draw_label(c->layer, &ld, &ta);
+            }
             draw_line(c, m->x, dl->floor_y - tick_h[rank], m->x, dl->floor_y - 1, col, 2,
                       OPA_PCT(tick_pct[rank]), false);
         }
@@ -3667,7 +3770,7 @@ static void draw_cb(lv_event_t *e)
     dctx_t c = { layer, oa.x1, oa.y1 };
     const dl_t *dl = &s->dl;
     const uint32_t *P = s->pal;
-    const int bottom = s->size;
+    const int bottom = s->h;
 
     /* 1 sky: deep blue, lightening down to the deepest dip of the outline,
      * as dithered strips tiled over the whole object; then the sky decor */
@@ -3740,7 +3843,7 @@ static void draw_cb(lv_event_t *e)
         draw_line(&c, g->x1, g->y1, g->x2, g->y2, P[PAL_GRASS], g->w, LV_OPA_COVER, g->w > 2);
     }
     if (band) {
-        draw_fill(&c, 0, s->opts.ground_band_top, bottom - 1, bottom - 1, P[PAL_FLOOR_NEAR]);
+        draw_fill(&c, 0, s->opts.ground_band_top, s->w - 1, bottom - 1, P[PAL_FLOOR_NEAR]);
     }
     /* 8b compass letters and ticks on the ground row */
     draw_compass(s, &c);

@@ -3,6 +3,7 @@
  * @brief Sequence Details info overlay content — target, current step, filter breakdown.
  */
 
+#include "nina_info_internal.h"
 #include "nina_info_overlay.h"
 #include "info_overlay_types.h"
 #include "nina_dashboard_internal.h"
@@ -37,6 +38,11 @@ static lv_obj_t *lbl_filter_counts[MAX_SEQ_FILTERS];
 /* Totals */
 static lv_obj_t *lbl_totals = NULL;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define SEQ_LAND_ROW_H    44
+#define SEQ_LAND_GRID_W  498   /* 536 px card less padding and border */
+#endif
+
 /* No-data label */
 static lv_obj_t *lbl_no_data = NULL;
 
@@ -45,6 +51,76 @@ static lv_obj_t *content_root = NULL;
 
 /* Card/section/kv factories are shared: ui_card/ui_section_label/ui_kv (ui_helpers.h).
  * This page uses card pad 12 / row gap 8 and key+value font 18. */
+
+/* Progress bar of the current step. */
+static void build_current_bar(lv_obj_t *card, int gb) {
+    bar_current = lv_bar_create(card);
+    lv_obj_set_width(bar_current, LV_PCT(100));
+    lv_obj_set_height(bar_current, 8);
+    lv_bar_set_range(bar_current, 0, 100);
+    lv_bar_set_value(bar_current, 0, LV_ANIM_OFF);
+    lv_obj_set_style_radius(bar_current, 4, 0);
+    lv_obj_set_style_radius(bar_current, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(bar_current, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_opa(bar_current, LV_OPA_COVER, LV_PART_INDICATOR);
+    if (current_theme) {
+        lv_obj_set_style_bg_color(bar_current, lv_color_hex(current_theme->bento_border), 0);
+        lv_obj_set_style_bg_color(bar_current,
+            lv_color_hex(app_config_apply_brightness(current_theme->progress_color, gb)),
+            LV_PART_INDICATOR);
+    }
+}
+
+/* The breakdown rows, hidden until there is data. */
+static void build_breakdown_rows(lv_obj_t *card, int gb) {
+    for (int i = 0; i < MAX_SEQ_FILTERS; i++) {
+        lv_obj_t *row = lv_obj_create(card);
+        lv_obj_remove_style_all(row);
+        lv_obj_set_width(row, LV_PCT(100));
+        lv_obj_set_height(row, 36);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(row, 8, 0);
+        lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+        filter_rows[i] = row;
+
+        /* Filter name (fixed width) */
+        lv_obj_t *name = lv_label_create(row);
+        lv_label_set_text(name, "");
+        lv_obj_set_style_text_font(name, &lv_font_montserrat_18, 0);
+        lv_obj_set_width(name, 54);
+        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_RIGHT, 0);
+        ui_set_theme_text_color(name, UI_THEME_COLOR(filter_text_color));
+        lbl_filter_names[i] = name;
+
+        /* Progress bar (flexible) */
+        lv_obj_t *bar = lv_bar_create(row);
+        lv_obj_set_flex_grow(bar, 1);
+        lv_obj_set_height(bar, 10);
+        lv_bar_set_range(bar, 0, 100);
+        lv_bar_set_value(bar, 0, LV_ANIM_OFF);
+        lv_obj_set_style_radius(bar, 5, 0);
+        lv_obj_set_style_radius(bar, 5, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
+        if (current_theme) {
+            lv_obj_set_style_bg_color(bar, lv_color_hex(current_theme->bento_border), 0);
+            lv_obj_set_style_bg_color(bar,
+                lv_color_hex(app_config_apply_brightness(current_theme->progress_color, gb)),
+                LV_PART_INDICATOR);
+        }
+        bar_filters[i] = bar;
+
+        /* Count label (fixed width) */
+        lv_obj_t *count = lv_label_create(row);
+        lv_label_set_text(count, "");
+        lv_obj_set_style_text_font(count, &lv_font_montserrat_16, 0);
+        lv_obj_set_width(count, 64);
+        ui_set_theme_text_color(count, UI_THEME_COLOR(text_color));
+        lbl_filter_counts[i] = count;
+    }
+}
 
 /* ── Build ─────────────────────────────────────────────────────────── */
 
@@ -60,6 +136,51 @@ void build_sequence_content(lv_obj_t *content) {
 
     int gb = current_theme ? app_config_get()->color_brightness : 100;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const lv_font_t *f22 = &lv_font_montserrat_22;
+    info_land_frame(content);
+
+    /* Target and time remaining */
+    lv_obj_t *card = info_land_card(content, 0, 0, 992, 76, NULL);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(card, 16, 0);
+    lbl_target_name = ui_label(card, "--", &lv_font_montserrat_28, UI_THEME_COLOR(target_name_color));
+    lv_obj_set_flex_grow(lbl_target_name, 1);
+    info_land_one_line(lbl_target_name);
+
+    lv_obj_t *time_block = lv_obj_create(card);
+    lv_obj_remove_style_all(time_block);
+    lv_obj_set_size(time_block, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(time_block, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(time_block, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    lv_obj_t *rem_cap = ui_label(time_block, "REMAINING", &lv_font_montserrat_16,
+                                 UI_THEME_COLOR(label_color));
+    lv_obj_set_style_text_letter_space(rem_cap, 1, 0);
+    lbl_time_remaining = ui_label(time_block, "--:--:--", &lv_font_montserrat_24,
+                                  UI_THEME_COLOR(text_color));
+
+    card = info_land_card(content, 0, 90, 440, 282, "CURRENT STEP");
+    lbl_container_val    = info_land_kv(card, "Container", f22);
+    lbl_step_val         = info_land_kv(card, "Step", f22);
+    lbl_filter_val       = info_land_kv(card, "Filter", f22);
+    lbl_exp_time_val     = info_land_kv(card, "Exposure", f22);
+    lbl_current_progress = ui_label(card, "-- / --", f22, UI_THEME_COLOR(text_color));
+    build_current_bar(card, gb);
+
+    card = info_land_card(content, 456, 90, 536, 282, "FILTER BREAKDOWN");
+    lv_obj_t *grid = info_land_grid(card, SEQ_LAND_ROW_H, SEQ_LAND_ROW_H);
+    build_breakdown_rows(grid, gb);
+    for (int i = 0; i < MAX_SEQ_FILTERS; i++) {
+        info_land_grid_place(filter_rows[i], i, SEQ_LAND_GRID_W, SEQ_LAND_ROW_H, SEQ_LAND_ROW_H);
+        lv_obj_set_width(lbl_filter_names[i], 80);
+        info_land_one_line(lbl_filter_names[i]);
+        info_land_one_line(lbl_filter_counts[i]);
+    }
+
+    lbl_totals = info_land_cell(info_land_foot(content, NULL), "TOTAL EXPOSURES",
+                                &lv_font_montserrat_30);
+#else
     /* ── Target + Time remaining card ── */
     {
         lv_obj_t *card = ui_card(content, 12, 8);
@@ -141,21 +262,7 @@ void build_sequence_content(lv_obj_t *content) {
         ui_set_theme_text_color(lbl_current_progress, UI_THEME_COLOR(text_color));
 
         /* Progress bar */
-        bar_current = lv_bar_create(card);
-        lv_obj_set_width(bar_current, LV_PCT(100));
-        lv_obj_set_height(bar_current, 8);
-        lv_bar_set_range(bar_current, 0, 100);
-        lv_bar_set_value(bar_current, 0, LV_ANIM_OFF);
-        lv_obj_set_style_radius(bar_current, 4, 0);
-        lv_obj_set_style_radius(bar_current, 4, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_opa(bar_current, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_opa(bar_current, LV_OPA_COVER, LV_PART_INDICATOR);
-        if (current_theme) {
-            lv_obj_set_style_bg_color(bar_current, lv_color_hex(current_theme->bento_border), 0);
-            lv_obj_set_style_bg_color(bar_current,
-                lv_color_hex(app_config_apply_brightness(current_theme->progress_color, gb)),
-                LV_PART_INDICATOR);
-        }
+        build_current_bar(card, gb);
     }
 
     /* ── Filter Breakdown card ── */
@@ -165,53 +272,7 @@ void build_sequence_content(lv_obj_t *content) {
         lv_obj_set_style_pad_all(card, 10, 0);
         ui_section_label(card, "FILTER BREAKDOWN");
 
-        for (int i = 0; i < MAX_SEQ_FILTERS; i++) {
-            lv_obj_t *row = lv_obj_create(card);
-            lv_obj_remove_style_all(row);
-            lv_obj_set_width(row, LV_PCT(100));
-            lv_obj_set_height(row, 36);
-            lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-            lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_style_pad_column(row, 8, 0);
-            lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
-            filter_rows[i] = row;
-
-            /* Filter name (fixed width) */
-            lv_obj_t *name = lv_label_create(row);
-            lv_label_set_text(name, "");
-            lv_obj_set_style_text_font(name, &lv_font_montserrat_18, 0);
-            lv_obj_set_width(name, 54);
-            lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_RIGHT, 0);
-            ui_set_theme_text_color(name, UI_THEME_COLOR(filter_text_color));
-            lbl_filter_names[i] = name;
-
-            /* Progress bar (flexible) */
-            lv_obj_t *bar = lv_bar_create(row);
-            lv_obj_set_flex_grow(bar, 1);
-            lv_obj_set_height(bar, 10);
-            lv_bar_set_range(bar, 0, 100);
-            lv_bar_set_value(bar, 0, LV_ANIM_OFF);
-            lv_obj_set_style_radius(bar, 5, 0);
-            lv_obj_set_style_radius(bar, 5, LV_PART_INDICATOR);
-            lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-            lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
-            if (current_theme) {
-                lv_obj_set_style_bg_color(bar, lv_color_hex(current_theme->bento_border), 0);
-                lv_obj_set_style_bg_color(bar,
-                    lv_color_hex(app_config_apply_brightness(current_theme->progress_color, gb)),
-                    LV_PART_INDICATOR);
-            }
-            bar_filters[i] = bar;
-
-            /* Count label (fixed width) */
-            lv_obj_t *count = lv_label_create(row);
-            lv_label_set_text(count, "");
-            lv_obj_set_style_text_font(count, &lv_font_montserrat_16, 0);
-            lv_obj_set_width(count, 64);
-            ui_set_theme_text_color(count, UI_THEME_COLOR(text_color));
-            lbl_filter_counts[i] = count;
-        }
+        build_breakdown_rows(card, gb);
     }
 
     /* ── Totals row ── */
@@ -235,6 +296,8 @@ void build_sequence_content(lv_obj_t *content) {
 
         lbl_totals = ui_label(totals_row, "-- / --", &lv_font_montserrat_24, UI_THEME_COLOR(text_color));
     }
+
+#endif
 
     /* ── No-data message ── */
     lbl_no_data = lv_label_create(content);

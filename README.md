@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/badge/dynamic/json?url=https://raw.githubusercontent.com/chvvkumar/ESP32-P4-NINA-Display/badges/firmware-metrics.json&query=$.ota_size&label=OTA%20Binary&logo=chip&color=green" alt="OTA Size">
 </p>
 
-A touchscreen dashboard for [N.I.N.A. astrophotography software](https://nighttime-imaging.eu/), built for the Waveshare ESP32-P4 touch panels: the square 4B and the round 3.4C and 4C. It polls the [ninaAPI Advanced plugin](https://github.com/christian-photo/ninaAPI) over HTTP and WebSocket and shows live session data for up to three NINA computers: exposure arcs, guiding RMS, filter status, sequence progress, power draw, and a Summary page across all instances. Beyond NINA it runs a clock page with weather, a full-screen 3D moon page, a Spotify Now Playing screen, an AllSky environmental panel, GOES satellite, Solar and custom image pages, an animated Weather Radar loop, a Cloud Cover satellite loop, JSON Display and Home Assistant tile pages, an OctoPrint 3D printer page, and an ADS-B page for aircraft overhead. Voice alerts through the onboard speaker announce threshold breaches, connection changes and session events.
+A touchscreen dashboard for [N.I.N.A. astrophotography software](https://nighttime-imaging.eu/), built for the Waveshare ESP32-P4 touch panels: the square 4B and the round 3.4C and 4C. Support for the landscape 7B (1024x600) is in development. It polls the [ninaAPI Advanced plugin](https://github.com/christian-photo/ninaAPI) over HTTP and WebSocket and shows live session data for up to three NINA computers: exposure arcs, guiding RMS, filter status, sequence progress, power draw, and a Summary page across all instances. Beyond NINA it runs a clock page with weather, a full-screen 3D moon page, a Spotify Now Playing screen, an AllSky environmental panel, GOES satellite, Solar and custom image pages, an animated Weather Radar loop, a Cloud Cover satellite loop, JSON Display and Home Assistant tile pages, an OctoPrint 3D printer page, and an ADS-B page for aircraft overhead. Voice alerts through the onboard speaker announce threshold breaches, connection changes and session events.
 
 <p align="center">
   <img src="images/boards_hero.jpg" alt="Round and square panels running side by side" width="900">
@@ -76,6 +76,8 @@ Three Waveshare ESP32-P4 touch panels are supported and tested. All three run th
 | [ESP32-P4-WIFI6-Touch-LCD-4B](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-4b.htm?sku=31416) | Square, 720x720 | `nina-display-*.bin` |
 | [ESP32-P4-WIFI6-Touch-LCD-3.4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31523) | Round, 3.4 inch, 800x800 | `nina-display-round-*.bin` |
 | [ESP32-P4-WIFI6-Touch-LCD-4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31522) | Round, 4 inch, 720x720 | `nina-display-round-*.bin` |
+
+The [ESP32-P4-WIFI6-Touch-LCD-7B](https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B) (landscape, 7 inch, 1024x600) is in development and not yet verified on hardware. It has no release download; [build it from source](#building-from-source). Do not flash a square or round image on the 7B: those builds drive GPIO 26 and 27, which the 7B wires to RS485.
 
 One round build serves both round boards, so there is no separate 3.4C and 4C download. A round device assumes the 3.4C panel. On a 4C, set Panel Size once after flashing, on Device > Display > Hardware, then restart the device. The setting is stored outside the normal configuration and survives a factory reset. Square boards do not show the control.
 
@@ -566,7 +568,7 @@ curl -H "X-Auth-Password: <password>" -o screenshot.jpg http://<device-ip>/api/s
 
 - Deep sleep (Device > System): long-press BOOT to power off, an optional wake timer, and auto power-off after an extended disconnection from all NINA instances.
 - Screen sleep (Device > Display): blank the backlight after an idle timeout while the firmware keeps running; touch wakes the screen.
-- Screen rotation in 90 degree steps and backlight level, applied live.
+- Screen rotation and backlight level, applied live. Square and round panels rotate in 90 degree steps; the 7B turns upside down only.
 - WiFi transmit power cap (Device > System). Lowering it can cure brief teal or green screen flashes on boards whose supply sags during WiFi bursts; too low a value can make the device unreachable, so confirm the page still responds before saving.
 
 ## Diagnostics
@@ -578,12 +580,15 @@ curl -H "X-Auth-Password: <password>" -o screenshot.jpg http://<device-ip>/api/s
 
 ## Building from Source
 
-Standard ESP-IDF 5.5.2 project. Each panel shape is a separate build. On Windows, `build_firmware.ps1 -Family square` and `build_firmware.ps1 -Family round` build the two families and can push an OTA update to one or more devices. With plain ESP-IDF:
+Standard ESP-IDF 5.5.2 project. Each panel shape is a separate build. On Windows, `build_firmware.ps1 -Family square`, `-Family round` and `-Family landscape` build the three families and can push an OTA update to one or more devices. With `-OTA`, a round or landscape build requires `-Devices`, because the default device is a square panel. With plain ESP-IDF:
 
 ```
 idf.py -B build_square -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.square" -DSDKCONFIG=build_square/sdkconfig build
 idf.py -B build_round  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.round"  -DSDKCONFIG=build_round/sdkconfig  build
+idf.py -B build_landscape -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.landscape" -DSDKCONFIG=build_landscape/sdkconfig build
 ```
+
+The `landscape` build targets the 7B, which is in development. It is built for ESP32-P4 silicon revision 3.0 or later.
  See `CLAUDE.md` for the architecture, task layout and configuration conventions.
 
 ## Troubleshooting

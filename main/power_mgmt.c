@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "sdkconfig.h"
 
 static const char *TAG = "power_mgmt";
 
@@ -29,7 +30,7 @@ RTC_DATA_ATTR static uint32_t s_last_crash_reason  = 0;  /* esp_reset_reason_t *
 esp_err_t power_mgmt_init(void)
 {
     esp_pm_config_t pm_config = {
-        .max_freq_mhz = 360,
+        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
         .min_freq_mhz = 40,
         .light_sleep_enable = false,
     };

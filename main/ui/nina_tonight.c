@@ -109,7 +109,11 @@ static const char *message_for(astro_state_t state)
     case ASTRO_STATE_NO_COVERAGE:
         return "Astrospheric has no forecast\nfor this location.";
     case ASTRO_STATE_REFUSED:
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        return "Astrospheric refused the request.\nCheck the API key and your remaining monthly credits.";
+#else
         return "Astrospheric refused the request.\nCheck the API key and your\nremaining monthly credits.";
+#endif
     case ASTRO_STATE_ERROR:
         return "Could not get the forecast.\nTrying again later.";
     default:
@@ -216,13 +220,20 @@ static lv_obj_t *tonight_create(lv_obj_t *parent)
             return NULL;
         }
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The whole panel: the layouts place at absolute pixels. */
+    s_root_w = screen_w();
+    const int root_h = screen_h();
+#else
     /* Square panels use all of main_cont. Round ones use the whole panel, with
      * the body in the inscribed square. */
     const int inset = ui_page_inset() > MAIN_PAD ? ui_page_inset() : MAIN_PAD;
     const int w = screen_size() - 2 * inset;
     s_root_w = SCREEN_ROUND ? screen_size() : w;
+    const int root_h = s_root_w;
+#endif
 
-    s_root = plain_box(parent, s_root_w, s_root_w);
+    s_root = plain_box(parent, s_root_w, root_h);
     lv_obj_center(s_root);
 
     s_lay = layout_for(app_config_get()->astro_layout);

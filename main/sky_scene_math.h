@@ -661,12 +661,15 @@ static inline int sky_rig_fit_points(const sky_pose_t *pose, sky_v3_t out[SKY_RI
  *                 y1 when y1 > 0 (layout 8's readout band); x0, y0, x1 unused
  *                 otherwise.
  * (px, py) is the principal point of the pinhole camera.
+ * zoom_half: 0 = the zoom limits follow the frame's own size; above 0 it is
+ *            used in its place by sky_frame_half() (a wide panel).
  */
 typedef struct {
     bool  round;
     float cx, cy, r;
     float x0, y0, x1, y1;
     float px, py;
+    float zoom_half;
 } sky_frame_t;
 
 /** True when (x, y) lies inside the frame shrunk by @p margin px. */
@@ -681,11 +684,13 @@ static inline bool sky_frame_contains(const sky_frame_t *fr, float x, float y, f
            y >= fr->y0 + margin && y <= fr->y1 - margin;
 }
 
-/** Half the frame's width: r for a disc, min(x1-x0, y1-y0)/2 for a rect.
+/** Half the frame's width: zoom_half when it is above 0, else r for a disc,
+ *  min(x1-x0, y1-y0)/2 for a rect.
  *  The focal limits are f_min = half / tan(SKY_FOV_WIDE_DEG/2) and
  *  f_max = half / tan(SKY_FOV_TIGHT_DEG/2). */
 static inline float sky_frame_half(const sky_frame_t *fr)
 {
+    if (fr->zoom_half > 0.0f) return fr->zoom_half;
     if (fr->round) return fr->r;
     const float w = fr->x1 - fr->x0, h = fr->y1 - fr->y0;
     return 0.5f * ((w < h) ? w : h);
@@ -1097,7 +1102,10 @@ static inline bool sky_edge_arrow(const sky_frame_t *fr, const sky_cam_t *cam, s
  * Pictures done and planned, for "17 of 75".
  * With a plan (plan && plan->n_items > 0): over ENABLED items only,
  *   per_round = sum(iterations), total = rounds * per_round,
- *   done = round_done * per_round + sum(completed), clamped to [0, total].
+ *   done = round_done * per_round + images finished in this round, clamped to
+ *   [0, total]. Finished follows nina_plan_round_finished(): items before the
+ *   running one count in full, items after it count 0 (their completed is left
+ *   over from the previous round); with nothing running, sum(completed).
  * Without one: done = @p fallback_done, total = @p fallback_total (the
  * per-filter exposure_count / exposure_iterations); total <= 0 means unknown
  * and the caller shows the done count alone.
@@ -1113,11 +1121,16 @@ static inline void sky_plan_counts(const nina_plan_t *plan, int fallback_done, i
     }
     int n = plan->n_items;
     if (n > NINA_PLAN_MAX_ITEMS) n = NINA_PLAN_MAX_ITEMS;
+    const int running = (plan->running_idx < n) ? plan->running_idx : -1;
     int per_round = 0, completed = 0;
     for (int i = 0; i < n; i++) {
         if (!plan->items[i].enabled) continue;
         per_round += plan->items[i].iterations;
-        completed += plan->items[i].completed;
+        if (running < 0 || i == running) {
+            completed += plan->items[i].completed;
+        } else if (i < running) {
+            completed += plan->items[i].iterations;
+        }
     }
     const int t = plan->rounds * per_round;
     int d = plan->round_done * per_round + completed;

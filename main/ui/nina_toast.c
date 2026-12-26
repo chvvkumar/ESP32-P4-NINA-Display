@@ -48,6 +48,38 @@ static const char *TAG = "toast";
 #define DOT_SIZE            14
 #define DOT_RADIUS          7
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Landscape bars: the host on its own line above the message, and a place on
+ * the panel that depends on the page. Error bars are taller, with a thick solid
+ * border and a large message. */
+#define TL_GAP              8       /* between stacked bars */
+#define TL_AGE_W            64      /* seconds left, room for "120s" at 24 px */
+#define TL_H                94
+#define TL_H_ERROR          104
+#define TL_BORDER           1
+#define TL_BORDER_ERROR     3
+#define TL_PAD_X            16
+#define TL_PAD_X_ERROR      22
+#define TL_COL_GAP          12
+#define TL_COL_GAP_ERROR    16
+
+typedef struct {
+    int16_t x, w;
+    int16_t bottom;                 /* gap from the panel bottom to the lowest bar */
+} toast_region_t;
+
+/* Image-forward: over the lower part of the picture, clear of the readings, the
+ * target name and the shield. Every other page: the right part of the panel. */
+static const toast_region_t TL_REGION_IMAGE = { 24, 732, 104 };
+static const toast_region_t TL_REGION_PAGE  = { 374, 634, 30 };
+
+#define TL_ERROR_LADDER_N   4
+static const lv_font_t *const TL_ERROR_LADDER[TL_ERROR_LADDER_N] = {
+    &lv_font_montserrat_40, &lv_font_montserrat_32,
+    &lv_font_montserrat_28, &lv_font_montserrat_22,
+};
+#endif
+
 /* Animation durations */
 #define ANIM_ENTER_MS       300
 #define ANIM_EXIT_MS        200
@@ -85,6 +117,7 @@ static const uint32_t sev_age_colors[] = {
     [TOAST_ERROR]   = 0xfecdd3,   /* rose-200 */
 };
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* Severity hostname colors (midpoint between -200/60 and zinc-100) */
 static const uint32_t sev_hostname_colors[] = {
     [TOAST_INFO]    = 0xB2BFC7,   /* sky mid */
@@ -92,6 +125,7 @@ static const uint32_t sev_hostname_colors[] = {
     [TOAST_WARNING] = 0xC6BFA4,   /* amber mid */
     [TOAST_ERROR]   = 0xC6B7BA,   /* rose mid */
 };
+#endif
 
 /* Severity accent colors for status keywords (Tailwind -400 shades) */
 static const uint32_t sev_accent_colors[] = {
@@ -131,11 +165,15 @@ typedef struct {
     lv_obj_t           *dot;        /* Severity dot */
     lv_obj_t           *lbl_msg;    /* Message label */
     lv_obj_t           *lbl_age;    /* Age counter */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_t           *lbl_host;   /* Host line above the message */
+#endif
     toast_severity_t    sev;
     char                message[128]; /* Original message (without dedup count) */
     int64_t             shown_ms;
     int                 lifetime_ms;
     int                 dedup_count;
+    bool                safety;     /* nina_toast_show_safety(): never replaced */
     bool                active;
 } toast_state_t;
 
@@ -144,6 +182,7 @@ typedef struct {
     toast_severity_t sev;
     char             message[128];
     uint32_t         lifetime_ms;   /* Explicit override, 0 = config default */
+    bool             safety;        /* Shown at once, see show_safety_now() */
     bool             valid;
 } pending_toast_t;
 
@@ -185,6 +224,36 @@ static int active_count(void) {
     return n;
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+static const toast_region_t *s_region = &TL_REGION_PAGE;
+
+/** Region for the page on screen now. */
+static const toast_region_t *region_for_page(void) {
+    int inst = active_page - NINA_PAGE_OFFSET;
+    if (inst >= 0 && inst < MAX_NINA_INSTANCES && pages[inst].page && pages[inst].layout == 1) {
+        return &TL_REGION_IMAGE;
+    }
+    return &TL_REGION_PAGE;
+}
+
+static int bar_height(const toast_state_t *ts) {
+    return ts->sev == TOAST_ERROR ? TL_H_ERROR : TL_H;
+}
+
+/** Y translate for a bar with @p below pixels of bars and gaps under it. */
+static int32_t y_above(int below) {
+    return -(s_region->bottom + below);
+}
+
+/** Pixels taken by every other active bar: a new bar goes on top of them all. */
+static int height_of_others(int idx) {
+    int sum = 0;
+    for (int i = 0; i < TOAST_POOL_SIZE; i++) {
+        if (i != idx && s_pool[i].active) sum += bar_height(&s_pool[i]) + TL_GAP;
+    }
+    return sum;
+}
+#else
 /** Compute the Y translate value for a given visual stack position.
  *  Position 0 = bottommost bar, 1 = middle, 2 = topmost.
  *  Each bar sits at TOAST_BOTTOM_Y offset, then shifted up by
@@ -192,6 +261,7 @@ static int active_count(void) {
 static int32_t y_for_position(int pos) {
     return TOAST_BOTTOM_Y - pos * (TOAST_BAR_HEIGHT + TOAST_STACK_GAP);
 }
+#endif
 
 /** Get the configured base duration in ms. */
 static int base_duration_ms(void) {
@@ -248,6 +318,23 @@ static void backlog_push(toast_severity_t sev, const char *msg, uint32_t lifetim
     s_bl_count++;
 }
 
+/** Put an entry back at the head, so it is the next one shown. */
+static void backlog_push_front(toast_severity_t sev, const char *msg, uint32_t lifetime_ms) {
+    if (s_bl_count >= BACKLOG_SIZE) {
+        /* Same policy as backlog_push(): the oldest goes, and that is this one.
+         * It has been on screen already. */
+        ESP_LOGW(TAG, "Backlog full, not showing again: %s", msg);
+        return;
+    }
+    s_bl_head = (s_bl_head + BACKLOG_SIZE - 1) % BACKLOG_SIZE;
+    backlog_entry_t *e = &s_backlog[s_bl_head];
+    e->sev = sev;
+    strncpy(e->message, msg, sizeof(e->message) - 1);
+    e->message[sizeof(e->message) - 1] = '\0';
+    e->lifetime_ms = lifetime_ms;
+    s_bl_count++;
+}
+
 static bool backlog_pop(toast_severity_t *sev, char *msg, size_t msg_sz, uint32_t *lifetime_ms) {
     if (s_bl_count <= 0) return false;
     *sev = s_backlog[s_bl_head].sev;
@@ -291,6 +378,18 @@ static void apply_colors(toast_state_t *ts) {
     lv_obj_set_style_text_color(ts->lbl_age,
         lv_color_hex(red_night ? 0x991b1b : sev_age_colors[sev]), 0);
     lv_obj_set_style_text_opa(ts->lbl_age, red_night ? LV_OPA_COVER : 102, 0); /* 40% = 102/255 */
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Border in the dot colour: thin at 60%, thick and solid for an error */
+    const bool error = sev == TOAST_ERROR;
+    lv_obj_set_style_border_color(ts->bar,
+        lv_color_hex(red_night ? sev_dot_red[sev] : sev_dot_colors[sev]), 0);
+    lv_obj_set_style_border_opa(ts->bar, error ? LV_OPA_COVER : LV_OPA_60, 0);
+    lv_obj_set_style_text_color(ts->lbl_host,
+        lv_color_hex(red_night ? 0xcc0000 : 0xf4f4f5), 0);
+    /* The Red Night countdown colour is already dimmed */
+    lv_obj_set_style_text_opa(ts->lbl_age, red_night ? LV_OPA_COVER : LV_OPA_70, 0);
+#endif
 }
 
 /* ── Status keywords for recolor accent (longest first for greedy match) ── */
@@ -308,11 +407,53 @@ static const char *s_status_keywords[] = {
     NULL
 };
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/** Size and place a bar for its severity and the current region. */
+static void place_bar(toast_state_t *ts) {
+    const bool error = ts->sev == TOAST_ERROR;
+    lv_obj_set_size(ts->bar, s_region->w, bar_height(ts));
+    lv_obj_set_x(ts->bar, s_region->x);
+    lv_obj_set_style_border_width(ts->bar, error ? TL_BORDER_ERROR : TL_BORDER, 0);
+    lv_obj_set_style_pad_hor(ts->bar, error ? TL_PAD_X_ERROR : TL_PAD_X, 0);
+    lv_obj_set_style_pad_column(ts->bar, error ? TL_COL_GAP_ERROR : TL_COL_GAP, 0);
+}
+
+/** Pick the message face and height. @p plain is the text without colour tags.
+ *  An error stays on one line and steps down in size; any other message keeps
+ *  22 px and may take a second line. What still does not fit ends in dots. */
+static void fit_message(toast_state_t *ts, const char *plain) {
+    const bool error = ts->sev == TOAST_ERROR;
+    const int  avail = s_region->w - DOT_SIZE - TL_AGE_W
+                     - 2 * (error ? TL_PAD_X_ERROR + TL_BORDER_ERROR + TL_COL_GAP_ERROR
+                                  : TL_PAD_X + TL_BORDER + TL_COL_GAP);
+    const lv_font_t *face = &lv_font_montserrat_22;
+    lv_point_t size;
+    int lines = 1;
+
+    if (error) {
+        for (int i = 0; i < TL_ERROR_LADDER_N; i++) {
+            face = TL_ERROR_LADDER[i];
+            lv_text_get_size(&size, plain, face, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            if (size.x <= avail) break;
+        }
+    } else {
+        lv_text_get_size(&size, plain, face, 0, 0, avail, LV_TEXT_FLAG_NONE);
+        if (size.y > lv_font_get_line_height(face)) lines = 2;
+    }
+
+    lv_obj_set_style_text_font(ts->lbl_msg, face, 0);
+    lv_obj_set_style_text_line_space(ts->lbl_msg, 0, 0);
+    lv_obj_set_height(ts->lbl_msg, lines * lv_font_get_line_height(face));
+}
+#endif
+
 /* ── Update displayed message with recolor tags ─────────────────────── */
 static void update_label(toast_state_t *ts) {
     bool red_night = theme_is_red_night(current_theme);
     toast_severity_t sev = ts->sev;
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
     uint32_t host_clr = red_night ? 0x991b1b : sev_hostname_colors[sev];
+#endif
     uint32_t accent_clr = red_night ? 0xcc0000 : sev_accent_colors[sev];
 
     const char *msg = ts->message;
@@ -324,12 +465,22 @@ static void update_label(toast_state_t *ts) {
     const char *rest = msg;
 
     if (colon && colon > msg) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* Host on its own line */
+        char host[sizeof(ts->message)];
+        snprintf(host, sizeof(host), "%.*s", (int)(colon - msg), msg);
+        lv_label_set_text(ts->lbl_host, host);
+#else
         /* Hostname in muted severity color */
         pos += snprintf(buf + pos, sizeof(buf) - pos, "#%06x %.*s:#  ",
                         (unsigned)host_clr, (int)(colon - msg), msg);
+#endif
         rest = colon + 1;
         while (*rest == ' ') rest++;
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_flag(ts->lbl_host, LV_OBJ_FLAG_HIDDEN, rest == msg);
+#endif
 
     /* 2. Find status keyword in remaining text */
     const char *kw_start = NULL;
@@ -367,6 +518,15 @@ static void update_label(toast_state_t *ts) {
         snprintf(buf + pos, sizeof(buf) - pos, " (x%d)", ts->dedup_count);
     }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    char plain[sizeof(ts->message) + 16];
+    if (ts->dedup_count > 1) {
+        snprintf(plain, sizeof(plain), "%s (x%d)", rest, ts->dedup_count);
+    } else {
+        snprintf(plain, sizeof(plain), "%s", rest);
+    }
+    fit_message(ts, plain);
+#endif
     lv_label_set_text(ts->lbl_msg, buf);
 }
 
@@ -387,10 +547,14 @@ static void show_in_slot(int idx, toast_severity_t sev, const char *msg, int vis
     ts->shown_ms = now_ms();
     ts->lifetime_ms = resolve_lifetime_ms(sev, lifetime_ms);
     ts->dedup_count = 1;
+    ts->safety = false;             /* add_toast() marks a safety one */
     ts->active = true;
 
     /* Apply colors and label */
     apply_colors(ts);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    place_bar(ts);
+#endif
     update_label(ts);
 
     /* Set countdown */
@@ -399,7 +563,11 @@ static void show_in_slot(int idx, toast_severity_t sev, const char *msg, int vis
     lv_label_set_text(ts->lbl_age, countdown_buf);
 
     /* Position at visual stack position */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    int32_t target_y = y_above(height_of_others(idx));
+#else
     int32_t target_y = y_for_position(visual_pos);
+#endif
 
     /* Show and bring to front */
     lv_obj_clear_flag(ts->bar, LV_OBJ_FLAG_HIDDEN);
@@ -482,9 +650,17 @@ static void compact_and_promote(void) {
     }
 
     /* Animate each active toast to its correct visual position */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    int below = 0;
+#endif
     for (int pos = 0; pos < n; pos++) {
         toast_state_t *ts = &s_pool[order[pos]];
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        int32_t target_y = y_above(below);
+        below += bar_height(ts) + TL_GAP;
+#else
         int32_t target_y = y_for_position(pos);
+#endif
 
         /* Cancel any running Y animation */
         lv_anim_delete(ts->bar, anim_y_cb);
@@ -559,8 +735,30 @@ static bool try_dedup(toast_severity_t sev, const char *msg, uint32_t lifetime_m
     return false;
 }
 
+/** All bars are taken: show a safety notification in place of the oldest other
+ *  bar. That bar waits at the head of the backlog for the rest of its time.
+ *  Returns false when every bar is a safety one. */
+static bool show_safety_now(toast_severity_t sev, const char *msg, uint32_t lifetime_ms) {
+    int oldest = -1;
+    for (int i = 0; i < TOAST_POOL_SIZE; i++) {
+        if (s_pool[i].safety) continue;
+        if (oldest < 0 || s_pool[i].shown_ms < s_pool[oldest].shown_ms) oldest = i;
+    }
+    if (oldest < 0) return false;
+
+    const toast_state_t *old = &s_pool[oldest];
+    int64_t left_ms = old->lifetime_ms - (now_ms() - old->shown_ms);
+    if (left_ms > 0) {
+        backlog_push_front(old->sev, old->message, (uint32_t)left_ms);
+    }
+    show_in_slot(oldest, sev, msg, TOAST_POOL_SIZE - 1, lifetime_ms);
+    s_pool[oldest].safety = true;
+    compact_and_promote();   /* pool is full: only moves the bars to their places */
+    return true;
+}
+
 /* ── Add a toast to pool or backlog (LVGL context) ──────────────────── */
-static void add_toast(toast_severity_t sev, const char *msg, uint32_t lifetime_ms) {
+static void add_toast(toast_severity_t sev, const char *msg, uint32_t lifetime_ms, bool safety) {
     /* Try dedup first */
     if (try_dedup(sev, msg, lifetime_ms)) return;
 
@@ -570,18 +768,42 @@ static void add_toast(toast_severity_t sev, const char *msg, uint32_t lifetime_m
         if (!s_pool[i].active) {
             /* Visual pos = current active count (top) */
             show_in_slot(i, sev, msg, n_active, lifetime_ms);
+            s_pool[i].safety = safety;
             return;
         }
     }
+
+    if (safety && show_safety_now(sev, msg, lifetime_ms)) return;
 
     /* All pool slots full — add to backlog (override travels with the entry) */
     backlog_push(sev, msg, lifetime_ms);
     ESP_LOGD(TAG, "Toast queued to backlog (%d items): %s", s_bl_count, msg);
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/** Follow the page on screen: when its region differs, move the visible bars
+ *  there and let the shift animation settle their height. */
+static void update_region(void) {
+    const toast_region_t *region = region_for_page();
+    if (region == s_region) return;
+    s_region = region;
+    if (active_count() == 0) return;
+    for (int i = 0; i < TOAST_POOL_SIZE; i++) {
+        if (!s_pool[i].active) continue;
+        place_bar(&s_pool[i]);
+        update_label(&s_pool[i]);   /* the width changed: fit the message again */
+    }
+    compact_and_promote();
+}
+#endif
+
 /* ── LVGL timer callback: drain pending, manage pool, expire ────────── */
 static void tick_cb(lv_timer_t *timer) {
     (void)timer;
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    update_region();
+#endif
 
     /* 1. Drain pending queue under spinlock (copy out) */
     pending_toast_t local[PENDING_QUEUE_SIZE];
@@ -598,7 +820,7 @@ static void tick_cb(lv_timer_t *timer) {
 
     /* 2. Process pending toasts → add to pool or backlog */
     for (int i = 0; i < pending_count; i++) {
-        add_toast(local[i].sev, local[i].message, local[i].lifetime_ms);
+        add_toast(local[i].sev, local[i].message, local[i].lifetime_ms, local[i].safety);
     }
 
     /* 3. Check lifetimes, expire any that exceeded their lifetime */
@@ -630,6 +852,10 @@ static void tick_cb(lv_timer_t *timer) {
         if (remaining_s < 0) remaining_s = 0;
         char buf[16];
         snprintf(buf, sizeof(buf), "%ds", remaining_s);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* Any label write repaints the whole panel: once a second is enough */
+        if (strcmp(lv_label_get_text(ts->lbl_age), buf) == 0) continue;
+#endif
         lv_label_set_text(ts->lbl_age, buf);
     }
 }
@@ -640,11 +866,16 @@ static void create_bar(int idx) {
 
     lv_obj_t *bar = lv_obj_create(s_screen);
     lv_obj_remove_style_all(bar);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Size, x, border and padding come from place_bar() each time it is shown */
+    lv_obj_set_align(bar, LV_ALIGN_BOTTOM_LEFT);
+#else
     /* 696 on square (720 - 2 * 12), 486 at 720 round, 540 at 800 round. */
-    lv_obj_set_width(bar, screen_size() - 2 * (TOAST_MARGIN_X + screen_safe_inset()));
+    lv_obj_set_width(bar, screen_w() - 2 * (TOAST_MARGIN_X + screen_safe_inset()));
     lv_obj_set_height(bar, TOAST_BAR_HEIGHT);
     lv_obj_set_align(bar, LV_ALIGN_BOTTOM_MID);
     lv_obj_set_style_translate_y(bar, TOAST_BOTTOM_Y, 0);
+#endif
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(bar, lv_color_hex(0x022c22), 0);
     lv_obj_set_style_radius(bar, TOAST_RADIUS, 0);
@@ -659,11 +890,13 @@ static void create_bar(int idx) {
     /* Row layout: dot | message | age */
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
     lv_obj_set_style_pad_left(bar, 16, 0);
     lv_obj_set_style_pad_right(bar, 16, 0);
     lv_obj_set_style_pad_top(bar, 16, 0);
     lv_obj_set_style_pad_bottom(bar, 16, 0);
     lv_obj_set_style_pad_column(bar, 10, 0);
+#endif
     ts->bar = bar;
 
     /* Tap-to-dismiss click event */
@@ -679,14 +912,36 @@ static void create_bar(int idx) {
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
     ts->dot = dot;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Host line above the message. Not clickable: a tap anywhere dismisses. */
+    lv_obj_t *col = lv_obj_create(bar);
+    lv_obj_remove_style_all(col);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t *lbl_host = lv_label_create(col);
+    lv_obj_set_style_text_font(lbl_host, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_opa(lbl_host, LV_OPA_80, 0);
+    lv_label_set_long_mode(lbl_host, LV_LABEL_LONG_DOT);
+    lv_label_set_text(lbl_host, "");
+    lv_obj_set_size(lbl_host, LV_PCT(100), lv_font_get_line_height(&lv_font_montserrat_20));
+    ts->lbl_host = lbl_host;
+
+    lv_obj_t *lbl_msg = lv_label_create(col);
+    lv_obj_set_width(lbl_msg, LV_PCT(100));
+#else
     /* Message label (grows to fill available space, recolor enabled) */
     lv_obj_t *lbl_msg = lv_label_create(bar);
     lv_obj_set_style_text_font(lbl_msg, &lv_font_montserrat_28, 0);
+    lv_obj_set_flex_grow(lbl_msg, 1);
+#endif
     lv_obj_set_style_text_color(lbl_msg, lv_color_hex(0xf4f4f5), 0); /* zinc-100 default */
     lv_label_set_recolor(lbl_msg, true);
     lv_label_set_text(lbl_msg, "");
     lv_label_set_long_mode(lbl_msg, LV_LABEL_LONG_DOT);
-    lv_obj_set_flex_grow(lbl_msg, 1);
     ts->lbl_msg = lbl_msg;
 
     /* Age label (right-aligned, fixed minimum width) */
@@ -694,7 +949,11 @@ static void create_bar(int idx) {
     lv_obj_set_style_text_font(lbl_age, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(lbl_age, lv_color_hex(0xBBBBBB), 0);
     lv_label_set_text(lbl_age, "");
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_width(lbl_age, TL_AGE_W);    /* fixed, so the message width is known */
+#else
     lv_obj_set_style_min_width(lbl_age, 48, 0);
+#endif
     lv_obj_set_style_text_align(lbl_age, LV_TEXT_ALIGN_RIGHT, 0);
     ts->lbl_age = lbl_age;
 
@@ -731,7 +990,7 @@ void nina_toast_init(lv_obj_t *screen) {
 
 /** Shared enqueue path for every public show_* entry point.  Thread-safe.
  *  lifetime_ms: explicit override in ms, or 0 for the severity default. */
-static void toast_enqueue(toast_severity_t sev, const char *msg, uint32_t lifetime_ms) {
+static void toast_enqueue(toast_severity_t sev, const char *msg, uint32_t lifetime_ms, bool safety) {
     if (!msg || !s_pool[0].bar) return;
 
     /* Write to pending queue under spinlock — zero LVGL calls */
@@ -756,12 +1015,13 @@ static void toast_enqueue(toast_severity_t sev, const char *msg, uint32_t lifeti
     strncpy(s_pending[slot].message, msg, sizeof(s_pending[slot].message) - 1);
     s_pending[slot].message[sizeof(s_pending[slot].message) - 1] = '\0';
     s_pending[slot].lifetime_ms = lifetime_ms;
+    s_pending[slot].safety = safety;
     s_pending[slot].valid = true;
     portEXIT_CRITICAL(&s_pending_lock);
 }
 
 void nina_toast_show(toast_severity_t sev, const char *msg) {
-    toast_enqueue(sev, msg, 0);
+    toast_enqueue(sev, msg, 0, false);
 }
 
 void nina_toast_show_fmt(toast_severity_t sev, const char *fmt, ...) {
@@ -780,7 +1040,16 @@ void nina_toast_show_timed(toast_severity_t sev, uint32_t duration_ms, const cha
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     /* duration_ms is clamped at resolve time (resolve_lifetime_ms); 0 = default */
-    toast_enqueue(sev, buf, duration_ms);
+    toast_enqueue(sev, buf, duration_ms, false);
+}
+
+void nina_toast_show_safety(const char *fmt, ...) {
+    char buf[128];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    toast_enqueue(TOAST_ERROR, buf, 0, true);
 }
 
 void nina_toast_apply_theme(void) {

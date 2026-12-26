@@ -380,14 +380,15 @@ void nina_layout_image_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t rms_c;
         if (d->guider.rms_total > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f\"", (double)d->guider.rms_total);
-            rms_c = red ? current_theme->rms_color
+            /* app_config_get_rms_color() has the brightness applied already. */
+            rms_c = red ? ifr_dim(current_theme->rms_color, gb)
                         : app_config_get_rms_color(d->guider.rms_total, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            rms_c = current_theme->label_color;
+            rms_c = ifr_dim(current_theme->label_color, gb);
         }
         ifr_set_text(p->alt.lbl_rms, buf);
-        lv_obj_set_style_text_color(p->alt.lbl_rms, lv_color_hex(ifr_dim(rms_c, gb)), 0);
+        lv_obj_set_style_text_color(p->alt.lbl_rms, lv_color_hex(rms_c), 0);
     }
 
     /* Counter "done / target". */

@@ -19,14 +19,17 @@ static const char *TAG = "board";
 
 static const board_profile_t s_profiles[] = {
     { .id = "4b",   .ha_model = "ESP32-P4-WIFI6-Touch-LCD-4B",
-      .panel_type = BSP_PANEL_SQUARE_4B, .width = 720,
+      .panel_type = BSP_PANEL_SQUARE_4B, .width = 720, .height = 720,
       .is_round = false, .safe_inset = 0,   .safe_radius = 0   },
     { .id = "3.4c", .ha_model = "ESP32-P4-WIFI6-Touch-LCD-3.4C",
-      .panel_type = BSP_PANEL_ROUND_3_4,  .width = 800,
+      .panel_type = BSP_PANEL_ROUND_3_4,  .width = 800, .height = 800,
       .is_round = true,  .safe_inset = 118, .safe_radius = 400 },
     { .id = "4c",   .ha_model = "ESP32-P4-WIFI6-Touch-LCD-4C",
-      .panel_type = BSP_PANEL_ROUND_4C,   .width = 720,
+      .panel_type = BSP_PANEL_ROUND_4C,   .width = 720, .height = 720,
       .is_round = true,  .safe_inset = 105, .safe_radius = 360 },
+    { .id = "7b",   .ha_model = "ESP32-P4-WIFI6-Touch-LCD-7B",
+      .panel_type = BSP_PANEL_LANDSCAPE_7B, .width = 1024, .height = 600,
+      .is_round = false, .safe_inset = 0,   .safe_radius = 0   },
 };
 
 static const board_profile_t *s_profile = &s_profiles[0];
@@ -108,6 +111,9 @@ void board_profile_init(void)
     const int panel = board_panel_nvs_get();
     s_profile = (panel == BOARD_PANEL_4C) ? &s_profiles[2] : &s_profiles[1];
     const board_controller_t expect = BOARD_CTRL_JD9365;
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    s_profile = &s_profiles[3];
+    const board_controller_t expect = BOARD_CTRL_EK79007;
 #else
     s_profile = &s_profiles[0];
     const board_controller_t expect = BOARD_CTRL_ST7703;
@@ -116,7 +122,28 @@ void board_profile_init(void)
     /* Width first: screenshot_encoder_init() and every geometry consumer read
      * it before display start runs. */
     bsp_display_set_panel_type(s_profile->panel_type);
-    screen_geom_set(s_profile->width, s_profile->safe_inset, s_profile->safe_radius);
+    screen_geom_set_wh(s_profile->width, s_profile->height,
+                       s_profile->safe_inset, s_profile->safe_radius);
+
+    /* The ID read has no timeout, so a panel that does not answer stops the boot
+     * before the web server starts. No landscape ID has been captured, so the
+     * read is a bench option there. The guards against a wrong image are then
+     * the release asset name and the OTA header check. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE && !CONFIG_NINA_PROBE_PANEL_ID
+    const bool read_id = false;
+#else
+    const bool read_id = true;
+#endif
+    if (!read_id) {
+        s_present = true;
+        ESP_LOGI(TAG, "board %s, shape %s, panel %dx%d, controller %s (ID not read)",
+                 s_profile->id, board_profile_shape(), s_profile->width,
+                 s_profile->height, board_detect_controller_name(expect));
+        return;
+    }
+#if CONFIG_NINA_PROBE_PANEL_ID
+    ESP_LOGW(TAG, "reading panel ID, boot stops here if the panel does not answer");
+#endif
 
     uint8_t id[3] = {0, 0, 0};
     esp_err_t err = bsp_display_probe_rddid(id);
@@ -142,13 +169,15 @@ void board_profile_init(void)
      * headless on a factory flash and roll it back forever on OTA. On the
      * square family an unknown id therefore proceeds to display start, where
      * the ST7703 driver does its own ID read and fails honestly if the panel is
-     * something else. A POSITIVE match on the other family's controller is real
-     * evidence of the wrong binary and still refuses. The round family has both
-     * of its ids verified, so it refuses anything that is not JD9365. */
-    if (got == BOARD_CTRL_UNKNOWN && expect == BOARD_CTRL_ST7703) {
+     * something else. The landscape family has no captured EK79007 id at all, so
+     * it proceeds the same way. A POSITIVE match on another family's controller
+     * is real evidence of the wrong binary and still refuses. The round family
+     * has both of its ids verified, so it refuses anything that is not JD9365. */
+    if (got == BOARD_CTRL_UNKNOWN &&
+        (expect == BOARD_CTRL_ST7703 || expect == BOARD_CTRL_EK79007)) {
         ESP_LOGE(TAG, "RDDID %02X %02X %02X not in the table, proceeding on the "
-                      "square family: record this id",
-                 id[0], id[1], id[2]);
+                      "%s family: record this id",
+                 id[0], id[1], id[2], board_profile_shape());
     } else if (got != expect) {
         ESP_LOGE(TAG, "panel controller %s does not match this %s-family binary "
                       "(expected %s)",
@@ -162,7 +191,7 @@ void board_profile_init(void)
     s_present = true;
     ESP_LOGI(TAG, "board %s, shape %s, panel %dx%d, controller %s",
              s_profile->id, board_profile_shape(), s_profile->width,
-             s_profile->width, board_detect_controller_name(got));
+             s_profile->height, board_detect_controller_name(got));
 }
 
 const board_profile_t *board_profile(void) { return s_profile; }
@@ -177,6 +206,8 @@ const char *board_profile_shape(void)
 {
 #if CONFIG_NINA_FAMILY_ROUND
     return "round";
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    return "landscape";
 #else
     return "square";
 #endif

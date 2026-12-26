@@ -1101,7 +1101,7 @@
         <button class="tab-btn" data-tab="spotify">Spotify</button>
         <button class="tab-btn" data-tab="image-goes">GOES</button>
         <button class="tab-btn" data-tab="image-moon">Moon</button>
-        <button class="tab-btn" data-tab="image-solar">Solar</button>
+        <button class="tab-btn" data-tab="image-solar">Sun</button>
         <button class="tab-btn" data-tab="image-custom">Custom Image</button>
         <button class="tab-btn" data-tab="image-radar">Radar</button>
         <button class="tab-btn" data-tab="image-clouds">Cloud Cover</button>
@@ -1367,7 +1367,7 @@
             '<div class="subsection">'+
             '<div class="subsection-title">Page Layout <button type="button" class="help-btn" aria-label="About page layouts" onclick="toggleHelp(event,this)"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg></button></div>'+
             '<div class="help-popover"><div class="help-popover-title">Page Layout</div>'+
-            '<p>How the page for this instance is drawn. Dashboard shows the exposure arc with the guider, focuser and sequence tiles, and is available on every screen. Image-forward puts the exposure readout and sub progress in large type over the latest captured image, and is a square-screen design.</p>'+
+            '<p>How the page for this instance is drawn. Dashboard shows the exposure arc with the guider, focuser and sequence tiles, and is available on every screen. Image-forward puts the exposure readout and sub progress in large type over the latest captured image, and is not offered on round screens.</p>'+
             '<p>On a round screen every design shows the picture filling the whole circle, with the safety shield at the top and the exposure progress running around the rim: Dashboard keeps its dials and tiles for the readings view, Halo and Orbit each arrange the readings their own way.</p>'+
             '<p>Night rail and Two rings are readings-only designs available on every screen shape (on a round screen they still show the picture behind them, the same way Halo and Orbit do): Night rail puts the exposure on one horizontal rail with the subs lined up under it, and Two rings draws the exposure as an outer ring with the subs as a ring inside it.</p>'+
             '<p>Horizon and Horizon (Minimal) draw your telescope in the back yard, aimed where it really points, with the target\'s path across tonight\'s sky, on every screen shape. Horizon keeps the readings together on the ground at the bottom; Horizon (Minimal) writes only a few words, next to the target and the telescope.</p>'+
@@ -1472,7 +1472,7 @@
       {id:26,label:'OctoPrint',      category:'Dashboards', slug:'octoprint',    arp:'arp_octoprint'},
       {id:8, label:'GOES Satellite', category:'Image',   slug:'image.goes',   arp:'arp_img_goes'},
       {id:9, label:'Moon',           category:'Image',   slug:'image.moon',   arp:'arp_img_moon'},
-      {id:10,label:'Solar',          category:'Image',   slug:'image.solar',  arp:'arp_img_solar'},
+      {id:10,label:'Sun',            category:'Image',   slug:'image.solar',  arp:'arp_img_solar'},
       {id:11,label:'Custom Image',   category:'Image',   slug:'image.custom', arp:'arp_img_custom'},
       {id:27,label:'Weather Radar',  category:'Image',   slug:'image.radar',  arp:'arp_img_radar'},
       {id:28,label:'Cloud Cover',    category:'Image',   slug:'image.clouds', arp:'arp_img_clouds'},
@@ -1616,7 +1616,7 @@
     ];
     function layoutValid(id){
       if(_layShape==='round') return id!==1;
-      if(_layShape==='square') return id!==2&&id!==4;
+      if(_layShape==='square'||_layShape==='landscape') return id!==2&&id!==4;
       return true;
     }
     function layoutPostList(i){
@@ -2575,6 +2575,7 @@
       data.goes_orientation=parseInt($('goesOrientation').value,10)||0;
       data.goes_vflip=$('goesVflip').checked?1:0;
       data.goes_hflip=$('goesHflip').checked?1:0;
+      if($('goesLayout')) data.goes_layout=parseInt($('goesLayout').value,10)||0;
     }
     function collectTab_image_moon(data){
       data.moon_enabled=!!$('moon_enabled').checked;
@@ -2593,6 +2594,7 @@
       data.moon_pitch_offset=parseFloat($('moon_pitch_offset').value)||0;
       data.moon_spin_mode=$('moon_spin_mode').checked?1:0;
       data.moon_spin_return_s=parseInt($('moon_spin_return_s').value,10)||3;
+      if($('moonLayout')) data.moon_layout=parseInt($('moonLayout').value,10)||0;
     }
     function collectTab_image_solar(data){
       data.solar_enabled=!!$('solar_enabled').checked;
@@ -2603,6 +2605,7 @@
       data.solar_orientation=parseInt($('solarOrientation').value,10)||0;
       data.solar_vflip=$('solarVflip').checked?1:0;
       data.solar_hflip=$('solarHflip').checked?1:0;
+      if($('solarLayout')) data.solar_layout=parseInt($('solarLayout').value,10)||0;
     }
     function collectTab_image_custom(data){
       data.custom_enabled=!!$('custom_enabled').checked;
@@ -2663,7 +2666,9 @@
          posts "" and really does clear the key. */
       data.octoprint_api_key=$('octoApiKey').value.trim();
       data.octoprint_update_interval_s=parseInt($('octoInterval').value,10)||10;
-      data.octoprint_layout=parseInt($('octoLayout').value,10)||0;
+      /* data-keep: a stored layout this screen does not offer, sent back as it
+         is until the user picks another one. */
+      data.octoprint_layout=parseInt($('octoLayout').dataset.keep||$('octoLayout').value,10)||0;
       data.octoprint_image_source=parseInt($('octoImageSource').value,10)||0;
       data.octoprint_snapshot_url=$('octoSnapshotUrl').value.trim();
       /* Real bool SETTINGS_TABLE row (unlike octoprint_enabled's uint8), so send a JSON boolean. */
@@ -3172,7 +3177,7 @@
       $('alert_voice_muted_1').checked=!!data.alert_voice_muted_2;
       $('alert_voice_muted_2').checked=!!data.alert_voice_muted_3;
       /* Each screen shape draws its own set: Halo (2) and Orbit (4) are round
-         designs, Image-forward (1) is a square one. A stored id this screen
+         designs, Image-forward (1) is not offered on round ones. A stored id this screen
          cannot draw is not listed but stays at the end of the posted array,
          so a panel swap restores it. */
       for(var li=0;li<3;li++){
@@ -3248,6 +3253,17 @@
       updateSpotifyEnabledUI();
     }
 
+    /* Layout A or B of the GOES, Moon and Sun pages. Only the landscape screen
+       has the choice, so the control stays hidden elsewhere and just carries
+       the stored value through a save. */
+    function populateImageLayout(id,val){
+      if(!$(id)) return;
+      $(id).value=val===1?'1':'0';
+      fetchJsonMemo('/api/version').then(function(v){
+        var f=$(id+'Field');
+        if(f&&v.shape==='landscape') f.style.display='';
+      }).catch(function(){});
+    }
     function populateTab_image_goes(data){
       if($('goes_enabled')) $('goes_enabled').checked=!!data.goes_enabled;
       if($('goes_show_overlay')) $('goes_show_overlay').checked=data.goes_show_overlay!=null?!!data.goes_show_overlay:true;
@@ -3257,6 +3273,7 @@
       if($('goesOrientation')) $('goesOrientation').value=String(data.goes_orientation||0);
       if($('goesVflip')) $('goesVflip').checked=!!data.goes_vflip;
       if($('goesHflip')) $('goesHflip').checked=!!data.goes_hflip;
+      populateImageLayout('goesLayout',data.goes_layout);
       updateImagePageEnabledUI('image-goes');
     }
     function populateTab_image_moon(data){
@@ -3278,6 +3295,7 @@
       updateMoonOrientReadout('moon_yaw');
       updateMoonOrientReadout('moon_pitch');
       updateMoonOrientReadout('moon_spin_return');
+      populateImageLayout('moonLayout',data.moon_layout);
       updateMoonSpinUI();
       updateImagePageEnabledUI('image-moon');
     }
@@ -3290,6 +3308,7 @@
       if($('solarOrientation')) $('solarOrientation').value=String(data.solar_orientation||0);
       if($('solarVflip')) $('solarVflip').checked=!!data.solar_vflip;
       if($('solarHflip')) $('solarHflip').checked=!!data.solar_hflip;
+      populateImageLayout('solarLayout',data.solar_layout);
       updateImagePageEnabledUI('image-solar');
     }
     function populateTab_image_custom(data){
@@ -3382,15 +3401,25 @@
          leaving the select blank. Live layouts: 0 Grid, 2 Immersive
          image, 5 Floating overlay, 6 Letterbox. */
       if($('octoLayout')){var ol=parseInt(data.octoprint_layout,10)||0;if(ol!==0&&ol!==2&&ol!==5&&ol!==6)ol=0;$('octoLayout').value=String(ol);
+        $('octoLayout').dataset.keep=ol?String(ol):'';
         /* Round panels have no Floating overlay and no Letterbox composition
            (both builders resolve to Immersive image on the device and are not
            even linked into the round binary), so drop the two options there.
-           The stored value is left alone: a board moved back to a square panel
+           The stored value is left alone (data-keep, cleared when the user
+           picks another layout): a board moved back to a square panel
            gets its chosen layout again. */
         fetchJsonMemo('/api/version').then(function(v){
-          var sel=$('octoLayout'); if(!sel||v.shape!=='round') return;
+          var sel=$('octoLayout');
+          /* The landscape screen draws Floating overlay for a stored Immersive
+             image: show that one and keep the stored value (data-keep). */
+          if(sel&&v.shape==='landscape'){
+            var im=sel.querySelector('option[value="2"]'); if(im) im.remove();
+            if(sel.dataset.keep==='2') sel.value='5';
+            return;
+          }
+          if(!sel||v.shape!=='round') return;
           ['5','6'].forEach(function(k){var o=sel.querySelector('option[value="'+k+'"]');if(o)o.remove();});
-          if(ol===5||ol===6) sel.value='2';
+          if(sel.dataset.keep==='5'||sel.dataset.keep==='6') sel.value='2';
         }).catch(function(){});
       }
       if($('octoImageSource')) $('octoImageSource').value=String(data.octoprint_image_source||0);
@@ -3433,7 +3462,18 @@
       /* 0 is a legal value for both of these, so || would silently rewrite it. */
       if($('flights_min_el')) $('flights_min_el').value=data.flights_min_el!=null?data.flights_min_el:10;
       if($('flights_up_azimuth')) $('flights_up_azimuth').value=data.flights_up_azimuth!=null?data.flights_up_azimuth:0;
-      if($('flights_mode')) $('flights_mode').value=String(data.flights_mode||0);
+      if($('flights_mode')){
+        var fm=$('flights_mode'),fo3=fm.querySelector('option[value="3"]');
+        /* A 3 saved since the option was taken out: put it back, so saving
+           another setting keeps it. */
+        if(data.flights_mode===3&&!fo3) fm.add(new Option('Radar Scope with aircraft list','3'));
+        fm.value=String(data.flights_mode||0);
+        /* Only wide screens draw the aircraft list. */
+        fetchJsonMemo('/api/version').then(function(v){
+          var o=fm.querySelector('option[value="3"]');
+          if(o&&v.shape!=='landscape'&&fm.value!=='3') o.remove();
+        }).catch(function(){});
+      }
       if($('flights_icon_style')) $('flights_icon_style').value=String(data.flights_icon_style||0);
       /* Default is on, so an absent key must read as checked, not unchecked. */
       if($('flights_route_lookup')) $('flights_route_lookup').checked=data.flights_route_lookup!=null?!!data.flights_route_lookup:true;
@@ -3468,6 +3508,13 @@
          round boards. Shown/populated from separate device calls rather than
          from `data`. */
       return fetchJsonMemo('/api/version').then(function(v){
+        /* The landscape screen has no sideways layouts: offer 0 and 180 only. */
+        if(v.shape==='landscape'){
+          var rot=$('screen_rotation_select');
+          ['1','3'].forEach(function(k){var o=rot.querySelector('option[value="'+k+'"]');if(o)o.remove();});
+          rot.value=data.screen_rotation>=2?'2':'0';
+          document.querySelectorAll('.rot-landscape-note').forEach(function(n){n.style.display='';});
+        }
         var f=$('panel_size_field');
         if(!f) return;
         if(v.shape!=='round'){ f.style.display='none'; return; }
@@ -4352,9 +4399,18 @@
       } else {
         lead='Firmware <strong>'+tag+'</strong> requires a manual update. It cannot be installed over the air. ';
       }
+      /* The factory file differs per screen shape. The name is filled in once the
+         device answers, after the caller has inserted this text; until then the
+         wording names no file, so it can never name the wrong one. */
+      fetchJsonMemo('/api/version').then(function(v){
+        var shape=(v&&v.shape)||'';
+        if(!shape) return;
+        var name=(shape==='square')?'nina-display-factory.bin':'nina-display-'+shape+'-factory.bin';
+        document.querySelectorAll('.fw-factory-name').forEach(function(n){n.textContent=name;});
+      }).catch(function(){});
       return lead+
         'First back up your settings on the Backup tab (Download Backup). '+
-        'Then flash nina-display-factory.bin at address 0x0000 using the '+
+        'Then flash <span class="fw-factory-name">the factory file for this screen shape</span> at address 0x0000 using the '+
         '<a href="https://espressif.github.io/esptool-js/" target="_blank" rel="noopener">ESP Web Flasher</a>. '+
         '<a href="'+relUrl+'" target="_blank" rel="noopener">View release</a>.';
     }

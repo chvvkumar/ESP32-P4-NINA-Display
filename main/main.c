@@ -59,6 +59,7 @@
 #include "ui/settings_hub.h"
 #include "ui/nina_thumbnail.h"
 #include "ui/nina_setup_screen.h"
+#include "ui/nina_setup_internal.h"   /* SETUP_AP_PASSWORD */
 #include "ui/nina_setup_hint.h"
 #include "ui/nina_nav_arbiter.h"
 #include "ui/nina_image_page.h"
@@ -108,10 +109,10 @@ static void                 *s_fb[3];    /* the three DPI framebuffers      */
  * because the DPI driver's initial cur_fb_index is 0. */
 static uint8_t               s_rot_dst = 1;
 
-/* 720*720*2 = 1,036,800 and 800*800*2 = 1,280,000: both a whole number of
- * 128-byte cache lines, which is what the PPA demands of an output buffer's
- * SIZE as well as its address. */
-#define ROT_FB_BYTES ((size_t)screen_size() * screen_size() * 2)
+/* 720*720*2 = 1,036,800, 800*800*2 = 1,280,000 and 1024*600*2 = 1,228,800
+ * (9600 lines): all a whole number of 128-byte cache lines, which is what the
+ * PPA demands of an output buffer's SIZE as well as its address. */
+#define ROT_FB_BYTES ((size_t)screen_w() * screen_h() * 2)
 
 /* Mirror of the BSP's private lvgl_port_display_ctx_t — only the fields we
  * need for rotation.  Must match esp_lvgl_port 2.8.0 layout.
@@ -179,14 +180,17 @@ static void rotated_flush_cb(lv_display_t *drv, const lv_area_t *area,
      * whichever of fb0/fb1 was not committed last flush.  The PPA driver does
      * its own cache maintenance on both windows, so no msync here. */
     uint8_t dst = s_rot_dst;
-    const uint32_t fb_dim = (uint32_t)screen_size();
+    /* Input and output share width and height: 90 and 270 degrees occur only
+     * on square panels, so no swap is needed. */
+    const uint32_t fb_w = (uint32_t)screen_w();
+    const uint32_t fb_h = (uint32_t)screen_h();
     ppa_srm_oper_config_t srm = {
         .in  = { .buffer = color_map,
-                 .pic_w = fb_dim, .pic_h = fb_dim,
-                 .block_w = fb_dim, .block_h = fb_dim,
+                 .pic_w = fb_w, .pic_h = fb_h,
+                 .block_w = fb_w, .block_h = fb_h,
                  .srm_cm = PPA_SRM_COLOR_MODE_RGB565 },
         .out = { .buffer = s_fb[dst], .buffer_size = ROT_FB_BYTES,
-                 .pic_w = fb_dim, .pic_h = fb_dim,
+                 .pic_w = fb_w, .pic_h = fb_h,
                  .srm_cm = PPA_SRM_COLOR_MODE_RGB565 },
         .rotation_angle = s_rot_map[rot & 3],
         .scale_x = 1.0f, .scale_y = 1.0f,
@@ -222,7 +226,7 @@ void display_rotation_apply(int rot)
 {
     lv_display_t *disp = lv_display_get_default();
     if (!disp) return;
-    if (rot < 0 || rot > 3) rot = 0;
+    rot = screen_rotation_normalize(rot);
 
     lv_display_set_rotation(disp, (lv_display_rotation_t)rot);
 
@@ -714,7 +718,7 @@ static void wifi_init(void)
     wifi_config_t wifi_config_ap = {
         .ap = {
             .channel = 1,
-            .password = "12345678",
+            .password = SETUP_AP_PASSWORD,
             .max_connection = 4,
             .authmode = WIFI_AUTH_WPA_WPA2_PSK
         },
@@ -872,7 +876,8 @@ void app_main(void)
     }
 
 
-    // Enable Dynamic Frequency Scaling — CPU scales 360 MHz (active) to 40 MHz (idle)
+    // Enable Dynamic Frequency Scaling: CPU scales from the configured maximum
+    // (360 MHz, or 400 on 3.x silicon) when active to 40 MHz when idle
     power_mgmt_init();
 
     /* Arm the rollback confirm guard before the web server can serve OTA
@@ -1036,7 +1041,7 @@ void app_main(void)
         if (splash_ready) {
             lv_obj_t *splash_cont = lv_obj_create(scr);
             lv_obj_remove_style_all(splash_cont);
-            lv_obj_set_size(splash_cont, screen_size(), screen_size());
+            lv_obj_set_size(splash_cont, screen_w(), screen_h());
             lv_obj_set_style_bg_color(splash_cont, lv_color_hex(0x000000), 0);
             lv_obj_set_style_bg_opa(splash_cont, LV_OPA_COVER, 0);
             lv_obj_center(splash_cont);

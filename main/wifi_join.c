@@ -54,6 +54,9 @@ static _Atomic int32_t s_join_reason = 0;       /* last disconnect reason this a
 static _Atomic bool    s_join_got_ip = false;
 static _Atomic bool    s_cancel_requested = false;
 
+/* Scans in flight. A count: the web page and the panel can overlap. */
+static _Atomic int32_t s_scans_running = 0;
+
 /* Under s_join_mutex: */
 static join_cmd_t     s_cmd = JOIN_CMD_NONE;
 static char           s_req_ssid[33];
@@ -87,6 +90,21 @@ static void join_notify_ui(void)
 
 /* ── Scan ────────────────────────────────────────────────────────── */
 
+esp_err_t wifi_join_scan_blocking(const wifi_scan_config_t *cfg)
+{
+    atomic_fetch_add(&s_scans_running, 1);
+    esp_err_t err = esp_wifi_scan_start(cfg, true);
+    atomic_fetch_sub(&s_scans_running, 1);
+    return err;
+}
+
+bool wifi_join_scan_running(void)
+{
+    /* SCANNING also covers a panel scan the worker has not started yet. */
+    return atomic_load(&s_scans_running) > 0 ||
+           atomic_load(&s_state) == WIFI_JOIN_SCANNING;
+}
+
 static int join_compare_rssi_desc(const void *a, const void *b)
 {
     const wifi_ap_record_t *ap_a = (const wifi_ap_record_t *)a;
@@ -114,7 +132,7 @@ static void join_do_scan(void)
     };
 
     bool ok = false;
-    esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
+    esp_err_t err = wifi_join_scan_blocking(&scan_cfg);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "scan failed: %s", esp_err_to_name(err));
     } else {

@@ -29,6 +29,9 @@ void nina_graph_hide(void);
 /** Check if the graph overlay is currently visible. */
 bool nina_graph_visible(void);
 
+/** Rig (NINA instance index) of the open graph, -1 when hidden. Call under display lock. */
+int nina_graph_get_rig(void);
+
 /** Check if graph data has been requested (needs API fetch). */
 bool nina_graph_requested(void);
 

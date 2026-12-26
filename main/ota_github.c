@@ -35,11 +35,13 @@ static const char *TAG = "ota_github";
 #define MAX_RESPONSE_SIZE (256 * 1024)
 /* The square family keeps this asset name FOREVER: every fielded device matches
  * it with an exact strcmp, so changing it would stop the whole square fleet
- * seeing updates. The round family gets its own name, which is the first of the
+ * seeing updates. Every other family gets its own name, which is the first of the
  * three cross-family defences (the other two are the image header check below
  * and the rollback the board layer performs on a mismatch). */
 #if CONFIG_NINA_FAMILY_ROUND
 #define OTA_ASSET_NAME    "nina-display-round-ota.bin"
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+#define OTA_ASSET_NAME    "nina-display-landscape-ota.bin"
 #else
 #define OTA_ASSET_NAME    "nina-display-ota.bin"
 #endif
@@ -54,7 +56,7 @@ static const char *TAG = "ota_github";
 
 /* Legacy project name every square release before the family split carries.
  * A square device must accept it: rolling the fleet back to an older release is
- * a supported operation. A round device must refuse it, because it names a
+ * a supported operation. Every other family must refuse it, because it names a
  * square image. */
 #define OTA_LEGACY_PROJECT_NAME "lvgl_demo_v9"
 
@@ -62,6 +64,8 @@ const char *ota_family_expected_name(void)
 {
 #if CONFIG_NINA_FAMILY_ROUND
     return "nina-display-round";
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    return "nina-display-landscape";
 #else
     return "nina-display";
 #endif
@@ -96,7 +100,7 @@ ota_family_verdict_t ota_family_check(const uint8_t *hdr, size_t len)
     if (strcmp(name, ota_family_expected_name()) == 0) {
         return OTA_FAMILY_ACCEPT;
     }
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
     if (strcmp(name, OTA_LEGACY_PROJECT_NAME) == 0) {
         return OTA_FAMILY_ACCEPT;   /* pre-split square release */
     }

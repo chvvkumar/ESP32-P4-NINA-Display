@@ -21,6 +21,7 @@
  * matches the nina_ota_prompt convention.
  */
 
+#include "sdkconfig.h"
 #include "nina_wait_overlay.h"
 #include "nina_dashboard_internal.h"
 #include "nina_dashboard.h"
@@ -28,12 +29,34 @@
 #include "page_registry.h"
 #include "app_config.h"
 #include "display_defs.h"
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "ui_landscape.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <string.h>
 #include <stdio.h>
 
 static const char *TAG = "wait_overlay";
+
+/* ── Fonts and bar sizes ────────────────────────────────────────────── */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define WAIT_TITLE_FONT    (&lv_font_montserrat_48)
+#define WAIT_SUBTITLE_FONT (&lv_font_montserrat_30)
+#define WAIT_WRAP_W  800
+#define WAIT_WRAP_H  40
+#define WAIT_GLOW_H  40
+#define WAIT_BAR_W   776
+#define WAIT_BAR_H   20
+#else
+#define WAIT_TITLE_FONT    (&lv_font_montserrat_36)
+#define WAIT_SUBTITLE_FONT (&lv_font_montserrat_24)
+#define WAIT_WRAP_W  580
+#define WAIT_WRAP_H  28
+#define WAIT_GLOW_H  24
+#define WAIT_BAR_W   560
+#define WAIT_BAR_H   12
+#endif
 
 /* ── Widget pointers ────────────────────────────────────────────────── */
 static lv_obj_t *wait_overlay = NULL;
@@ -61,6 +84,7 @@ static void stall_timer_cb(lv_timer_t *timer);
 
 /* ── Helpers ────────────────────────────────────────────────────────── */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* Dim a color to ~30% brightness for bar track / glow (matches OTA prompt). */
 static uint32_t dim_color(uint32_t c) {
     uint8_t r = ((c >> 16) & 0xFF) * 30 / 100;
@@ -68,6 +92,7 @@ static uint32_t dim_color(uint32_t c) {
     uint8_t b = ((c)       & 0xFF) * 30 / 100;
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
 }
+#endif
 
 /* Indeterminate pulse: drive both bars together so the glow tracks the main
  * bar. The animation value `v` is the total span (0..100) and we expand it
@@ -117,7 +142,7 @@ static void stop_pulse(void) {
 void nina_wait_overlay_create(lv_obj_t *parent) {
     wait_overlay = lv_obj_create(parent);
     lv_obj_remove_style_all(wait_overlay);
-    lv_obj_set_size(wait_overlay, screen_size(), screen_size());
+    lv_obj_set_size(wait_overlay, screen_w(), screen_h());
     lv_obj_set_style_bg_color(wait_overlay, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(wait_overlay, LV_OPA_COVER, 0);
     lv_obj_add_flag(wait_overlay, LV_OBJ_FLAG_HIDDEN);
@@ -125,21 +150,23 @@ void nina_wait_overlay_create(lv_obj_t *parent) {
      * a horizontal swipe can cancel the load and return to the prior page. */
     lv_obj_add_flag(wait_overlay, LV_OBJ_FLAG_CLICKABLE);
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
     lv_obj_set_flex_flow(wait_overlay, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(wait_overlay, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(wait_overlay, 16, 0);
+#endif
     lv_obj_clear_flag(wait_overlay, LV_OBJ_FLAG_SCROLLABLE);
 
     lbl_title = lv_label_create(wait_overlay);
     lv_label_set_text(lbl_title, "");
-    lv_obj_set_style_text_font(lbl_title, &lv_font_montserrat_36, 0);
+    lv_obj_set_style_text_font(lbl_title, WAIT_TITLE_FONT, 0);
     lv_obj_set_style_text_color(lbl_title, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_text_align(lbl_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(lbl_title, LV_PCT(90));
 
     lbl_subtitle = lv_label_create(wait_overlay);
     lv_label_set_text(lbl_subtitle, "");
-    lv_obj_set_style_text_font(lbl_subtitle, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_font(lbl_subtitle, WAIT_SUBTITLE_FONT, 0);
     lv_obj_set_style_text_color(lbl_subtitle, lv_color_hex(0x999999), 0);
     lv_obj_set_style_text_align(lbl_subtitle, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_width(lbl_subtitle, LV_PCT(90));
@@ -153,37 +180,46 @@ void nina_wait_overlay_create(lv_obj_t *parent) {
     /* Bar container — holds glow + main bar overlapping (mirrors OTA prompt). */
     lv_obj_t *bar_wrap = lv_obj_create(wait_overlay);
     lv_obj_remove_style_all(bar_wrap);
-    lv_obj_set_size(bar_wrap, 580, 28);
+    lv_obj_set_size(bar_wrap, WAIT_WRAP_W, WAIT_WRAP_H);
     lv_obj_clear_flag(bar_wrap, LV_OBJ_FLAG_SCROLLABLE);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Fixed places on the panel, so the page does not move when the subtitle
+     * or the percentage comes and goes. */
+    ui_land_text_place(lbl_title, 512, 256, 920, LAND_C);
+    ui_land_text_place(lbl_subtitle, 512, 321, 920, LAND_C);
+    ui_land_text_place(lbl_percent, 512, 460, 920, LAND_C);
+    lv_obj_set_pos(bar_wrap, 112, 354);
+#else
     lv_obj_set_style_pad_top(bar_wrap, 16, 0);
+#endif
 
     bar_glow = lv_bar_create(bar_wrap);
     lv_obj_remove_style_all(bar_glow);
-    lv_obj_set_size(bar_glow, 580, 24);
+    lv_obj_set_size(bar_glow, WAIT_WRAP_W, WAIT_GLOW_H);
     lv_bar_set_range(bar_glow, 0, 100);
     lv_bar_set_mode(bar_glow, LV_BAR_MODE_RANGE);   /* span between start..value */
     lv_bar_set_start_value(bar_glow, 50, LV_ANIM_OFF);
     lv_bar_set_value(bar_glow, 50, LV_ANIM_OFF);
     lv_obj_set_style_bg_opa(bar_glow, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_radius(bar_glow, 12, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar_glow, WAIT_GLOW_H / 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(bar_glow, lv_color_hex(0x3b82f6), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(bar_glow, LV_OPA_40, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(bar_glow, 12, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(bar_glow, WAIT_GLOW_H / 2, LV_PART_INDICATOR);
     lv_obj_center(bar_glow);
 
     bar_progress = lv_bar_create(bar_wrap);
     lv_obj_remove_style_all(bar_progress);
-    lv_obj_set_size(bar_progress, 560, 12);
+    lv_obj_set_size(bar_progress, WAIT_BAR_W, WAIT_BAR_H);
     lv_bar_set_range(bar_progress, 0, 100);
     lv_bar_set_mode(bar_progress, LV_BAR_MODE_RANGE);   /* span between start..value */
     lv_bar_set_start_value(bar_progress, 50, LV_ANIM_OFF);
     lv_bar_set_value(bar_progress, 50, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(bar_progress, lv_color_hex(0x1a1a2e), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(bar_progress, LV_OPA_30, LV_PART_MAIN);
-    lv_obj_set_style_radius(bar_progress, 6, LV_PART_MAIN);
+    lv_obj_set_style_radius(bar_progress, WAIT_BAR_H / 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(bar_progress, lv_color_hex(0x3b82f6), LV_PART_INDICATOR);
     lv_obj_set_style_bg_opa(bar_progress, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_radius(bar_progress, 6, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(bar_progress, WAIT_BAR_H / 2, LV_PART_INDICATOR);
     lv_obj_center(bar_progress);
 }
 
@@ -333,7 +369,12 @@ void nina_wait_overlay_apply_theme(void) {
     if (bar_glow)
         lv_obj_set_style_bg_color(bar_glow, lv_color_hex(accent), LV_PART_INDICATOR);
     if (bar_progress) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        lv_obj_set_style_bg_color(bar_progress, ui_land_tint(accent, 30), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(bar_progress, LV_OPA_COVER, LV_PART_MAIN);
+#else
         lv_obj_set_style_bg_color(bar_progress, lv_color_hex(dim_color(accent)), LV_PART_MAIN);
+#endif
         lv_obj_set_style_bg_color(bar_progress, lv_color_hex(accent), LV_PART_INDICATOR);
     }
 

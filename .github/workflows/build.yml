@@ -208,7 +208,7 @@ jobs:
           NEEDS_DEPS_CLEAN=false
           if [ -f build_square/.build_config_hash ]; then
             OLD_HASH=$(cat build_square/.build_config_hash)
-            NEW_HASH=$(cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1)
+            NEW_HASH=$(cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round sdkconfig.defaults.landscape main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1)
             if [ "$OLD_HASH" != "$NEW_HASH" ]; then
               echo "Build config changed, will also purge managed_components"
               NEEDS_DEPS_CLEAN=true
@@ -223,8 +223,8 @@ jobs:
           # stale build_square/ or build_round/ keeps a stale build_version.h and
           # object files. ccache (separate CCACHE_DIR) is untouched, so recompiles
           # stay fast.
-          rm -rf build build_square build_round sdkconfig
-          echo "Removed build_square, build_round and any legacy build/sdkconfig"
+          rm -rf build build_square build_round build_landscape sdkconfig
+          echo "Removed build_square, build_round, build_landscape and any legacy build/sdkconfig"
 
           # Only re-download managed_components when the dependency/config hash
           # changed: it is pinned by dependencies.lock, and re-fetching from the
@@ -242,10 +242,10 @@ jobs:
           IDF_CCACHE_ENABLE: 1
         run: |
           . $IDF_PATH/export.sh
-          # Both families are built in ONE job on purpose. A strategy.matrix
+          # All families are built in ONE job on purpose. A strategy.matrix
           # would fork every later step in this job, including the tag push and
           # the release create, which would produce two releases per commit.
-          for FAMILY in square round; do
+          for FAMILY in square round landscape; do
             echo "=== building family: $FAMILY ==="
             idf.py -B "build_${FAMILY}" \
               -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.${FAMILY}" \
@@ -256,7 +256,7 @@ jobs:
       - name: Save build config hash
         if: steps.check_skip.outputs.skip != 'true'
         run: |
-          cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1 > build_square/.build_config_hash
+          cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round sdkconfig.defaults.landscape main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1 > build_square/.build_config_hash
 
       - name: Show ccache stats
         if: steps.check_skip.outputs.skip != 'true'
@@ -269,9 +269,9 @@ jobs:
           . $IDF_PATH/export.sh
           mkdir -p firmware
 
-          for FAMILY in square round; do
+          for FAMILY in square round landscape; do
             BDIR="build_${FAMILY}"
-            if [ "$FAMILY" = "round" ]; then PREFIX="nina-display-round"; else PREFIX="nina-display"; fi
+            if [ "$FAMILY" = "square" ]; then PREFIX="nina-display"; else PREFIX="nina-display-${FAMILY}"; fi
 
             APP_BIN=$(python3 -c "
           import json
@@ -302,9 +302,18 @@ jobs:
             echo "${FAMILY} OTA:     $(du -h firmware/${PREFIX}-ota.bin | cut -f1)"
           done
 
+          # Each app slot (ota_0, ota_1) is 0x800000 bytes.
+          for BIN in firmware/*-ota.bin; do
+            SIZE=$(stat -c%s "$BIN")
+            if [ "$SIZE" -ge $((0x800000)) ]; then
+              echo "::error::${BIN} is ${SIZE} bytes, it must be smaller than 8388608 bytes to fit the app slot"
+              exit 1
+            fi
+          done
+
           # Bootloader + partition table of the SQUARE build only: they are what
-          # the full-erase check hashes against the previous release, and both
-          # families share sdkconfig.defaults so the bootloader is identical.
+          # the full-erase check hashes against the previous release, and square
+          # and round share sdkconfig.defaults so their bootloader is identical.
           cp build_square/bootloader/bootloader.bin firmware/bootloader.bin
           cp build_square/partition_table/partition-table.bin firmware/partition-table.bin
 

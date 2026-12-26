@@ -2,8 +2,8 @@
 
 /**
  * @file nina_clock_internal.h
- * @brief Seam between the clock page (nina_clock.c) and its round builders
- *        (nina_clock_round.c).
+ * @brief Seam between the clock page (nina_clock.c) and its round and
+ *        landscape builders (nina_clock_round.c, nina_clock_landscape.c).
  *
  * The page owns the minute timer, the config reads, the weather snapshot,
  * every string and every text write. A builder creates and places widgets and
@@ -21,7 +21,7 @@
 #include <stdint.h>
 #include <time.h>
 
-#include "sdkconfig.h"   /* CONFIG_NINA_FAMILY_ROUND, for the prototype guard */
+#include "sdkconfig.h"   /* CONFIG_NINA_FAMILY_*, for the prototype guards */
 #include "lvgl.h"
 #include "weather_client.h"
 
@@ -44,6 +44,7 @@
 #define CLK_CONDITION   0x908A7E  /* Warm gray (condition text) */
 #define CLK_RULE        0x2A2622  /* Barely visible warm divider */
 #define CLK_BAR_LABEL   0x5A5448  /* Forecast bar time labels */
+#define CLK_LAND_DIM    0x8A8375  /* Landscape: labels and forecast hours */
 #define CLK_BAR_HOT     0xB86A3A  /* >75 F / >24 C */
 #define CLK_BAR_WARM    0xA8924A  /* 65-75 F / 18-24 C */
 #define CLK_BAR_COOL    0x5A7A5A  /* 55-65 F / 13-18 C */
@@ -57,6 +58,24 @@
 #define CON_AMBER       0xF5A83C
 #define CON_DIM         0x9B7F4E
 #define CON_CREAM       0xEFE6D3
+
+/* Broadside palette (mock typ-b1) */
+
+#define BS_BG           0x101013
+#define BS_BONE         0xE8E4DA
+#define BS_HAIR         0x767269
+#define BS_DIM          0x3D3C40
+#define BS_SIG          0xFF5C33
+#define BS_LAND_LOW     0x5A5850  /* Landscape: coolest forecast hours */
+
+/* Evensong palette (mock typ-b2) */
+
+#define EV_BG           0x0D0C0A
+#define EV_PARCH        0xECE4D4
+#define EV_BRASS        0xD8A648
+#define EV_MUTE         0x7D766A
+#define EV_DIM          0x46423A
+#define EV_LAND_LOW     0x625C50  /* Landscape: coolest forecast hour */
 
 /* Blueprint palette (mock blu-b1) */
 
@@ -85,6 +104,8 @@ extern lv_obj_t *clock_root;
 
 extern lv_obj_t *lbl_day;
 extern lv_obj_t *lbl_date;
+extern lv_obj_t *lbl_year;
+extern lv_obj_t *lbl_mday;
 extern lv_obj_t *lbl_time;
 extern lv_obj_t *lbl_ampm;
 extern lv_obj_t *lbl_temp;
@@ -104,10 +125,23 @@ extern lv_obj_t *forecast_temp_lbls[FORECAST_BARS];
 extern lv_obj_t *console_atmo;
 extern lv_obj_t *console_caps[4];
 extern lv_obj_t *console_rulers[4];
+extern lv_obj_t *console_corners[4];
+extern lv_obj_t *console_fc_cap;
+extern lv_obj_t *console_range;
+
+extern lv_obj_t *ev_itis;
+extern lv_obj_t *ev_w1;
+extern lv_obj_t *ev_w2;
+extern lv_obj_t *ev_w3;
+extern lv_obj_t *ev_keys[6];
+extern lv_obj_t *ev_leaders[6];
 
 extern lv_obj_t *blu_frame_o;
 extern lv_obj_t *blu_frame_i;
 extern lv_obj_t *blu_dimlbl;
+extern lv_obj_t *blu_plot;
+extern lv_obj_t *blu_max_lbl;
+extern lv_obj_t *blu_peak_tick;
 extern lv_obj_t *blu_arrow[2];
 extern const lv_point_precise_t blu_arr_l_pts[3];
 extern const lv_point_precise_t blu_arr_r_pts[3];
@@ -124,9 +158,20 @@ extern lv_obj_t *met_hi_val;
 extern lv_obj_t *met_lo_val;
 extern lv_obj_t *met_peak_ring;
 extern lv_obj_t *met_peak_core;
+extern lv_obj_t *met_peak_lbl;
+extern lv_obj_t *met_ring5;
+extern lv_obj_t *met_bar;
+extern lv_obj_t *met_pill;
+extern lv_obj_t *met_arcs[2];
+extern lv_obj_t *met_sun_dia;
+extern lv_obj_t *met_sun_lbl;
+extern lv_obj_t *met_terminus;
+extern lv_obj_t *met_legend;
+extern lv_obj_t *met_chips[9];
+extern lv_obj_t *met_band_lbl[4];
 
-/* Round-only shape handles. NULL on square and on the round faces that do not
- * draw them. */
+/* Round-only shape handles. NULL on square and landscape and on the round
+ * faces that do not draw them. */
 
 extern lv_obj_t *clk_fc_arc[FORECAST_BARS];   /* Classic 12-hour dial blocks */
 extern lv_obj_t *clk_minute_arc;              /* Classic minute ring */
@@ -139,9 +184,10 @@ extern lv_obj_t *clk_blu_peak_tick;           /* Blueprint radial peak tick */
 extern lv_obj_t *clk_blu_max_lbl;             /* Blueprint radial MAX callout */
 
 /**
- * Per-update hook installed by a round builder, NULL otherwise. The page
+ * Per-update hook installed by a round or landscape builder, NULL otherwise
+ * (the name is historical: both families use it). The page
  * calls it at the end of clock_page_update() (with or without valid weather)
- * and at the end of clock_page_apply_theme(), so a round face gets exactly
+ * and at the end of clock_page_apply_theme(), so such a face gets exactly
  * one place for the geometry and the colours the square page has no handle
  * for. @p wd may be invalid; the hook must check wd->valid.
  */
@@ -165,7 +211,7 @@ extern uint16_t clock_round_tick_ms;
 extern char clk_arc_cond_prev[192];
 extern char clk_arc_stats_prev[160];
 
-/* Widget helpers shared with the round builders */
+/* Widget helpers shared with the round and landscape builders */
 
 lv_obj_t *make_container(lv_obj_t *parent);
 lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font,
@@ -178,6 +224,7 @@ lv_obj_t *make_station_dot(lv_obj_t *parent, int cx, int cy,
 lv_obj_t *make_console_cell(lv_obj_t *grid, int idx, const char *cap,
                             const lv_font_t *val_font, lv_obj_t **out_val);
 lv_obj_t *make_blu_callout(int x, int y, const lv_font_t *font);
+void      fit_label_scale(lv_obj_t *lbl, int32_t avail);
 uint32_t  bar_color_for_temp(float temp_f, bool red_night);
 uint32_t  met_band_color(int band, bool red_night);
 float     to_fahrenheit(float temp, bool is_metric);
@@ -206,4 +253,13 @@ void clock_round_build(uint8_t layout);
  * children exist; caller holds the LVGL display lock.
  */
 void clock_round_fit_column(lv_obj_t *root, lv_obj_t *table);
+#endif
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/**
+ * Build the landscape composition for @p layout onto clock_root and install
+ * its hook in clock_round_restyle. All seven faces have one. Caller holds the
+ * LVGL display lock.
+ */
+void clock_landscape_build(uint8_t layout);
 #endif

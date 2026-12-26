@@ -88,7 +88,7 @@ extern "C" {
 #define ARP_ORDER_CAPACITY_RETIRED 16
 
 // Current config struct version — bump on every layout change.
-#define APP_CONFIG_VERSION 84
+#define APP_CONFIG_VERSION 85
 
 /* Tiles-config blobs no longer live inside app_config_t (v52 split them out to
  * dedicated NVS string keys "json_tiles"/"ha_tiles"). These bound the value
@@ -248,7 +248,7 @@ typedef struct {
     float    moon_lon;               // observer longitude (deg), 0=unset
 
     // Added after v34 — must stay at end to preserve NVS binary compatibility
-    uint8_t  solar_band;             // SDO/AIA band index 0..9 (default 0)
+    uint8_t  solar_band;             // SDO/AIA band index 0..23 (default 0)
 
     // Added after v35 — must stay at end to preserve NVS binary compatibility
     bool     image_display_crop;     // RETIRED v61 (reserved); per-page goes_crop/solar_crop/custom_crop replace it
@@ -518,8 +518,10 @@ typedef struct {
     uint16_t flights_range_nm;         // 10-250 nm, default 50 (Radar Scope outer ring)
     uint8_t  flights_min_el;           // 0-89 deg elevation gate, default 10
     uint16_t flights_up_azimuth;       // 0-359 deg, default 0 (the azimuth drawn "up")
-    uint8_t  flights_mode;             // 0 = Sky Dome (default), 1 = Radar Scope, 2 = Board.
-                                       // Values above 2 fall back to 0.
+    uint8_t  flights_mode;             // 0 = Sky Dome (default), 1 = Radar Scope, 2 = Board,
+                                       // 3 = Radar Scope with aircraft list (landscape; square
+                                       // and round keep the 3 and draw the Radar Scope).
+                                       // Values above 3 fall back to 0.
 
     // Added after v68 (ADS-B route lookup) — must stay at end to preserve NVS binary compatibility
     bool     flights_route_lookup;     // default true: look up flight routes
@@ -644,6 +646,12 @@ typedef struct {
     uint8_t  astro_lim_transp_fair;    // v84: transparency at or below is fair, 0..50 (default 22)
     uint8_t  astro_lim_wind_good;      // v84: wind mph below is good, 0..99 (default 16)
     uint8_t  astro_lim_wind_fair;      // v84: wind mph below is fair, 0..99 (default 25)
+
+    // Added after v84 (picture page layouts for the landscape panel) -- must stay at end to preserve NVS binary compatibility
+    uint8_t  goes_layout;              // v85: GOES page layout, 0 = Layout A (default), 1 = Layout B.
+                                       // Stored on every panel shape, read on landscape only.
+    uint8_t  moon_layout;              // v85: Moon page layout, same values
+    uint8_t  solar_layout;             // v85: Sun page layout, same values
 } app_config_t;
 
 /* ── Version 43 config struct — used only for NVS migration to v44 ────── */
@@ -6090,6 +6098,10 @@ _Static_assert(offsetof(app_config_t, astro_lim_cloud_good) == offsetof(app_conf
                offsetof(app_config_t, astro_lim_wind_good) == offsetof(app_config_t, astro_layout) + 7u &&
                offsetof(app_config_t, astro_lim_wind_fair) == offsetof(app_config_t, astro_layout) + 8u,
                "astro_lim_* must directly follow astro_layout in order (v84 append rule)");
+_Static_assert(offsetof(app_config_t, goes_layout)  == offsetof(app_config_t, astro_lim_wind_fair) + 1u &&
+               offsetof(app_config_t, moon_layout)  == offsetof(app_config_t, astro_lim_wind_fair) + 2u &&
+               offsetof(app_config_t, solar_layout) == offsetof(app_config_t, astro_lim_wind_fair) + 3u,
+               "goes/moon/solar_layout must directly follow astro_lim_wind_fair in order (v85 append rule)");
 
 
 

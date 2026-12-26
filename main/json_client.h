@@ -27,6 +27,14 @@
 
 /* Row-based grid: <=6 rows x <=4 tiles/row, <=15 tiles total. */
 #define JSON_MAX_TILES        15
+
+/* Longest tile layout that can be stored, terminator included, for the JSON
+ * Display and the Home Assistant page. NVS refuses a string past 4000 bytes
+ * (nvs_page.hpp, CHUNK_MAX_SIZE); the RAM copies hold 6144. */
+#define TILES_STORE_MAX       4000
+#define TILES_TOO_LARGE_MSG   "The tile layout is too large to save. Remove some tiles or shorten their texts."
+#define TILES_NOT_STORED_MSG  "The settings of this page could not be stored and will be lost at the next restart. Try to save again."
+
 #define JSON_TILE_VALUE_LEN   48   /* resolved raw scalar string per tile */
 
 /* Resolved per-tile values in ROW-MAJOR flatten order (row 0 left->right,

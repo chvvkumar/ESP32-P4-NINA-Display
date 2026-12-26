@@ -95,10 +95,16 @@ LV_FONT_DECLARE(lv_font_overpass_27);
 
 /* ── Geometry constants ───────────────────────────────────────────────── */
 
-/* The panel centre is a runtime value: 360 on the 4B and the 4C, 400 on the
- * 3.4C. Both were literal 360 before the round family existed. */
-#define DISC_CX        (screen_center())
-#define DISC_CY        (screen_center())
+/* Family geometry: the disc centre and radius, the cardinal radii, the
+ * ring-label inset, the tag size, the scrim reserves and the declutter exclusion
+ * rectangles. Filled once at page create by whichever family arm built the
+ * widgets, BEFORE anything below reads it. */
+static adsb_geom_t s_geom;
+
+/* The disc centre: the panel centre on square and round, right of a text panel
+ * on landscape. */
+#define DISC_CX        (s_geom.disc_cx)
+#define DISC_CY        (s_geom.disc_cy)
 
 /* Outer disc radius, per mode, resolved once by apply_mode(). The Sky keeps the
  * panel edge on every board; the Scope pulls in to the rim circle on round so
@@ -120,17 +126,13 @@ static int s_disc_r;
  * click-streak count is only known AFTER this page's RELEASED handler runs. */
 #define ADSB_DBL_TAP_MS  350
 
-/* Family geometry: the cardinal radii, the ring-label inset, the tag height,
- * the scrim reserves and the declutter exclusion rectangles. Filled once at
- * page create by whichever family arm built the widgets. */
-static adsb_geom_t s_geom;
-
-/* Tag block width, and the height read back out of the geometry (60 square,
- * 76 round: the round lines are 28 over 28 to clear the 27 px floor). TAG_H
- * stays a macro because place_tag_box() uses it four times and clamp_tag()
- * once more. */
-#define TAG_W  184
-#define TAG_H  (s_geom.tag_h)
+/* Tag block per disc view ([0] Sky, [1] Scope), read out of the geometry once at
+ * page create: 184 x 60 on square and 184 x 76 on round in both views (the round
+ * lines are 28 over 28 to clear the 27 px floor); landscape has a smaller Scope
+ * block. Macros because the declutter pass uses both many times. */
+static adsb_tag_t s_tag[2];
+#define TAG_W  (s_tag[is_scope(s_mode) ? 1 : 0].w)
+#define TAG_H  (s_tag[is_scope(s_mode) ? 1 : 0].h)
 
 /* Pull-in of the two INNER ring numbers from their own ring. Only the outermost
  * number needs the family's larger inset (s_geom.ring_inset): at 34 the Scope's
@@ -180,7 +182,7 @@ static adsb_geom_t s_geom;
 #define CARD_K2_X     356
 #define CARD_V2_X     500
 #define CARD_ROWS_L   5
-#define CARD_FIELDS   9
+#define CARD_FIELDS   ADSB_CARD_FIELDS
 
 #define STALE_DIM_S      15.0f   /* dim past this position age  */
 #define STALE_DROP_S     60.0f   /* not drawn at all past this  */
@@ -188,6 +190,16 @@ static adsb_geom_t s_geom;
 #define MODE_SKY    0
 #define MODE_SCOPE  1
 #define MODE_BOARD  2
+/* 3 is ADSB_MODE_LIST (nina_adsb_internal.h). */
+
+/* Views a tap steps through. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define ADSB_LANDSCAPE   1
+#define ADSB_VIEW_COUNT  4
+#else
+#define ADSB_LANDSCAPE   0
+#define ADSB_VIEW_COUNT  3
+#endif
 
 /* Mark flags */
 #define MK_FILLED  0x01   /* filled diamond (Sky, el >= 20)        */
@@ -272,6 +284,9 @@ static lv_obj_t *s_sc_alt;                      /* BL "N ft  N kt  NNN°" (left)
 static lv_obj_t *s_sc_dist;                     /* BL "N.N NM" (left)             */
 static lv_obj_t *s_sc_rate;                     /* BR "%5d msg/s" (fixed, right)  */
 static lv_obj_t *s_sc_cue;                      /* BR "Reconnecting..." on STALE; on s_root so it never dims */
+static lv_obj_t *s_sky_cue;                     /* the same cue on the Sky Dome   */
+static lv_obj_t *s_board_cue;                   /* and on the Board, both on s_root */
+static bool      s_stale;                       /* reconnecting: the cues show    */
 static lv_obj_t *s_board;
 static lv_obj_t *s_lbl_gkk;                     /* amber eyebrow over the callsign */
 static lv_obj_t *s_lbl_glance;                  /* lead callsign, Montserrat 64   */
@@ -305,6 +320,23 @@ static lv_obj_t *s_card_title;
 static lv_obj_t *s_card_mil;                    /* "MILITARY" chip */
 static lv_obj_t *s_card_key[CARD_FIELDS];
 static lv_obj_t *s_card_val[CARD_FIELDS];
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Handles only the landscape page has; see adsb_slots_t. */
+static struct {
+    lv_obj_t *sc_cap_near;
+    lv_obj_t *list, *list_status, *list_rate, *list_cue, *list_empty;
+    lv_obj_t *list_lead, *list_eyebrow, *list_mil, *list_call, *list_desc;
+    lv_obj_t *list_alt, *list_gs, *list_trk, *list_dist;
+    lv_obj_t *list_row[ADSB_LIST_ROWS], *list_row_call[ADSB_LIST_ROWS];
+    lv_obj_t *list_row_alt[ADSB_LIST_ROWS], *list_row_sub[ADSB_LIST_ROWS];
+    lv_obj_t *list_row_dist[ADSB_LIST_ROWS];
+    lv_obj_t *sky_side, *sky_title, *sky_above, *sky_gate, *sky_tracked;
+    lv_obj_t *sky_tracked_cap, *sky_cap_mount, *sky_mount;
+    lv_obj_t *hdr_type, *hdr_gs;
+    lv_obj_t *row_type[ADSB_BOARD_ROWS], *row_gs[ADSB_BOARD_ROWS];
+    lv_obj_t *clear_box, *clear_kk, *clear_word, *clear_sub;
+} s_land;
+#endif
 static lv_obj_t *s_backdrop;                    /* full-cover host for the empty state */
 static lv_obj_t *s_empty;
 /* Radar Scope basemap picture, first child of s_content (bottom of the whole
@@ -336,6 +368,7 @@ static int   s_press_x, s_press_y;
 static int   s_travel;
 static float s_press_ang;
 static float s_press_up;
+static bool  s_press_in_disc;   /* the press started inside the disc */
 
 /* Double-tap detection for the text-overlay toggle: a one-shot lv_timer that
  * fires the deferred single-tap mode cycle when no second tap arrives. */
@@ -433,9 +466,35 @@ static void recompute(void);
 static void apply_mode(void);
 static void apply_colors(void);
 static void apply_disc_colors(void);
-static void persist_nav_fields(void);
+static void persist_nav_fields(bool view_changed);
 static void map_refresh(bool force);
 static void tap_timer_cb(lv_timer_t *t);
+static void show_cues(void);
+
+/**
+ * The view this panel draws for a stored flights_mode. Square and round have no
+ * list view: a stored 3 draws the Radar Scope there and is never rewritten (the
+ * rule layout_for_family() uses for NINA layouts). Above 3 falls back to the
+ * Sky Dome, as validate_config() does.
+ */
+static uint8_t mode_for_family(uint8_t stored)
+{
+    if (stored > ADSB_MODE_LIST) {
+        return MODE_SKY;
+    }
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
+    if (stored == ADSB_MODE_LIST) {
+        return MODE_SCOPE;
+    }
+#endif
+    return stored;
+}
+
+/** True for both views that draw the radar disc: Radar Scope and the list view. */
+static bool is_scope(uint8_t mode)
+{
+    return mode == MODE_SCOPE || mode == ADSB_MODE_LIST;
+}
 
 /**
  * Outer disc radius for @p mode. The Sky Dome keeps the panel edge on every
@@ -446,8 +505,8 @@ static void tap_timer_cb(lv_timer_t *t);
  */
 static int disc_r_for(uint8_t mode)
 {
-    int edge = screen_center() - 4;
-    if (mode != MODE_SCOPE) {
+    int edge = s_geom.disc_edge_r;
+    if (!is_scope(mode)) {
         return edge;
     }
     return SCREEN_ROUND ? ui_rim_radius() : edge;
@@ -593,7 +652,7 @@ static void fmt_dist(char *out, size_t n, float nm)
     }
 }
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 static lv_obj_t *mk_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
                           const char *text)
 {
@@ -605,7 +664,7 @@ static lv_obj_t *mk_label(lv_obj_t *parent, const lv_font_t *font, uint32_t colo
 }
 #endif
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /** Fixed-width, right-aligned label at (x, y): the anchor for every Scope
  *  corner number. Montserrat digits are proportional ("1" is half a "0"), so a
  *  free-width label walks its neighbours around on every poll; pinning the
@@ -621,7 +680,7 @@ static lv_obj_t *mk_num(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
 }
 #endif
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /** Fix a label's width and ellipsize past it. readsb `ownOp` / `desc` run to
  *  23 characters, which walks straight into the next column otherwise.
  *
@@ -844,7 +903,7 @@ static void disc_draw_cb(lv_event_t *e)
     lv_layer_t *layer = lv_event_get_layer(e);
     if (!layer) return;
 
-    bool scope = (s_mode == MODE_SCOPE);
+    bool scope = is_scope(s_mode);
     /* The round Board keeps the draw host visible so the heading arrows on the
      * distance rails go through this same callback; none of the disc furniture
      * belongs on it. On square the host is hidden in Board mode, so the branch
@@ -945,20 +1004,26 @@ static void disc_draw_cb(lv_event_t *e)
     if (scope && s_slbl && !s_text_hidden) {
         lv_draw_label_dsc_t ld;
         lv_draw_label_dsc_init(&ld);
+        const adsb_tag_t *tag = &s_tag[1];
+        if (ADSB_LANDSCAPE) {
+            /* Narrow block: a wide callsign runs on instead of wrapping into
+             * line 2. */
+            ld.flag = LV_TEXT_FLAG_EXPAND;
+        }
         for (int i = 0; i < s_slbl_n; i++) {
             const adsb_slbl_t *s = &s_slbl[i];
             if (!s->placed) continue;
             ld.color = lv_color_hex(s->color);
             ld.opa   = s->opa;
-            ld.font  = s_geom.tag_font1;
+            ld.font  = tag->font1;
             ld.text  = s->l1;
-            lv_area_t a1 = { s->x + 8, s->y + s_geom.tag_l1_y,
-                             s->x + TAG_W, s->y + s_geom.tag_l1_y + 27 };
+            lv_area_t a1 = { s->x + 8, s->y + tag->l1_y,
+                             s->x + tag->w, s->y + tag->l1_y + 27 };
             lv_draw_label(layer, &ld, &a1);
-            ld.font  = s_geom.tag_font2;
+            ld.font  = tag->font2;
             ld.text  = s->l2;
-            lv_area_t a2 = { s->x + 8, s->y + s_geom.tag_l2_y,
-                             s->x + TAG_W, s->y + s_geom.tag_l2_y + 32 };
+            lv_area_t a2 = { s->x + 8, s->y + tag->l2_y,
+                             s->x + tag->w, s->y + tag->l2_y + 32 };
             lv_draw_label(layer, &ld, &a2);
         }
     }
@@ -992,6 +1057,16 @@ static void press_cb(lv_event_t *e)
     s_press_y    = pt.y;
     s_press_ang  = screen_angle(pt.x, pt.y);
     s_press_up   = s_up_deg;
+    int dx = pt.x - DISC_CX;
+    int dy = pt.y - DISC_CY;
+    s_press_in_disc = (dx * dx + dy * dy) <= (s_disc_r * s_disc_r);
+}
+
+/** Whether the current press rotates the view once it turns into a drag. */
+static bool drag_rotates(void)
+{
+    if (s_mode == MODE_BOARD) return false;
+    return s_press_in_disc || !s_geom.drag_in_disc_only;
 }
 
 static void pressing_cb(lv_event_t *e)
@@ -1007,7 +1082,7 @@ static void pressing_cb(lv_event_t *e)
     if (d > s_travel) {
         s_travel = d;
     }
-    if (s_mode == MODE_BOARD || s_travel <= ADSB_TAP_SLOP_PX) {
+    if (!drag_rotates() || s_travel <= ADSB_TAP_SLOP_PX) {
         return;
     }
     /* The azimuth the finger grabbed must stay under the finger:
@@ -1033,6 +1108,7 @@ static void released_cb(lv_event_t *e)
             s_tap_timer = NULL;
             s_text_hidden = !s_text_hidden;
             show_obj(s_text_layer, !s_text_hidden);
+            show_cues();
             lv_obj_invalidate(s_disc);
             return;
         }
@@ -1044,13 +1120,13 @@ static void released_cb(lv_event_t *e)
         lv_timer_set_repeat_count(s_tap_timer, 1);
         return;
     }
-    if (s_mode == MODE_BOARD) {
+    if (!drag_rotates()) {
         return;
     }
     s_up_deg = adsb_wrap360(roundf(s_up_deg / ADSB_SNAP_DEG) * ADSB_SNAP_DEG);
     recompute();
     map_refresh(true);   /* rotation changed; renders once, at drag end only */
-    persist_nav_fields();
+    persist_nav_fields(false);
 }
 
 /**
@@ -1063,21 +1139,24 @@ static void tap_timer_cb(lv_timer_t *t)
 {
     (void)t;
     s_tap_timer = NULL;
-    s_mode = (uint8_t)((s_mode + 1) % 3);
+    s_mode = (uint8_t)((s_mode + 1) % ADSB_VIEW_COUNT);
     apply_mode();
     recompute();
-    persist_nav_fields();
+    persist_nav_fields(true);
 }
 
 /**
- * Commit flights_mode / flights_up_azimuth.
+ * Commit flights_up_azimuth, and flights_mode when a tap changed the view.
+ *
+ * A drag must not write the view: s_mode is what this panel DRAWS, and on square
+ * and round a stored 3 draws as 1, so a drag would rewrite the user's choice.
  *
  * app_config_save_deferred() puts the values in RAM immediately and coalesces
  * the ~350 ms flash write ~2 s after the LAST call, which is exactly the
  * debounce the design asks for — so no lv_timer of our own. The snapshot goes
  * to PSRAM: app_config_t is far too big for a UI task stack.
  */
-static void persist_nav_fields(void)
+static void persist_nav_fields(bool view_changed)
 {
     app_config_t *c = heap_caps_malloc(sizeof(app_config_t), MALLOC_CAP_SPIRAM);
     if (!c) {
@@ -1085,7 +1164,9 @@ static void persist_nav_fields(void)
         return;
     }
     app_config_get_snapshot_into(c);
-    c->flights_mode        = s_mode;
+    if (view_changed) {
+        c->flights_mode    = s_mode;
+    }
     c->flights_up_azimuth  = (uint16_t)adsb_wrap360(s_up_deg);
     app_config_save_deferred(c);
     heap_caps_free(c);
@@ -1105,7 +1186,7 @@ static void persist_nav_fields(void)
  */
 static void map_refresh(bool force)
 {
-    if (s_mode != MODE_SCOPE || !s_map_img) {
+    if (!is_scope(s_mode) || !s_map_img) {
         show_obj(s_map_img, false);
         return;
     }
@@ -1132,10 +1213,38 @@ static void map_refresh(bool force)
      * cache (lv_bin_decoder.c: the uncompressed-format path sets
      * use_directly = true and skips the cache-add call) -- no cache-drop is
      * needed even though &s_map_dsc keeps the same address every frame. */
+    lv_obj_set_pos(s_map_img, DISC_CX - side / 2, DISC_CY - side / 2);
+    lv_obj_set_size(s_map_img, side, side);
     lv_image_set_src(s_map_img, &s_map_dsc);
     lv_obj_invalidate(s_map_img);
     show_obj(s_map_img, true);
     s_map_gen = gen;
+}
+
+/**
+ * The reconnect cues are children of the root, outside both the dimmed content
+ * and the text layer, so their visibility is decided here for every view.
+ */
+static void show_cues(void)
+{
+    bool on = s_stale && !s_text_hidden;
+    show_obj(s_sc_cue, on && s_mode == MODE_SCOPE);
+    if (s_sky_cue == s_board_cue) {   /* square: one label for both views */
+        show_obj(s_sky_cue, on && (s_mode == MODE_SKY || s_mode == MODE_BOARD));
+    } else {
+        show_obj(s_sky_cue,   on && s_mode == MODE_SKY);
+        show_obj(s_board_cue, on && s_mode == MODE_BOARD);
+    }
+#if CONFIG_NINA_FAMILY_ROUND
+    /* The bottom chord has room for one line: the cue takes the count's place. */
+    show_obj(s_lbl_strip, !s_stale);
+#endif
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* On both Scope views the cue takes the place of the message rate. */
+    show_obj(s_land.list_cue, on && s_mode == ADSB_MODE_LIST);
+    show_obj(s_sc_rate,        s_mode == MODE_SCOPE && !s_stale);
+    show_obj(s_land.list_rate, !s_stale);
+#endif
 }
 
 /* ── Mode layout ──────────────────────────────────────────────────────── */
@@ -1143,7 +1252,7 @@ static void map_refresh(bool force)
 static void apply_mode(void)
 {
     bool disc_mode = (s_mode != MODE_BOARD);
-    bool scope     = (s_mode == MODE_SCOPE);
+    bool scope     = is_scope(s_mode);
     adsb_basemap_set_scope(scope, disc_r_for(MODE_SCOPE));
     s_disc_r = disc_r_for(s_mode);
 
@@ -1165,16 +1274,30 @@ static void apply_mode(void)
      * draws none either (inscribed board 7 has no caps), and the caps would dim
      * the top row and the legend; square keeps both on the Board as today. */
     bool caps = !scope && !(s_geom.board_marks && s_mode == MODE_BOARD);
+    if (ADSB_LANDSCAPE) {
+        caps = (s_mode == MODE_BOARD);   /* the header line is the Board's own */
+    }
     show_obj(s_hdr,   caps);
     show_obj(s_strip, caps);
     lv_obj_t *corners[] = {
         s_sc_cap_contacts, s_sc_within, s_sc_cap_range, s_sc_range,
-        s_sc_call, s_sc_ident, s_sc_alt, s_sc_dist, s_sc_rate, s_sc_cue,
+        s_sc_call, s_sc_ident, s_sc_alt, s_sc_dist, s_sc_rate,
         s_scope_contacts_ring, s_scope_contacts_arclabel, s_scope_rate_arclabel,
     };
     for (size_t i = 0; i < sizeof(corners) / sizeof(corners[0]); i++) {
-        show_obj(corners[i], scope);
+        /* Not in the list view, which has the list in their place. */
+        show_obj(corners[i], s_mode == MODE_SCOPE);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    show_obj(s_land.sc_cap_near, s_mode == MODE_SCOPE);
+    show_obj(s_land.list,        s_mode == ADSB_MODE_LIST);
+    show_obj(s_land.sky_side,    s_mode == MODE_SKY);
+    for (int i = 0; i < 3; i++) {
+        lv_obj_set_style_text_font(s_lbl_ring[i], scope ? &lv_font_montserrat_20
+                                                        : &lv_font_montserrat_22, 0);
+    }
+#endif
+    show_cues();
     apply_disc_colors();   /* ends in map_refresh(true): mode and colours in one render */
 }
 
@@ -1190,7 +1313,7 @@ static int       s_tag_area_n;
 static lv_area_t s_ring_lbl_area[3];
 static bool      s_ring_lbl_used[3];     /* slot placed this cycle */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * The four Scope corner text blocks, scored like placed tags so a contact label
  * does not land on the corner text. Filled at page create rather than being a
@@ -1216,13 +1339,16 @@ static bool boxes_hit(const lv_area_t *a, const lv_area_t *b)
 /** Keep a TAG_W x TAG_H block inside the disc, clear of both scrims. */
 static void clamp_tag(int *ax, int *ay)
 {
-    int idx = (s_mode == MODE_SCOPE) ? 1 : 0;
-    if (*ax < 6)                          *ax = 6;
-    if (*ax > screen_size() - TAG_W - 6)  *ax = screen_size() - TAG_W - 6;
-    if (*ay < s_geom.scrim_top[idx] + 4)  *ay = s_geom.scrim_top[idx] + 4;
-    if (*ay > screen_size() - s_geom.scrim_bot[idx] - s_geom.tag_h - 4) {
-        *ay = screen_size() - s_geom.scrim_bot[idx] - s_geom.tag_h - 4;
-    }
+    int idx = is_scope(s_mode) ? 1 : 0;
+    const lv_area_t *f = &s_geom.field;
+    int x_min = f->x1 + 6;
+    int x_max = f->x2 - TAG_W - 6;
+    int y_min = f->y1 + s_geom.scrim_top[idx] + 4;
+    int y_max = f->y2 - s_geom.scrim_bot[idx] - TAG_H - 4;
+    if (*ax < x_min) *ax = x_min;
+    if (*ax > x_max) *ax = x_max;
+    if (*ay < y_min) *ay = y_min;
+    if (*ay > y_max) *ay = y_max;
 }
 
 /** Innermost drawn ring, the "crowded middle" threshold for the leader length.
@@ -1276,7 +1402,7 @@ static int tag_score(const lv_area_t *box, int skip)
     for (int i = 0; i < s_tag_area_n; i++) {
         if (boxes_hit(box, &s_tag_area[i])) s += 4;
     }
-    if (s_mode == MODE_SCOPE) {
+    if (is_scope(s_mode)) {
         for (int i = 0; i < s_geom.no_go_n; i++) {
             if (boxes_hit(box, &s_geom.no_go[i])) s += 4;
         }
@@ -1284,8 +1410,11 @@ static int tag_score(const lv_area_t *box, int skip)
     for (int i = 0; i < 3; i++) {
         if (s_ring_lbl_used[i] && boxes_hit(box, &s_ring_lbl_area[i])) s += 3;
     }
-    int idx = (s_mode == MODE_SCOPE) ? 1 : 0;
-    if (box->y1 < s_geom.scrim_top[idx] || box->y2 > screen_size() - s_geom.scrim_bot[idx]) s += 2;
+    int idx = is_scope(s_mode) ? 1 : 0;
+    if (box->y1 < s_geom.field.y1 + s_geom.scrim_top[idx] ||
+        box->y2 > s_geom.field.y2 - s_geom.scrim_bot[idx]) {
+        s += 2;
+    }
     s += rim_penalty(box);
     return s;
 }
@@ -1451,7 +1580,7 @@ static void place_compass(void)
          * letter, so the asymmetry that clears the two round chord caps
          * survives a rotation. Both offsets are 24 on square, which is the
          * shipped CARD_R at every angle. */
-        int idx = (s_mode == MODE_SCOPE) ? 1 : 0;
+        int idx = is_scope(s_mode) ? 1 : 0;
         int off = (co < 0.0f ? -co : co) > 0.707f ? s_geom.card_off_v[idx]
                                                   : s_geom.card_off_h[idx];
         /* Round Scope: rim arclabels own all four diagonals, 15..75 degrees
@@ -1463,6 +1592,7 @@ static void place_compass(void)
             float as = si < 0.0f ? -si : si;
             if (as > 0.259f && as < 0.966f) off = s_geom.card_off_diag;
         }
+        if (i == 0) off += s_geom.card_north_extra;
         int cr = s_disc_r - off;
         int x = DISC_CX + (int)(cr * si);
         int y = DISC_CY - (int)(cr * co);
@@ -1474,8 +1604,10 @@ static void place_compass(void)
          * inward instead of vanishing under the strip text. The crosshair
          * endpoints above are set either way (review_impl_D3 M-1). */
         int ly = y - 16;
-        if (ly < s_geom.scrim_top[idx] + 2)                  ly = s_geom.scrim_top[idx] + 2;
-        if (ly > screen_size() - s_geom.scrim_bot[idx] - 34) ly = screen_size() - s_geom.scrim_bot[idx] - 34;
+        int ly_min = s_geom.field.y1 + s_geom.scrim_top[idx] + 2;
+        int ly_max = s_geom.field.y2 - s_geom.scrim_bot[idx] - 34;
+        if (ly < ly_min) ly = ly_min;
+        if (ly > ly_max) ly = ly_max;
         if (s_lbl_card[i]) {
             set_lbl(s_lbl_card[i], names[i]);
             lv_obj_set_pos(s_lbl_card[i], x - 12, ly);
@@ -1502,7 +1634,7 @@ static void place_ring_label(int slot, int r, const char *text)
         s_ring_lbl_used[slot] = false;
         return;
     }
-    if (s_geom.ring_lbl_west && s_mode == MODE_SCOPE) {
+    if (s_geom.ring_lbl_west && is_scope(s_mode)) {
         /* Round Scope: the numbers run along the W axis and follow it round
          * when the up azimuth rotates. Each label is centred on the W bearing
          * just inside its ring (the range label steps in past the W cardinal,
@@ -1708,6 +1840,11 @@ static void fill_lead_lines(const adsb_ac_t *a)
     char route[24];
     const char *id = ident_of(a);
 
+    if (ADSB_LANDSCAPE) {
+        set_lbl(s_lbl_gsub, id);         /* the figures are on the same card */
+        return;
+    }
+
     if (a->route[0]) {
         route_spaced(a->route, route, sizeof(route));
     } else if (a->route_pending) {
@@ -1747,7 +1884,8 @@ static void fill_lead_lines(const adsb_ac_t *a)
     set_lbl(s_lbl_gsub2, buf);
 }
 
-/** The nine-field detail card under the rows. Values only — the keys and every
+/** The nine-field detail card under the rows (ten fields beside the callsign on
+ *  landscape). Values only: the keys and every
  *  position are set once at create. */
 static void fill_card(const adsb_ac_t *a)
 {
@@ -1796,15 +1934,19 @@ static void fill_card(const adsb_ac_t *a)
         snprintf(v[i++], sizeof(v[0]), "%s  %03d", dist,
                  (int)(adsb_wrap360(a->bearing_deg) + 0.5f));
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    snprintf(v[i++], sizeof(v[0]), "%03d",
+             (int)((a->track_deg < 0.0f) ? 0.0f : a->track_deg + 0.5f));
+#endif
 
     for (int k = 0; k < CARD_FIELDS; k++) {
-        lv_label_set_text(s_card_val[k], v[k]);
+        set_lbl(s_card_val[k], v[k]);
     }
     /* Squawk is field 3: the only value that ever goes red. */
     lv_obj_set_style_text_color(s_card_val[3],
                                 lv_color_hex(a->emergency ? page_col(COL_EMERG) : s_col_ink), 0);
 
-    lv_label_set_text(s_card_title, call_of(a));
+    set_lbl(s_card_title, call_of(a));   /* NULL on landscape: shown once, large */
     show_obj(s_card_mil, (a->db_flags & 0x01) != 0);
     show_obj(s_card, true);
 }
@@ -1822,6 +1964,15 @@ static void fill_board(float range)
 
     const adsb_ac_t *lead = by_rank(0);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    show_obj(s_land.clear_box, lead == NULL);
+    show_obj(s_land.hdr_type,  lead != NULL);
+    show_obj(s_land.hdr_gs,    lead != NULL);
+    if (!lead) {
+        snprintf(buf, sizeof(buf), "Nothing within %d nm", (int)(range + 0.5f));
+        set_lbl(s_land.clear_sub, buf);
+    }
+#endif
     if (!lead) {
         set_lbl(s_lbl_gkk, "TRAFFIC");
         set_col(s_lbl_gkk, s_col_dim);
@@ -1867,7 +2018,18 @@ static void fill_board(float range)
         set_lbl(s_row_call[i], call_of(a));
         set_col(s_row_call[i], a->emergency ? page_col(COL_EMERG) : s_col_ink);
 
-        set_lbl(s_row_route[i], row_route_of(a));
+        if (ADSB_LANDSCAPE) {
+            /* The aircraft has a column of its own, so the route cell does not
+             * fall back to it. */
+            set_lbl(s_row_route[i], a->route[0] ? a->route : (a->route_pending ? "..." : "--"));
+        } else {
+            set_lbl(s_row_route[i], row_route_of(a));
+        }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        set_lbl(s_land.row_type[i], ident_of(a)[0] ? ident_of(a) : "--");
+        snprintf(buf, sizeof(buf), "%d kt", (int)(a->gs_kt + 0.5f));
+        set_lbl(s_land.row_gs[i], buf);
+#endif
 
         /* Zero padded: LVGL has no tabular figures, so a variable-width
          * altitude column jitters on every poll. */
@@ -1966,7 +2128,8 @@ static void fill_scope_corners(int within, int tracked, float range, page_conn_t
     int rate = (int)(s_snap->msg_rate + 0.5f);
     if (rate < 0)     rate = 0;
     if (rate > 99999) rate = 99999;
-    snprintf(buf, sizeof(buf), "%5d msg/s", rate);
+    /* Padded where the label is right aligned; landscape starts it at the left. */
+    snprintf(buf, sizeof(buf), ADSB_LANDSCAPE ? "%d msg/s" : "%5d msg/s", rate);
     set_lbl(s_sc_rate, buf);
 #if LV_USE_ARCLABEL
     if (s_scope_rate_arclabel) {
@@ -1994,6 +2157,9 @@ static void fill_scope_corners(int within, int tracked, float range, page_conn_t
     for (size_t i = 0; i < sizeof(bl) / sizeof(bl[0]); i++) {
         show_obj(bl[i], nearest != NULL);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    show_obj(s_land.sc_cap_near, nearest != NULL);
+#endif
     if (!nearest) return;
 
     set_lbl(s_sc_call, call_of(nearest));
@@ -2030,6 +2196,90 @@ static void fill_scope_corners(int within, int tracked, float range, page_conn_t
         set_lbl(s_sc_alt, line);
     }
 }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/** List view: status line, nearest card (rank 0) and rows (ranks 1 to 6). */
+static void fill_list(int within, int tracked, float range)
+{
+    char buf[48];
+
+    snprintf(buf, sizeof(buf), "%d / %d contacts", within, tracked);
+    set_lbl(s_land.list_status, buf);
+    snprintf(buf, sizeof(buf), "%d msg/s", (int)(s_snap->msg_rate + 0.5f));
+    set_lbl(s_land.list_rate, buf);
+
+    const adsb_ac_t *lead = by_rank(0);
+    show_obj(s_land.list_lead,  lead != NULL);
+    show_obj(s_land.list_empty, lead == NULL);
+    if (lead) {
+        uint32_t accent = page_col(lead->emergency ? COL_EMERG : COL_THREAT);
+        set_lbl(s_land.list_eyebrow, lead->emergency ? "EMERGENCY" : "NEAREST");
+        set_col(s_land.list_eyebrow, accent);
+        lv_obj_set_style_border_color(s_land.list_lead, lv_color_hex(accent), 0);
+        show_obj(s_land.list_mil, (lead->db_flags & 0x01) != 0);
+        set_lbl(s_land.list_call, call_of(lead));
+        set_col(s_land.list_call, lead->emergency ? accent : s_col_ink);
+        set_lbl(s_land.list_desc, ident_of(lead));
+
+        snprintf(buf, sizeof(buf), "%03d%c", alt_hundreds(lead), vrate_char(lead->vrate_fpm));
+        set_lbl(s_land.list_alt, buf);
+        set_col(s_land.list_alt, page_col(alt_color(lead)));
+        snprintf(buf, sizeof(buf), "%d kt", (int)(lead->gs_kt + 0.5f));
+        set_lbl(s_land.list_gs, buf);
+        snprintf(buf, sizeof(buf), "%03d\xc2\xb0",
+                 (int)((lead->track_deg < 0.0f) ? 0.0f : lead->track_deg + 0.5f));
+        set_lbl(s_land.list_trk, buf);
+        fmt_dist(buf, sizeof(buf), lead->dist_nm);
+        set_lbl(s_land.list_dist, buf);
+        lv_obj_set_style_opa(s_land.list_lead,
+                             (lead->seen_pos_s > STALE_DIM_S) ? LV_OPA_40 : LV_OPA_COVER, 0);
+    } else {
+        snprintf(buf, sizeof(buf), "Nothing within %d nm", (int)(range + 0.5f));
+        set_lbl(s_land.list_empty, buf);
+    }
+
+    for (int i = 0; i < ADSB_LIST_ROWS; i++) {
+        const adsb_ac_t *a = by_rank(i + 1);
+        show_obj(s_land.list_row[i], a != NULL);
+        if (!a) continue;
+        set_lbl(s_land.list_row_call[i], call_of(a));
+        set_col(s_land.list_row_call[i], a->emergency ? page_col(COL_EMERG) : s_col_ink);
+        snprintf(buf, sizeof(buf), "%03d%c", alt_hundreds(a), vrate_char(a->vrate_fpm));
+        set_lbl(s_land.list_row_alt[i], buf);
+        set_col(s_land.list_row_alt[i], page_col(alt_color(a)));
+        set_lbl(s_land.list_row_sub[i], row_route_of(a));
+        fmt_dist(buf, sizeof(buf), a->dist_nm);
+        set_lbl(s_land.list_row_dist[i], buf);
+        lv_obj_set_style_opa(s_land.list_row[i],
+                             (a->seen_pos_s > STALE_DIM_S) ? LV_OPA_40 : LV_OPA_COVER, 0);
+    }
+}
+
+/** One 96 px count of the Sky Dome panel and the x of the words after it. */
+static void land_sky_count(lv_obj_t *count, lv_obj_t *words, int n)
+{
+    char buf[16];
+    lv_point_t sz;
+    snprintf(buf, sizeof(buf), "%d", n);
+    set_lbl(count, buf);
+    lv_text_get_size(&sz, buf, lv_obj_get_style_text_font(count, LV_PART_MAIN), 0, 0,
+                     LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    int x = ADSB_LAND_SKY_X + sz.x + ADSB_LAND_SKY_GAP;
+    lv_obj_set_x(words, (x > ADSB_LAND_SKY_CAP_X) ? x : ADSB_LAND_SKY_CAP_X);
+}
+
+/** Sky Dome side panel. @p mount is empty when no telescope reports a position. */
+static void fill_sky_side(int above, int tracked, float gate, const char *mount)
+{
+    char buf[24];
+    land_sky_count(s_land.sky_above, s_land.sky_gate, above);
+    land_sky_count(s_land.sky_tracked, s_land.sky_tracked_cap, tracked);
+    snprintf(buf, sizeof(buf), "above %d\xc2\xb0", (int)gate);
+    set_lbl(s_land.sky_gate, buf);
+    set_lbl(s_land.sky_mount, mount);
+    show_obj(s_land.sky_cap_mount, mount[0] != '\0');
+}
+#endif
 
 /** Silhouette class from the readsb emitter category: A7 rotorcraft, A1/A2
  *  light/small fixed wing, everything else (including "" and the B and C
@@ -2123,6 +2373,11 @@ static void recompute(void)
         buf[0] = '\0';
     }
     set_lbl(s_lbl_mount, buf);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (s_mode == MODE_SKY && s_have) {
+        fill_sky_side(s_snap->count_above_gate, s_snap->count_total, gate, buf);
+    }
+#endif
 
     /* Connection tiers, shared with every other data page. */
     page_conn_t st = s_have
@@ -2146,6 +2401,9 @@ static void recompute(void)
     show_obj(s_backdrop, false);
     lv_obj_set_style_opa(s_content, (st == PAGE_CONN_STALE) ? LV_OPA_60 : LV_OPA_COVER, 0);
 
+    s_stale = (st == PAGE_CONN_STALE);
+    show_cues();
+
     int above   = s_snap->count_above_gate;
     int tracked = s_snap->count_total;
 
@@ -2165,18 +2423,15 @@ static void recompute(void)
      * range like the Scope; only Sky still talks about elevation. */
     if (s_mode == MODE_SKY) {
         if (s_geom.short_caps) {
-            /* Round chord width: no elevation gate, no STALE suffix. The
-             * content layer already dims on STALE (review_impl_D3 I-1). */
+            /* Round chord width: no elevation gate (review_impl_D3 I-1). */
             snprintf(buf, sizeof(buf), "%d / %d seen", above, tracked);
         } else {
-            snprintf(buf, sizeof(buf), "%d above %d\xc2\xb0 / %d tracked   %s",
-                     above, (int)gate, tracked,
-                     (st == PAGE_CONN_STALE) ? "Reconnecting..." : "");
+            snprintf(buf, sizeof(buf), "%d above %d\xc2\xb0 / %d tracked",
+                     above, (int)gate, tracked);
         }
     } else {
-        snprintf(buf, sizeof(buf), "%d within %d nm / %d tracked   %s",
-                 within, (int)(range + 0.5f), tracked,
-                 (st == PAGE_CONN_STALE) ? "Reconnecting..." : "");
+        snprintf(buf, sizeof(buf), "%d within %d nm / %d tracked",
+                 within, (int)(range + 0.5f), tracked);
     }
     set_lbl(s_lbl_strip, buf);
 
@@ -2204,10 +2459,15 @@ static void recompute(void)
      * distance picture with no telescope input. */
     if (s_mode == MODE_SKY) place_fov(pt, np, gate);
     else                    s_fov_n = 0;
-    s_show_rx = (s_mode == MODE_SCOPE);
+    s_show_rx = is_scope(s_mode);
     if (s_mode == MODE_SCOPE) {
         fill_scope_corners(within, tracked, range, st);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (s_mode == ADSB_MODE_LIST) {
+        fill_list(within, tracked, range);
+    }
+#endif
 
     s_mark_n     = 0;
     s_lead_n     = 0;
@@ -2244,7 +2504,8 @@ static void recompute(void)
         }
         int x = (int)(fx + 0.5f);
         int y = (int)(fy + 0.5f);
-        if (x < 4 || x > screen_size() - 4 || y < 4 || y > screen_size() - 4) {
+        if (x < s_geom.field.x1 + 4 || x > s_geom.field.x2 - 4 ||
+            y < s_geom.field.y1 + 4 || y > s_geom.field.y2 - 4) {
             continue;
         }
 
@@ -2261,7 +2522,7 @@ static void recompute(void)
         /* Where it came from, in the glyph's own colour. */
         build_trail(i, m->color, gate, range);
 
-        if (s_mode == MODE_SCOPE) {
+        if (is_scope(s_mode)) {
             /* Nose along (track - up), for both icon styles. */
             float hdg = (a->track_deg < 0.0f) ? 0.0f : a->track_deg;
             float t = (hdg - s_up_deg) * ADSB_DEG2RAD;
@@ -2295,7 +2556,7 @@ static void recompute(void)
         }
         s_mark_n++;
 
-        if (s_mode == MODE_SCOPE) {
+        if (is_scope(s_mode)) {
             /* Every drawn contact is a label candidate; the count cap is
              * applied nearest-first (rank) by place_scope_labels(). Line 2 is
              * FL / climb cue / ground speed: "%3d %c %3d". Written straight
@@ -2334,7 +2595,7 @@ static void recompute(void)
         }
     }
 
-    if (s_mode == MODE_SCOPE) {
+    if (is_scope(s_mode)) {
         /* 0 = none, 64 (ADSB_MAX_AC) = all drawn, else the first N by rank. */
         int lmax = cfg->flights_label_max;
         if (lmax > ADSB_MAX_AC) lmax = ADSB_MAX_AC;
@@ -2371,7 +2632,7 @@ void nina_adsb_config_changed(void)
 {
     if (!s_root) return;
     const app_config_t *cfg = app_config_get();
-    s_mode   = (cfg->flights_mode > MODE_BOARD) ? MODE_SKY : cfg->flights_mode;
+    s_mode   = mode_for_family(cfg->flights_mode);
     s_up_deg = adsb_wrap360((float)cfg->flights_up_azimuth);
     /* apply_mode() re-renders the map with the new up azimuth; a range change
      * makes the poller refetch and the next nina_adsb_update() picks the new
@@ -2391,7 +2652,7 @@ uint8_t nina_adsb_get_mode(void)
  *  Scope is phosphor green. Called from apply_colors() and apply_mode(). */
 static void apply_disc_colors(void)
 {
-    bool scope = (s_mode == MODE_SCOPE);
+    bool scope = is_scope(s_mode);
     s_col_line    = page_col(scope ? COL_SCOPE_GREEN   : COL_RING_OUT);
     s_col_ring_in = page_col(scope ? COL_SCOPE_RING_IN : COL_RING_IN);
     uint32_t card = scope ? page_col(COL_SCOPE_GREEN) : s_col_ink;
@@ -2405,6 +2666,71 @@ static void apply_disc_colors(void)
     map_refresh(true);   /* Red Night / colour-brightness remap is baked into
                            * the rendered buffer, not applied at draw time */
 }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+static void set_panel_col(lv_obj_t *o, uint32_t bg, uint32_t border)
+{
+    if (!o) return;
+    lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
+    lv_obj_set_style_border_color(o, lv_color_hex(border), 0);
+}
+
+/** Landscape part of apply_colors(), after the shared part. Colours that follow
+ *  the data (altitudes, eyebrows, emergencies) belong to the fill functions. */
+static void apply_land_colors(void)
+{
+    uint32_t bg     = page_col(current_theme ? current_theme->bento_bg : COL_ROW_BG);
+    uint32_t border = page_col(current_theme ? current_theme->bento_border : COL_ROW_BRD);
+    uint32_t muted  = page_col(COL_MUTED);
+    uint32_t dim    = page_col(COL_MUTED_DIM);
+    uint32_t green  = page_col(COL_SCOPE_GREEN);
+    uint32_t cap    = page_col(COL_RING_LBL);
+
+    set_col(s_land.sc_cap_near, page_col(COL_SCOPE_CAP));
+
+    set_col(s_land.list_status, green);
+    set_col(s_land.list_rate,   green);
+    set_col(s_land.list_cue,    green);
+    set_col(s_land.list_empty,  muted);
+    lv_obj_t *chips[] = { s_land.list_mil, s_card_mil };
+    for (size_t i = 0; i < sizeof(chips) / sizeof(chips[0]); i++) {
+        set_panel_col(chips[i], page_col(COL_THREAT), page_col(COL_THREAT));
+        set_col(chips[i], col_bg());
+    }
+    set_col(s_land.list_desc, muted);
+    set_col(s_land.list_gs,   s_col_ink);
+    set_col(s_land.list_trk,  s_col_ink);
+    set_col(s_land.list_dist, s_col_ink);
+    for (int i = 0; i < ADSB_LIST_ROWS; i++) {
+        set_panel_col(s_land.list_row[i], bg, border);
+        set_col(s_land.list_row_sub[i],  muted);
+        set_col(s_land.list_row_dist[i], muted);
+    }
+
+    set_col(s_land.sky_title,       s_col_ink);
+    set_col(s_land.sky_above,       s_col_ink);
+    set_col(s_land.sky_tracked,     s_col_ink);
+    set_col(s_land.sky_mount,       s_col_ink);
+    set_col(s_land.sky_gate,        cap);
+    set_col(s_land.sky_tracked_cap, cap);
+    set_col(s_land.sky_cap_mount,   cap);
+
+    set_col(s_lbl_strip, dim);
+    set_col(s_lbl_gsub,  muted);
+    set_panel_col(s_card, bg, border);
+    set_col(s_land.hdr_type, dim);
+    set_col(s_land.hdr_gs,   dim);
+    for (int i = 0; i < ADSB_BOARD_ROWS; i++) {
+        set_panel_col(s_row_panel[i], bg, border);
+        set_col(s_land.row_type[i], muted);
+        set_col(s_land.row_gs[i],   muted);
+    }
+    set_panel_col(s_land.clear_box, bg, border);
+    set_col(s_land.clear_kk,   dim);
+    set_col(s_land.clear_word, s_col_ink);
+    set_col(s_land.clear_sub,  muted);
+}
+#endif
 
 static void apply_colors(void)
 {
@@ -2437,6 +2763,8 @@ static void apply_colors(void)
     set_col(s_lbl_title, s_col_ink);
     set_col(s_lbl_mount, s_col_dim);
     set_col(s_lbl_strip, s_col_dim);
+    set_col(s_sky_cue,   s_col_dim);
+    set_col(s_board_cue, s_col_dim);
     set_col(s_lbl_glance, s_col_ink);
     set_col(s_lbl_gsub,   page_col(COL_SUB));
     set_col(s_lbl_gsub2,  page_col(COL_MUTED));
@@ -2502,6 +2830,10 @@ static void apply_colors(void)
         }
     }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    apply_land_colors();
+#endif
+
     nina_empty_state_apply_theme(s_empty, current_theme, cfg_brightness());
 }
 
@@ -2514,7 +2846,7 @@ static void adsb_apply_theme(void)
 
 /* ── Create ───────────────────────────────────────────────────────────── */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /** Translucent scrim strip over the disc (header / status). */
 static lv_obj_t *mk_scrim(lv_obj_t *parent, int y, int h)
 {
@@ -2554,7 +2886,7 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
 
     s_root = lv_obj_create(parent);
     lv_obj_remove_style_all(s_root);
-    lv_obj_set_size(s_root, screen_size(), screen_size());
+    lv_obj_set_size(s_root, screen_w(), screen_h());
     /* Full bleed, so the disc really reaches the edge. Centring rather than
      * negating a literal pad: on square a 720 root centred in main_cont's 688
      * content box lands at (-16,-16), exactly what
@@ -2573,16 +2905,15 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
      * root; exists purely so the STALE tier can dim everything at once. */
     s_content = lv_obj_create(s_root);
     lv_obj_remove_style_all(s_content);
-    lv_obj_set_size(s_content, screen_size(), screen_size());
+    lv_obj_set_size(s_content, screen_w(), screen_h());
     lv_obj_set_pos(s_content, 0, 0);
     lv_obj_clear_flag(s_content, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     /* Radar Scope basemap: the FIRST child of s_content, so it sits under
      * everything else either family builds below (draw host, Board rows, tag
-     * boxes). Hidden until map_refresh() has a frame to show. */
+     * boxes). Hidden until map_refresh() has a frame to show, which also places
+     * and sizes it on the disc. */
     s_map_img = lv_image_create(s_content);
-    lv_obj_set_pos(s_map_img, 0, 0);
-    lv_obj_set_size(s_map_img, screen_size(), screen_size());
     lv_obj_clear_flag(s_map_img, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     show_obj(s_map_img, false);
 
@@ -2597,6 +2928,7 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
             .sc_within = &s_sc_within, .sc_call = &s_sc_call,
             .sc_alt = &s_sc_alt, .sc_dist = &s_sc_dist,
             .sc_rate = &s_sc_rate, .sc_cue = &s_sc_cue,
+            .sky_cue = &s_sky_cue, .board_cue = &s_board_cue,
             .sc_contacts_ring = &s_scope_contacts_ring,
             .sc_contacts_arclabel = &s_scope_contacts_arclabel,
             .sc_rate_arclabel = &s_scope_rate_arclabel,
@@ -2607,11 +2939,58 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
         };
         adsb_round_build(s_root, s_content, &slots, &s_geom);
     }
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    {
+        const adsb_slots_t slots = {
+            .disc = &s_disc,
+            .lbl_card = s_lbl_card, .lbl_ring = s_lbl_ring,
+            .tag_box = s_tag_box, .tag_l1 = s_tag_l1, .tag_l2 = s_tag_l2,
+            .hdr = &s_hdr, .lbl_title = &s_lbl_title, .lbl_strip = &s_lbl_strip,
+            .sc_within = &s_sc_within, .sc_call = &s_sc_call,
+            .sc_alt = &s_sc_alt, .sc_dist = &s_sc_dist,
+            .sc_rate = &s_sc_rate, .sc_cue = &s_sc_cue,
+            .sky_cue = &s_sky_cue, .board_cue = &s_board_cue,
+            .sc_cap_contacts = &s_sc_cap_contacts, .sc_cap_range = &s_sc_cap_range,
+            .sc_range = &s_sc_range, .sc_ident = &s_sc_ident,
+            .sc_cap_near = &s_land.sc_cap_near,
+            .list = &s_land.list, .list_status = &s_land.list_status,
+            .list_rate = &s_land.list_rate, .list_cue = &s_land.list_cue,
+            .list_empty = &s_land.list_empty, .list_lead = &s_land.list_lead,
+            .list_eyebrow = &s_land.list_eyebrow, .list_mil = &s_land.list_mil,
+            .list_call = &s_land.list_call, .list_desc = &s_land.list_desc,
+            .list_alt = &s_land.list_alt, .list_gs = &s_land.list_gs,
+            .list_trk = &s_land.list_trk, .list_dist = &s_land.list_dist,
+            .list_row = s_land.list_row, .list_row_call = s_land.list_row_call,
+            .list_row_alt = s_land.list_row_alt, .list_row_sub = s_land.list_row_sub,
+            .list_row_dist = s_land.list_row_dist,
+            .sky_side = &s_land.sky_side, .sky_title = &s_land.sky_title,
+            .sky_above = &s_land.sky_above, .sky_gate = &s_land.sky_gate,
+            .sky_tracked = &s_land.sky_tracked, .sky_tracked_cap = &s_land.sky_tracked_cap,
+            .sky_cap_mount = &s_land.sky_cap_mount, .sky_mount = &s_land.sky_mount,
+            .board = &s_board, .lbl_glance = &s_lbl_glance, .lbl_gsub = &s_lbl_gsub,
+            .lbl_gkk = &s_lbl_gkk, .hdr_col = s_hdr_col,
+            .hdr_type = &s_land.hdr_type, .hdr_gs = &s_land.hdr_gs,
+            .row_panel = s_row_panel, .row_call = s_row_call,
+            .row_route = s_row_route, .row_type = s_land.row_type,
+            .row_alt = s_row_alt, .row_gs = s_land.row_gs,
+            .row_hdg = s_row_hdg, .row_dist = s_row_dist,
+            .card = &s_card, .card_mil = &s_card_mil,
+            .card_key = s_card_key, .card_val = s_card_val,
+            .clear_box = &s_land.clear_box, .clear_kk = &s_land.clear_kk,
+            .clear_word = &s_land.clear_word, .clear_sub = &s_land.clear_sub,
+        };
+        adsb_landscape_build(s_root, s_content, &slots, &s_geom);
+    }
 #else
     /* Square geometry, exactly the values the construction below hard-codes.
-     * Assigned BEFORE the widgets because TAG_H now reads s_geom.tag_h and the
-     * tag boxes are sized with it. */
+     * Assigned BEFORE the widgets because the tag boxes are sized with it. */
     s_geom = (adsb_geom_t){
+        .disc_cx     = screen_center(),
+        .disc_cy     = screen_center(),
+        .disc_edge_r = screen_center() - 4,
+        .tag_w       = 184,
+        .field       = { 0, 0, screen_size(), screen_size() },
+        .drag_in_disc_only = false,
         .card_off_v = { 24, 24 },
         .card_off_h = { 24, 24 },
         .card_off_diag = 24,
@@ -2631,7 +3010,7 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
     /* Draw host: full screen, transparent, one DRAW_MAIN_END callback. */
     s_disc = lv_obj_create(s_content);
     lv_obj_remove_style_all(s_disc);
-    lv_obj_set_size(s_disc, screen_size(), screen_size());
+    lv_obj_set_size(s_disc, screen_w(), screen_h());
     lv_obj_set_pos(s_disc, 0, 0);
     lv_obj_clear_flag(s_disc, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
@@ -2647,7 +3026,7 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
     for (int i = 0; i < ADSB_TAG_COUNT; i++) {
         s_tag_box[i] = lv_obj_create(s_content);
         lv_obj_remove_style_all(s_tag_box[i]);
-        lv_obj_set_size(s_tag_box[i], TAG_W, TAG_H);
+        lv_obj_set_size(s_tag_box[i], s_geom.tag_w, s_geom.tag_h);
         lv_obj_set_style_bg_opa(s_tag_box[i], LV_OPA_80, 0);
         lv_obj_set_style_border_width(s_tag_box[i], 1, 0);
         lv_obj_set_style_border_opa(s_tag_box[i], LV_OPA_60, 0);
@@ -2696,7 +3075,7 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
     /* Board: lead block, five ranked rows, lead detail card. */
     s_board = lv_obj_create(s_content);
     lv_obj_remove_style_all(s_board);
-    lv_obj_set_size(s_board, screen_size(), screen_size());
+    lv_obj_set_size(s_board, screen_w(), screen_h());
     lv_obj_set_pos(s_board, 0, 0);
     lv_obj_clear_flag(s_board, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
@@ -2809,7 +3188,19 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
     s_sc_cue = mk_num(s_root, &lv_font_montserrat_22, COL_SCOPE_GREEN,
                       screen_size() - CORNER_PAD - CORNER_W_R, 646, CORNER_W_R);
     lv_obj_clear_flag(s_sc_cue, LV_OBJ_FLAG_CLICKABLE);
+    /* Sky Dome and Board share one: the right end of the bottom strip. */
+    s_sky_cue = mk_label(s_root, &lv_font_montserrat_26, 0x808080, "Reconnecting...");
+    lv_obj_align(s_sky_cue, LV_ALIGN_BOTTOM_RIGHT, -20,
+                 -(STRIP_H - (int)lv_font_get_line_height(&lv_font_montserrat_26)) / 2);
+    s_board_cue = s_sky_cue;
 #endif
+
+    /* One tag block per disc view; the Scope shares the Sky's unless the builder
+     * gave it its own. */
+    s_tag[0] = (adsb_tag_t){ .w = s_geom.tag_w, .h = s_geom.tag_h,
+                             .font1 = s_geom.tag_font1, .font2 = s_geom.tag_font2,
+                             .l1_y = s_geom.tag_l1_y, .l2_y = s_geom.tag_l2_y };
+    s_tag[1] = s_geom.scope_tag.w ? s_geom.scope_tag : s_tag[0];
 
     /* Text overlay layer, built LAST (after both family builders), so every
      * text-bearing object created above can be reparented into ONE container.
@@ -2822,9 +3213,10 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
      * s_content, s_root and this layer are all full-panel at (0,0), so every
      * position/align coordinate written above against s_content stays valid
      * after the reparent. */
+    s_text_hidden = false;
     s_text_layer = lv_obj_create(s_content);
     lv_obj_remove_style_all(s_text_layer);
-    lv_obj_set_size(s_text_layer, screen_size(), screen_size());
+    lv_obj_set_size(s_text_layer, screen_w(), screen_h());
     lv_obj_set_pos(s_text_layer, 0, 0);
     lv_obj_set_style_bg_opa(s_text_layer, LV_OPA_TRANSP, 0);
     lv_obj_clear_flag(s_text_layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE |
@@ -2841,7 +3233,12 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
         lv_obj_t *text_objs[] = {
             s_hdr, s_strip,
             s_sc_cap_contacts, s_sc_within, s_sc_cap_range, s_sc_range,
-            s_sc_call, s_sc_ident, s_sc_alt, s_sc_dist, s_sc_rate, s_sc_cue,
+            s_sc_call, s_sc_ident, s_sc_alt, s_sc_dist, s_sc_rate,
+            /* The reconnect cues stay on s_root, so they never dim. Their own
+             * HIDDEN flag follows s_text_hidden instead. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            s_land.sc_cap_near, s_land.list, s_land.sky_side,
+#endif
             s_scope_contacts_arclabel, s_scope_rate_arclabel,
         };
         for (size_t i = 0; i < sizeof(text_objs) / sizeof(text_objs[0]); i++) {
@@ -2863,7 +3260,7 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
      * inline by contract; full-coverage consumers supply the ground). */
     s_backdrop = lv_obj_create(s_root);
     lv_obj_remove_style_all(s_backdrop);
-    lv_obj_set_size(s_backdrop, screen_size(), screen_size());
+    lv_obj_set_size(s_backdrop, screen_w(), screen_h());
     lv_obj_set_pos(s_backdrop, 0, 0);
     lv_obj_set_style_bg_opa(s_backdrop, LV_OPA_COVER, 0);
     lv_obj_clear_flag(s_backdrop, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
@@ -2877,7 +3274,7 @@ static lv_obj_t *adsb_page_create(lv_obj_t *parent)
     lv_obj_add_event_cb(s_root, released_cb, LV_EVENT_RELEASED, NULL);
 
     const app_config_t *cfg = app_config_get();
-    s_mode   = (cfg->flights_mode > MODE_BOARD) ? MODE_SKY : cfg->flights_mode;
+    s_mode   = mode_for_family(cfg->flights_mode);
     s_up_deg = adsb_wrap360((float)cfg->flights_up_azimuth);
 
     apply_colors();

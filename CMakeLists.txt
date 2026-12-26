@@ -21,10 +21,16 @@ if(("${SDKCONFIG_DEFAULTS}" MATCHES "sdkconfig\\.defaults\\.round") OR
    ("$ENV{SDKCONFIG_DEFAULTS}" MATCHES "sdkconfig\\.defaults\\.round"))
     set(NINA_FAMILY "round")
 endif()
+if(("${SDKCONFIG_DEFAULTS}" MATCHES "sdkconfig\\.defaults\\.landscape") OR
+   ("$ENV{SDKCONFIG_DEFAULTS}" MATCHES "sdkconfig\\.defaults\\.landscape"))
+    set(NINA_FAMILY "landscape")
+endif()
 message(STATUS "NINA shape family: ${NINA_FAMILY}")
 
 if(NINA_FAMILY STREQUAL "round")
     project(nina-display-round)
+elseif(NINA_FAMILY STREQUAL "landscape")
+    project(nina-display-landscape)
 else()
     project(nina-display)
 endif()

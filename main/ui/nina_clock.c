@@ -45,26 +45,16 @@
 #include "esp_log.h"
 static const char *TAG = "clock_ui";
 
-/* The Classic, Console 92, Blueprint and Transit / Night Network palettes,
- * FORECAST_BARS, MET_CSTATIONS and the Console bar range live in
- * ui/nina_clock_internal.h: the round builders need them too. BS_* and EV_*
- * stay here because no round builder uses them. */
+/* The face palettes, FORECAST_BARS, MET_CSTATIONS and the Console bar range
+ * live in ui/nina_clock_internal.h: the round and landscape builders need
+ * them too. */
 
-/* ── Broadside palette (mock typ-b1) ─────────────────────────────────── */
-
-#define BS_BG           0x101013
-#define BS_BONE         0xE8E4DA
-#define BS_HAIR         0x767269
-#define BS_DIM          0x3D3C40
-#define BS_SIG          0xFF5C33
-
-/* ── Evensong palette (mock typ-b2) ──────────────────────────────────── */
-
-#define EV_BG           0x0D0C0A
-#define EV_PARCH        0xECE4D4
-#define EV_BRASS        0xD8A648
-#define EV_MUTE         0x7D766A
-#define EV_DIM          0x46423A
+/* Constant 0 or 1, so a condition on it drops out of the other builds */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define CLK_LANDSCAPE   1
+#else
+#define CLK_LANDSCAPE   0
+#endif
 
 #define CLOCK_PADDING   40
 #define BAR_WIDTH       22
@@ -74,32 +64,37 @@ static const char *TAG = "clock_ui";
 
 /* ── Font declarations (generated .c files in main/ui/) ──────────────── */
 
-extern const lv_font_t lv_font_playfair_228;
-extern const lv_font_t lv_font_playfair_90;
 extern const lv_font_t lv_font_overpass_27;
 extern const lv_font_t lv_font_overpass_16;
+#if CONFIG_NINA_FAMILY_SQUARE
+extern const lv_font_t lv_font_playfair_228;
+extern const lv_font_t lv_font_playfair_90;
+LV_FONT_DECLARE(lv_font_saira_black_300)   /* Broadside time, square */
+LV_FONT_DECLARE(lv_font_saira_thin_240)
+LV_FONT_DECLARE(lv_font_stencil_190)       /* digits + colon */
+LV_FONT_DECLARE(lv_font_hanken_black_96)   /* digits + colon */
+LV_FONT_DECLARE(lv_font_hanken_bold_44)    /* digits, minus, degree */
+LV_FONT_DECLARE(lv_font_hanken_black_40)   /* space + A-Z */
+#endif
 #if CONFIG_NINA_FAMILY_ROUND
 LV_FONT_DECLARE(lv_font_saira_black_230)   /* Broadside time, round column */
-#else
-LV_FONT_DECLARE(lv_font_saira_black_300)   /* Broadside time, square */
 #endif
+/* Not declared on landscape, so that a reference which would link one of these
+ * faces into the landscape image is a compile error. */
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 LV_FONT_DECLARE(lv_font_saira_black_110)
 LV_FONT_DECLARE(lv_font_saira_black_66)
-LV_FONT_DECLARE(lv_font_saira_thin_240)
 LV_FONT_DECLARE(lv_font_saira_thin_84)
 LV_FONT_DECLARE(lv_font_saira_light_46)
 LV_FONT_DECLARE(lv_font_bodoni_black_150)
 LV_FONT_DECLARE(lv_font_bodoni_ital_90)
 LV_FONT_DECLARE(lv_font_bodoni_ital_44)
-LV_FONT_DECLARE(lv_font_stencil_190)       /* digits + colon */
-LV_FONT_DECLARE(lv_font_hanken_black_96)   /* digits + colon */
-LV_FONT_DECLARE(lv_font_hanken_bold_44)    /* digits, minus, degree */
-LV_FONT_DECLARE(lv_font_hanken_black_40)   /* space + A-Z */
+#endif
 
 /* ── Widget pointers ─────────────────────────────────────────────────── *
  * The handles ui/nina_clock_internal.h declares have external linkage so the
- * round builders in ui/nina_clock_round.c can write them; the rest stay
- * file static. */
+ * builders in ui/nina_clock_round.c and ui/nina_clock_landscape.c can write
+ * them; the rest stay file static. */
 
 lv_obj_t *clock_root = NULL;
 
@@ -113,8 +108,8 @@ static bool s_page_visible = false;
 /* Header — date stack */
 lv_obj_t *lbl_day  = NULL;          /* Classic + Broadside */
 lv_obj_t *lbl_date = NULL;          /* all layouts (per-layout format) */
-static lv_obj_t *lbl_year = NULL;   /* Classic + Broadside */
-static lv_obj_t *lbl_mday = NULL;   /* Broadside only (day-of-month) */
+lv_obj_t *lbl_year = NULL;   /* Classic + Broadside */
+lv_obj_t *lbl_mday = NULL;   /* Broadside only (day-of-month) */
 
 /* Weather */
 lv_obj_t *lbl_temp = NULL;
@@ -139,21 +134,21 @@ lv_obj_t *forecast_lbls[FORECAST_BARS];
 lv_obj_t *forecast_temp_lbls[FORECAST_BARS];
 
 /* Console 92-only widgets */
-static lv_obj_t *console_corners[4];         /* 2px corner brackets */
+lv_obj_t *console_corners[4];         /* 2px corner brackets */
 lv_obj_t *console_atmo = NULL;               /* ATMOSPHERICS knockout label */
 lv_obj_t *console_caps[4];                   /* readout cell captions */
 lv_obj_t *console_rulers[4];                 /* readout tick rulers */
-static lv_obj_t *console_fc_cap = NULL;      /* forecast caption, left */
-static lv_obj_t *console_range = NULL;       /* forecast range, right */
+lv_obj_t *console_fc_cap = NULL;      /* forecast caption, left */
+lv_obj_t *console_range = NULL;       /* forecast range, right */
 lv_obj_t *lbl_cond_big = NULL;               /* SKY cell big value */
 
 /* Evensong-only widgets */
-static lv_obj_t *ev_itis = NULL;             /* "IT IS" */
-static lv_obj_t *ev_w1 = NULL;               /* hour word */
-static lv_obj_t *ev_w2 = NULL;               /* minute words */
-static lv_obj_t *ev_w3 = NULL;               /* part-of-day words */
-static lv_obj_t *ev_keys[6];                 /* timetable keys */
-static lv_obj_t *ev_leaders[6];              /* timetable dot leaders */
+lv_obj_t *ev_itis = NULL;             /* "IT IS" */
+lv_obj_t *ev_w1 = NULL;               /* hour word */
+lv_obj_t *ev_w2 = NULL;               /* minute words */
+lv_obj_t *ev_w3 = NULL;               /* part-of-day words */
+lv_obj_t *ev_keys[6];                 /* timetable keys */
+lv_obj_t *ev_leaders[6];              /* timetable dot leaders */
 
 /* Generic recolor collectors for the Blueprint / Transit / Network
  * layouts (chrome that apply_theme repaints without a name each). */
@@ -171,34 +166,34 @@ static lv_obj_t *x_ter_bg[X_TER_BG_MAX];    static int x_ter_bg_cnt = 0;
 /* Blueprint-only widgets */
 lv_obj_t *blu_frame_o = NULL;                /* outer frame (line border) */
 lv_obj_t *blu_frame_i = NULL;                /* inner frame (dim border) */
-static lv_obj_t *blu_plot = NULL;            /* chart plot (baseline border) */
+lv_obj_t *blu_plot = NULL;            /* chart plot (baseline border) */
 lv_obj_t *blu_dimlbl = NULL;                 /* "LOCAL TIME 1:38 AM" */
-static lv_obj_t *blu_max_lbl = NULL;         /* MAX callout, moves with peak */
-static lv_obj_t *blu_peak_tick = NULL;       /* dimension tick over peak bar */
+lv_obj_t *blu_max_lbl = NULL;         /* MAX callout, moves with peak */
+lv_obj_t *blu_peak_tick = NULL;       /* dimension tick over peak bar */
 lv_obj_t *blu_arrow[2];                      /* dimension-line arrowheads */
 
 /* Transit / Network shared widgets */
 lv_obj_t *met_name = NULL;                   /* live weekday header */
 lv_obj_t *met_segs[FORECAST_BARS];           /* route/line segments */
-static lv_obj_t *met_arcs[2];                /* Transit U-bends */
+lv_obj_t *met_arcs[2];                /* Transit U-bends */
 lv_obj_t *met_dots[FORECAST_BARS];           /* station dots */
-static lv_obj_t *met_ring5 = NULL;           /* Transit roundel ring */
-static lv_obj_t *met_bar = NULL;             /* Transit roundel navy bar */
-static lv_obj_t *met_pill = NULL;            /* YOU ARE HERE pill */
-static lv_obj_t *met_peak_lbl = NULL;        /* PEAK tag, moves with peak */
+lv_obj_t *met_ring5 = NULL;           /* Transit roundel ring */
+lv_obj_t *met_bar = NULL;             /* Transit roundel navy bar */
+lv_obj_t *met_pill = NULL;            /* YOU ARE HERE pill */
+lv_obj_t *met_peak_lbl = NULL;        /* PEAK tag, moves with peak */
 lv_obj_t *met_peak_ring = NULL;              /* Network peak double ring */
 lv_obj_t *met_peak_core = NULL;              /* Network peak core dot */
-static lv_obj_t *met_sun_dia = NULL;         /* sunrise diamond */
-static lv_obj_t *met_sun_lbl = NULL;         /* SUNRISE label */
-static lv_obj_t *met_terminus = NULL;        /* Transit terminus cap */
+lv_obj_t *met_sun_dia = NULL;         /* sunrise diamond */
+lv_obj_t *met_sun_lbl = NULL;         /* SUNRISE label */
+lv_obj_t *met_terminus = NULL;        /* Transit terminus cap */
 lv_obj_t *met_panel = NULL;                  /* Network corner block */
-static lv_obj_t *met_legend = NULL;          /* Network legend panel */
+lv_obj_t *met_legend = NULL;          /* Network legend panel */
 lv_obj_t *met_tick_a = NULL;                 /* Network temp-line end ticks */
 lv_obj_t *met_tick_b = NULL;
 lv_obj_t *met_cline[3];                      /* Network conditions line + ends */
 lv_obj_t *met_cdots[MET_CSTATIONS];          /* Network conditions dots */
-static lv_obj_t *met_chips[9];               /* Network legend swatches */
-static lv_obj_t *met_band_lbl[4];            /* Network legend band ranges */
+lv_obj_t *met_chips[9];               /* Network legend swatches */
+lv_obj_t *met_band_lbl[4];            /* Network legend band ranges */
 lv_obj_t *met_hi_val = NULL;                 /* Network HIGH station value */
 lv_obj_t *met_lo_val = NULL;                 /* Network LOW station value */
 
@@ -208,17 +203,17 @@ static const int8_t met_chip_band[9] = { 0, 1, 2, 3, -1, 0, 1, 2, 3 };
 /* Transit station geometry: runs A (0-3), B (4-7), C (8-9) */
 static const int16_t m5_sx[FORECAST_BARS] =
     { 110, 260, 410, 560, 560, 410, 260, 110, 180, 330 };
-#if !CONFIG_NINA_FAMILY_ROUND
-/* Read only by build_layout_transit(), which is round-guarded below. */
+#if CONFIG_NINA_FAMILY_SQUARE
+/* Read only by build_layout_transit(), which is square only. */
 static const int16_t m5_seg_x[FORECAST_BARS] =
     { 90, 190, 340, 490, 490, 340, 190, 90, 90, 260 };
 static const int16_t m5_seg_w[FORECAST_BARS] =
     { 100, 150, 150, 110, 110, 150, 150, 100, 170, 170 };
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 static const int16_t m5_line_y[3] = { 408, 528, 648 };   /* run tops */
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 static const int16_t m5_band_y[3] = { 365, 552, 604 };   /* label band tops */
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 static const int16_t m5_tag_y[3]  = { 434, 484, 674 };   /* PEAK/SUNRISE band */
 
 /* Blueprint dimension-line arrowheads (3-point lv_line triangles) */
@@ -230,7 +225,11 @@ const lv_point_precise_t blu_arr_r_pts[3] = { {0, 0}, {8, 4}, {0, 8} };
 static lv_obj_t *idle_dot = NULL;
 
 /* Dividers — captured so apply_theme can recolor them */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define CLK_RULE_COUNT 4   /* Classic: one divider, three reading rules */
+#else
 #define CLK_RULE_COUNT 3
+#endif
 #define CLK_VDIV_COUNT 3
 static lv_obj_t *rules[CLK_RULE_COUNT];
 static int rule_count = 0;
@@ -365,6 +364,10 @@ static void resolve_palette(clk_palette_t *p, bool red_night) {
         p->rule      = CLK_RULE;
         p->bar_label = CLK_BAR_LABEL;
         p->accent    = CLK_ACCENT;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        p->dim       = CLK_LAND_DIM;
+        p->bar_label = CLK_LAND_DIM;
+#endif
         break;
     }
 }
@@ -472,7 +475,7 @@ uint32_t bar_color_for_temp(float temp_f, bool red_night) {
     return CLK_BAR_COLD;
 }
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Create a stat column (value + label) for the stats strip.
  */
@@ -508,7 +511,7 @@ static lv_obj_t *make_vdivider(lv_obj_t *parent) {
     }
     return div;
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
 /* ── Helpers for the Blueprint / Transit / Network layouts ───────────── */
 
@@ -603,7 +606,7 @@ lv_obj_t *make_station_dot(lv_obj_t *parent, int cx, int cy,
     return d;
 }
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Thick half-ring U-bend for the Transit route, drawn with an lv_arc's
  * background arc only. @p right_half true = opens left (right-side bend).
@@ -626,7 +629,7 @@ static lv_obj_t *make_bend_arc(lv_obj_t *parent, int x, int y, int size,
     lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
     return arc;
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
 /**
  * In-place sanitize a string to the saira_thin_84 glyph range:
@@ -750,7 +753,7 @@ static void minute_words(int m, char *buf, size_t n) {
  * scale (LV_SCALE_NONE) when the text fits, so a shorter string restores
  * the full face.
  */
-static void fit_label_scale(lv_obj_t *lbl, int32_t avail)
+void fit_label_scale(lv_obj_t *lbl, int32_t avail)
 {
     if (!lbl || avail <= 0) return;
     const lv_font_t *f = lv_obj_get_style_text_font(lbl, LV_PART_MAIN);
@@ -767,8 +770,8 @@ static void fit_label_scale(lv_obj_t *lbl, int32_t avail)
 static int32_t root_avail(void)
 {
     if (!clock_root) return 0;
-    return screen_size() - lv_obj_get_style_pad_left(clock_root, LV_PART_MAIN)
-                         - lv_obj_get_style_pad_right(clock_root, LV_PART_MAIN);
+    return screen_w() - lv_obj_get_style_pad_left(clock_root, LV_PART_MAIN)
+                      - lv_obj_get_style_pad_right(clock_root, LV_PART_MAIN);
 }
 
 /**
@@ -850,7 +853,7 @@ static void create_clock_timer(void) {
 
 /* ── Shared sub-builders ─────────────────────────────────────────────── */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Build the 3-column stats strip (HUMID / DEW PT / WIND) with
  * vertical dividers. Used by the Classic layout.
@@ -913,11 +916,11 @@ static void build_forecast_row(lv_obj_t *parent, int bar_w, bool spread) {
                                        CLK_BAR_LABEL, 0, "--");
     }
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
 /* ── Layout builders ─────────────────────────────────────────────────── */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Layout 0 — Classic. Pixel-identical to the original single layout.
  */
@@ -1001,9 +1004,9 @@ static void build_layout_classic(void) {
     /* ── Forecast row (10 bars + labels, hidden until data arrives) ── */
     build_forecast_row(clock_root, BAR_WIDTH, false);
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Create a 2px corner bracket for the Console 92 frame.
  * @p sides is an OR of LV_BORDER_SIDE_* values.
@@ -1019,7 +1022,7 @@ static lv_obj_t *make_console_corner(lv_obj_t *parent, int x, int y,
     lv_obj_set_style_border_opa(c, LV_OPA_COVER, 0);
     return c;
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
 /**
  * Create a small tick ruler (96x6, ticks every 12px over a baseline) for
@@ -1077,7 +1080,7 @@ lv_obj_t *make_console_cell(lv_obj_t *grid, int idx, const char *cap,
     return sub;
 }
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Layout 1 — Console 92. Amber observatory console: corner brackets,
  * header captions, hero condensed time with a PM chip, engraved
@@ -1226,8 +1229,9 @@ static void build_layout_console(void) {
         lv_obj_set_style_text_align(forecast_lbls[i], LV_TEXT_ALIGN_CENTER, 0);
     }
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /**
  * Create a caption + value metric pair (overpass_27) for the Broadside
  * metrics row.
@@ -1533,6 +1537,8 @@ static void build_layout_evensong(void) {
     }
 }
 
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
+
 /**
  * One Blueprint annotation row: leader dot + leader line + value label.
  * Returned label is the value; siblings are chrome (collected for theme).
@@ -1557,7 +1563,7 @@ lv_obj_t *make_blu_callout(int x, int y, const lv_font_t *font) {
     return make_label(row, font, BLU_HI, 0, "--");
 }
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Layout 4 — Blueprint. Cyanotype drafting sheet: double frame with
  * registration crosshairs, stencil hero time with an arrowed dimension
@@ -1689,9 +1695,9 @@ static void build_layout_blueprint(void) {
     lv_obj_set_pos(blu_max_lbl, 50, 41);
     lv_obj_set_width(blu_max_lbl, 140);
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Layout 5 — Transit Line. Metro map: red roundel with the time in a navy
  * bar, right column headed by the live weekday, and the day as one metro
@@ -1834,9 +1840,9 @@ static void build_layout_transit(void) {
     lv_obj_add_flag(met_sun_lbl, LV_OBJ_FLAG_HIDDEN);
     reg_dim_lbl(met_sun_lbl);
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 /**
  * One Night Network legend swatch chip (colored by apply_theme).
  */
@@ -2043,7 +2049,7 @@ static void build_layout_network(void) {
         }
     }
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
 /* ── Forecast styling for the new layouts ────────────────────────────── */
 
@@ -2069,7 +2075,12 @@ static void restyle_forecast(const weather_data_t *wd, bool red_night) {
 
     if (s_layout == 1 && console_range) {
         char rbuf[48];
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* A dash before a minus sign is unreadable ("-17--2"). */
+        snprintf(rbuf, sizeof(rbuf), "RANGE %.0f TO %.0f", t_min, t_max);
+#else
         snprintf(rbuf, sizeof(rbuf), "RANGE %.0f-%.0f", t_min, t_max);
+#endif
         lv_label_set_text(console_range, rbuf);
     }
 
@@ -2096,12 +2107,8 @@ static void restyle_forecast(const weather_data_t *wd, bool red_night) {
             }
         } else if (s_layout == 2) {
             if (forecast_temp_lbls[i]) {
-                const lv_font_t *font = &lv_font_saira_light_46;
                 uint32_t col;
                 if (frac >= 0.667f) {
-                    /* saira_black_66 carries digits only — negative temps
-                     * fall back to the full-ASCII light face */
-                    if (tv >= 0.0f) font = &lv_font_saira_black_66;
                     col = hottest ? p.accent : p.primary;
                 } else if (frac >= 0.333f) {
                     col = p.tertiary;
@@ -2109,7 +2116,14 @@ static void restyle_forecast(const weather_data_t *wd, bool red_night) {
                     col = p.rule;   /* dim-step gray */
                 }
                 lv_label_set_text(forecast_temp_lbls[i], nbuf);
+#if !CONFIG_NINA_FAMILY_LANDSCAPE   /* landscape: fonts set in its hook */
+                /* saira_black_66 carries digits only: negative temps fall
+                 * back to the full-ASCII light face */
+                const lv_font_t *font = (frac >= 0.667f && tv >= 0.0f)
+                                            ? &lv_font_saira_black_66
+                                            : &lv_font_saira_light_46;
                 lv_obj_set_style_text_font(forecast_temp_lbls[i], font, 0);
+#endif
                 lv_obj_set_style_text_color(forecast_temp_lbls[i],
                                             lv_color_hex(col), 0);
             }
@@ -2383,6 +2397,8 @@ static void build_content(void) {
     } else {
         clock_round_build(s_layout);
     }
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    clock_landscape_build(s_layout);
 #else
     if (s_layout == 1) {
         build_layout_console();
@@ -2407,7 +2423,7 @@ static void build_content(void) {
 lv_obj_t *clock_page_create(lv_obj_t *parent) {
     /* Root — full screen, own background, overrides parent padding */
     clock_root = lv_obj_create(parent);
-    lv_obj_set_size(clock_root, screen_size(), screen_size());
+    lv_obj_set_size(clock_root, screen_w(), screen_h());
     /* Full bleed. Centring rather than negating a literal pad: on square a 720
      * root centred in main_cont's 688 content box lands at (-16,-16), exactly
      * what lv_obj_set_pos(-OUTER_PADDING, -OUTER_PADDING) produced, and it
@@ -2639,6 +2655,7 @@ void clock_page_update(void) {
     }
     if (lbl_temp) {
         lv_label_set_text(lbl_temp, temp_buf);
+#if !CONFIG_NINA_FAMILY_LANDSCAPE   /* landscape: font set in its hook */
         if (s_layout == 2) {
             /* saira_black_110 has no minus glyph — negative temps fall back
              * to the full-ASCII light face (same rule as restyle_forecast) */
@@ -2647,6 +2664,7 @@ void clock_page_update(void) {
                                            ? &lv_font_saira_light_46
                                            : &lv_font_saira_black_110, 0);
         }
+#endif
     }
     if (lbl_deg) {
         lv_obj_remove_flag(lbl_deg, LV_OBJ_FLAG_HIDDEN);
@@ -2674,13 +2692,16 @@ void clock_page_update(void) {
             snprintf(acc_buf, sizeof(acc_buf), "%.0f\xc2\xb0 - %s",
                      wd.temp_current, cond_upper);
             lv_label_set_text(lbl_cond, acc_buf);
-            /* Round keeps the 27 px floor: ellipsise rather than shrink. */
-            fit_cond_one_line(lbl_cond, &lv_font_overpass_27,
-                              SCREEN_ROUND ? &lv_font_overpass_27
-                                           : &lv_font_overpass_16);
+            /* Landscape Night Network wraps the condition to two lines. */
+            if (!CLK_LANDSCAPE || s_layout == 5) {
+                /* Round keeps the 27 px floor: ellipsise rather than shrink. */
+                fit_cond_one_line(lbl_cond, &lv_font_overpass_27,
+                                  SCREEN_ROUND ? &lv_font_overpass_27
+                                               : &lv_font_overpass_16);
+            }
         } else {
             lv_label_set_text(lbl_cond, cond_upper);
-            if (s_layout == 4) {
+            if (!CLK_LANDSCAPE && s_layout == 4) {   /* landscape wraps */
                 fit_cond_one_line(lbl_cond, &lv_font_overpass_27,
                                   SCREEN_ROUND ? &lv_font_overpass_27
                                                : &lv_font_overpass_16);
@@ -2688,7 +2709,7 @@ void clock_page_update(void) {
             if (s_layout == 2) {
                 fit_label_scale(lbl_cond, root_avail());
             }
-            if (s_layout == 0 && lbl_day) {
+            if (!CLK_LANDSCAPE && s_layout == 0 && lbl_day) {
                 /* Room right of the date stack (lbl_day's parent), less a 16 px gap */
                 lv_obj_update_layout(lbl_day);
                 fit_label_scale(lbl_cond, root_avail()
@@ -2697,6 +2718,10 @@ void clock_page_update(void) {
         }
     }
     if (lbl_cond_big) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* Console SKY row holds the whole condition on two lines */
+        lv_label_set_text(lbl_cond_big, cond_upper);
+#else
         /* Console SKY cell: first word of the condition */
         char word[16];
         int w_i = 0;
@@ -2708,6 +2733,7 @@ void clock_page_update(void) {
         lv_label_set_text(lbl_cond_big, word[0] ? word : "--");
         fit_cond_one_line(lbl_cond_big, &lv_font_saira_light_46,
                           &lv_font_overpass_27);
+#endif
     }
 
     /* Hi / Lo */
@@ -2823,9 +2849,9 @@ void clock_page_update(void) {
         lv_obj_remove_flag(forecast_row, LV_OBJ_FLAG_HIDDEN);
     }
 
-    /* Round faces: shape geometry and the colours of the widgets only the
-     * round builder creates. NULL on square. Runs after restyle_forecast()
-     * so a round face can overwrite a square placement it inherited. */
+    /* Round and landscape faces: shape geometry and the colours of the
+     * widgets only their builders create. NULL on square. Runs after restyle_forecast()
+     * so such a face can overwrite a square placement it inherited. */
     if (clock_round_restyle) {
         clock_round_restyle(&wd, &tm_now, red_night, is_metric);
     }
@@ -3168,8 +3194,8 @@ void clock_page_apply_theme(void) {
         set_hilo_text(&wd, red_night);
     }
 
-    /* Round faces repaint their own shapes through the same hook the update
-     * path uses, so this function needs no round branch. NULL on square. */
+    /* Round and landscape faces repaint their own shapes through the same hook the update
+     * path uses, so this function needs no family branch. NULL on square. */
     if (clock_round_restyle) {
         time_t theme_now = time(NULL);
         struct tm theme_tm;

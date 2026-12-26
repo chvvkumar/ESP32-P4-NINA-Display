@@ -36,7 +36,11 @@ _Static_assert(ALERT_VOICE_TYPE_RMS    == (1u << ALERT_RMS)  &&
                "alert_voice_types bits must match alert_type_t order");
 
 #define ALERT_COOLDOWN_MS   30000   /* 30 s between same-type alerts */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define FLASH_BORDER_W      10
+#else
 #define FLASH_BORDER_W      8
+#endif
 #define FLASH_BORDER_ROUND_W 16  /* round: ring stroke, radial batch 3 board 11 */
 #define FLASH_STEP_MS       150     /* Duration of each color step */
 #define FLASH_CYCLES        3       /* red-white-red = 3 steps per cycle, 3 cycles */
@@ -179,7 +183,7 @@ void nina_alerts_init(lv_obj_t *screen) {
         lv_obj_set_style_radius(s_flash_overlay, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_width(s_flash_overlay, FLASH_BORDER_ROUND_W, 0);
     } else {
-        lv_obj_set_size(s_flash_overlay, screen_size(), screen_size());
+        lv_obj_set_size(s_flash_overlay, screen_w(), screen_h());
         lv_obj_set_style_border_width(s_flash_overlay, FLASH_BORDER_W, 0);
     }
     lv_obj_set_style_bg_opa(s_flash_overlay, LV_OPA_TRANSP, 0);

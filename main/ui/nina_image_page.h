@@ -30,6 +30,8 @@
 #include "lvgl.h"
 #include "app_config.h"
 #include "goes_client.h"          /* image_frame_t, image_fetch_* */
+#include "image_layout_ls.h"      /* image_rect_t */
+#include "moon_panel.h"           /* moon_path_t */
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -112,6 +114,8 @@ typedef struct image_page {
      * annulus for the label chords. Absolute pixels at both round widths. */
     int fit_px;
     int fit_dy;
+    image_rect_t box;                  /* landscape only: the picture box on screen */
+    uint8_t sun_shown;                 /* landscape Sun page: channel of the picture on screen, valid while displayed_stamp_ms != 0 */
     lv_image_dsc_t dsc_a, dsc_b;
     bool      dsc_a_borrowed, dsc_b_borrowed, front_is_a, crossfade_active, force_redraw;
     int64_t   displayed_stamp_ms;      /* stamp of the frame currently on screen; 0 = none */
@@ -148,7 +152,13 @@ void image_page_request_manual_fetch(image_page_t *p);        /* loading overlay
 /* ── Config accessors (per source) ── */
 bool     image_page_config_enabled(const app_config_t *c, image_src_t src);
 bool     image_page_config_overlay(const app_config_t *c, image_src_t src);
+uint8_t  image_page_config_layout(const app_config_t *c, image_src_t src);   /* 0 = Layout A, 1 = Layout B; 0 for Custom, Radar and Cloud Cover */
 bool     image_page_config_crop(const app_config_t *c, image_src_t src);
+/* The Sun channel in use: the one picked on the panel, else c->solar_band. Every
+ * reader of the channel goes through here. A pick is never saved: it ends at a
+ * restart or when the saved channel changes. */
+uint8_t  image_page_solar_band(const app_config_t *c);
+void     image_page_solar_band_pick(uint8_t band);   /* LVGL task, display lock held; downloads the picture */
 uint32_t image_page_interval_ms(image_page_t *p);            /* live config, clamped; Moon: 3000 while the clock is invalid */
 /* Caption for the source: region name / "Moon" / band label / "Custom" /
  * "Radar <token>" / "<satellite> <product>" for Cloud Cover. */
@@ -269,6 +279,12 @@ bool image_page_ring_drop_stamp(image_page_t *p, uint32_t stamp);
  * Does NOT re-arm the backfill (it assumes an empty ring); a shrunk ring stays
  * shorter until the next page activation rebuilds it. */
 bool image_page_ring_drop_oldest(image_page_t *p);
+/* The poll that fetched under ring generation @p gen is over and brings no more
+ * frames: from here on whatever the ring holds may be shown, and is shown now if
+ * the page is still on its loading state. Without this a source that has fewer
+ * frames than the start gate would load forever. No-op on an empty or superseded
+ * ring. Takes the display lock itself; the page's poll task only. */
+void image_page_ring_settle(image_page_t *p, uint32_t gen);
 /* Enforce IMAGE_PAGE_MAX_RESIDENT: while more than the cap are resident, free the
  * frame of the least-recently-shown instance that is neither active nor warm.
  * Called by image_page_commit_frame after every commit; no display lock. */
@@ -306,6 +322,10 @@ extern _Atomic bool moon_anim_request;
 void moon_caption(char *name_out, size_t name_sz, char *pct_out, size_t pct_sz);
 void moon_overlay_info(char *age,  size_t age_sz, char *next, size_t next_sz,
                        char *rise, size_t rise_sz, char *set,  size_t set_sz);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+bool  moon_path_get(moon_path_t *out);   /* cached path from rise to set; false when there is none */
+float moon_cycle_get(void);              /* 0..1, 0 = new Moon; negative until the first Moon is worked out */
+#endif
 
 #ifdef __cplusplus
 }

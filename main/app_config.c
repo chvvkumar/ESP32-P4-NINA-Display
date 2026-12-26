@@ -3506,6 +3506,24 @@ static void migrate_from_v81(const void *raw, size_t raw_size, app_config_t *cfg
     ESP_LOGI(TAG, "Migrated config from v81 to v%d", APP_CONFIG_VERSION);
 }
 
+/* --- v84 -> v85 migration: appends goes_layout, moon_layout and solar_layout.
+ * The prefix through astro_lim_wind_fair is the v84 layout byte for byte. The
+ * three new bytes fill what was trailing padding in the v84 struct, so a v84
+ * blob has the same SIZE as a v85 one and holds stray padding bytes there: the
+ * copy stops at goes_layout and never reads them. --- */
+static void migrate_from_v84(const void *raw, size_t raw_size, app_config_t *cfg)
+{
+    set_defaults(cfg);
+    size_t v84_size = offsetof(app_config_t, goes_layout);
+    size_t copy = raw_size < v84_size ? raw_size : v84_size;
+    memcpy(cfg, raw, copy);
+    cfg->goes_layout  = 0;
+    cfg->moon_layout  = 0;
+    cfg->solar_layout = 0;
+    cfg->config_version = APP_CONFIG_VERSION;
+    ESP_LOGI(TAG, "Migrated config from v84 to v%d", APP_CONFIG_VERSION);
+}
+
 /* --- v83 -> v84 migration: appends astro_slow_below, astro_stop_below,
  * astro_layout and the eight astro_lim_* zone limits. The prefix through
  * astro_refresh_h is the v83 layout byte for byte; set_defaults() gives the
@@ -4398,9 +4416,10 @@ static bool validate_config(app_config_t *cfg) {
      *
      * The accepted range widened from 0..1 to 0..4, then to 0..7, then to 0..9,
      * with NO version bump and no struct change each time (same shape as v76
-     * widening voice_notify_mask). Ids are global: 1 is a square board, 2 and 4
-     * are round boards, 5, 7, 8 and 9 (Night rail, Two rings, Horizon, Horizon
-     * (Minimal)) draw on both panel shapes, and 3 and 6 are RETIRED and reset here so neither can ever be
+     * widening voice_notify_mask). Ids are global: 1 is a square and landscape
+     * board, 2 and 4 are round boards, 5, 7, 8 and 9 (Night rail, Two rings,
+     * Horizon, Horizon (Minimal)) draw on every panel shape, and 3 and 6 are
+     * RETIRED and reset here so neither can ever be
      * reused by accident (6 was Two columns, removed 2026-09-08). A binary
      * that cannot draw an id resolves it to the Dashboard at page-build time
      * (layout_for_family) WITHOUT rewriting the stored value, so moving a
@@ -4461,7 +4480,7 @@ static bool validate_config(app_config_t *cfg) {
     /* ADS-B page (v68). The six numeric flights_* fields are SETTINGS_TABLE
      * rows, so settings_clamp_apply() above already applied their ranges
      * (interval 2-60 s, range 10-250 nm, gate 0-89 deg, up-azimuth 0-359 deg,
-     * mode 0-2 — all RESET-to-default). Only flights_url needs a hand-written
+     * mode 0-3, all RESET-to-default). Only flights_url needs a hand-written
      * rule: it is pasted into a fetch URL, so a stored value that is neither
      * empty nor an http(s) URL is cleared rather than passed on. Same shape as
      * validate_url_format() enforces on the web save path. */
@@ -4496,6 +4515,21 @@ static bool validate_config(app_config_t *cfg) {
         fixed = true;
     }
 
+    /* goes/moon/solar_layout (v85): SETTINGS_TABLE INT_RESET rows (0-1), same
+     * belt and braces: an unknown layout falls back to Layout A. */
+    if (cfg->goes_layout > 1) {
+        cfg->goes_layout = 0;
+        fixed = true;
+    }
+    if (cfg->moon_layout > 1) {
+        cfg->moon_layout = 0;
+        fixed = true;
+    }
+    if (cfg->solar_layout > 1) {
+        cfg->solar_layout = 0;
+        fixed = true;
+    }
+
     /* WiFi TX power cap: whitelist, not a range — only the discrete dBm steps
      * the UI offers are meaningful, and 0 means "no cap". Anything else (a
      * stale blob byte, or a value that slipped past the settings-table range
@@ -4510,6 +4544,15 @@ static bool validate_config(app_config_t *cfg) {
             fixed = true;
             break;
     }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Landscape keeps 0 and 180 only. Not screen_rotation_normalize(): the
+     * runtime geometry is not known yet when the stored config is loaded. */
+    if (cfg->screen_rotation != (cfg->screen_rotation & 2)) {
+        cfg->screen_rotation = cfg->screen_rotation & 2;
+        fixed = true;
+    }
+#endif
 
     return fixed;
 }
@@ -4589,6 +4632,13 @@ void app_config_init(void) {
             nvs_commit(handle);
         }
         /* tiles_loaded stays false -> tail loads "json_tiles"/"ha_tiles" keys */
+    } else if (version_check == 84) {
+        /* v84 -> v85: appended goes_layout, moon_layout and solar_layout.
+         * tiles_loaded stays false: the tiles already live in NVS keys. */
+        migrate_from_v84(raw, stored_size, &s_config);
+        validate_config(&s_config);
+        nvs_set_blob(handle, "config", &s_config, sizeof(app_config_t));
+        nvs_commit(handle);
     } else if (version_check == 83) {
         /* v83 -> v84: appended the credit guard levels, astro_layout and the
          * astro_lim_* zone limits. tiles_loaded stays false: the tiles

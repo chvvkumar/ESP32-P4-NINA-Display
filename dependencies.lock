@@ -43,6 +43,22 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 2.12.3
+  espressif/esp_lcd_ek79007:
+    component_hash: c5a0501fbab972031026aa6144354b31ed6db899cf2ee5a22ca4ebaf3fea1657
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32p4
+    version: 2.0.2~1
   espressif/esp_lcd_jd9365:
     component_hash: a191822f1d90de977e15f2d6f58783b288b782f82a980c4d6ea4c1fd75aba6f2
     dependencies:
@@ -191,6 +207,7 @@ dependencies:
 direct_dependencies:
 - espressif/esp_codec_dev
 - espressif/esp_hosted
+- espressif/esp_lcd_ek79007
 - espressif/esp_lcd_jd9365
 - espressif/esp_lcd_touch_gt911
 - espressif/esp_lvgl_port
@@ -200,6 +217,6 @@ direct_dependencies:
 - joltwallet/littlefs
 - lvgl/lvgl
 - waveshare/esp_lcd_st7703
-manifest_hash: e301fde2fba5bc661b6a87013f3d35cc11f2d2dc586cde48dcaa2eb0cd1438b3
+manifest_hash: a6e83dd52662112d4177621a2ec3cdf00b9f2d30fdd7e37172f87bdee745238d
 target: esp32p4
 version: 2.0.0

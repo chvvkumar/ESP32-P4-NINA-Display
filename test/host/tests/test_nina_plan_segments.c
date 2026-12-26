@@ -318,6 +318,52 @@ int main(void) {
                   nina_plan_segments(&p, 0.0f, segs, 10), 10);
     }
 
+    /* ---- (h) image totals: 2 rounds of 10 + 5 ---------------------------- */
+    {
+        nina_plan_t p;
+        memset(&p, 0, sizeof(p));
+        p.n_items = 2;
+        p.rounds = 2;
+        p.round_done = 1;
+        p.running_idx = 0;
+        p.total_images = 30;
+        p.items[0].iterations = 10;
+        p.items[0].completed = 3;
+        p.items[0].enabled = true;
+        p.items[1].iterations = 5;
+        p.items[1].completed = 5;   /* stale from the previous round */
+        p.items[1].enabled = true;
+
+        int done = -1, total = -1;
+        check_bool("h: plan has totals", nina_plan_image_totals(&p, &done, &total), true);
+        check_int("h: item 0 running, stale count ignored", done, 18);
+        check_int("h: total", total, 30);
+
+        p.running_idx = 1;
+        p.items[1].completed = 2;
+        nina_plan_image_totals(&p, &done, &total);
+        check_int("h: item 1 running", done, 27);
+
+        p.running_idx = -1;
+        p.items[0].completed = 4;
+        p.items[1].enabled = false;
+        nina_plan_image_totals(&p, &done, &total);
+        check_int("h: idle sums enabled items only", done, 19);
+
+        p.total_images = 16;
+        nina_plan_image_totals(&p, &done, &total);
+        check_int("h: done clamped to total", done, 12);
+        p.total_images = 10;
+        p.round_done = 1;
+        p.items[0].completed = 10;
+        nina_plan_image_totals(&p, &done, &total);
+        check_int("h: done never exceeds total", done, 10);
+
+        p.n_items = 0;
+        check_bool("h: n_items 0 is no plan", nina_plan_image_totals(&p, &done, &total), false);
+        check_bool("h: NULL plan", nina_plan_image_totals(NULL, &done, &total), false);
+    }
+
     printf("\n%s (%d failures)\n", fails ? "TESTS FAILED" : "ALL TESTS PASSED", fails);
     return fails ? 1 : 0;
 }

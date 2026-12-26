@@ -125,6 +125,24 @@ static void ota_progress_forget(void) {
     ota_ring = NULL;
 }
 
+/* On landscape the overlay freezes page changes while it is up. Call it with the
+ * new state wherever ota_overlay appears or goes; repeats do nothing. Display
+ * lock held by the caller. */
+static void ota_overlay_modal(bool open) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    static bool s_open = false;
+    if (open == s_open) return;
+    s_open = open;
+    if (open) {
+        nav_arbiter_notify_modal_open();
+    } else {
+        nav_arbiter_notify_modal_close(esp_timer_get_time() / 1000);
+    }
+#else
+    (void)open;
+#endif
+}
+
 /* Paint on whichever widget this family built. Safe before the overlay exists:
  * every handle is NULL then. */
 static void ota_progress_paint(int percent) {
@@ -165,10 +183,11 @@ static void ota_show_overlay(const char *message) {
         /* ── Fullscreen black overlay ── */
         ota_overlay = lv_obj_create(lv_scr_act());
         lv_obj_remove_style_all(ota_overlay);
-        lv_obj_set_size(ota_overlay, screen_size(), screen_size());
+        lv_obj_set_size(ota_overlay, screen_w(), screen_h());
         lv_obj_set_style_bg_color(ota_overlay, lv_color_hex(0x000000), 0);
         lv_obj_set_style_bg_opa(ota_overlay, LV_OPA_COVER, 0);
         lv_obj_center(ota_overlay);
+        ota_overlay_modal(true);
 
         /* ── Title — upper third ── */
         lv_obj_t *title = lv_label_create(ota_overlay);
@@ -279,6 +298,7 @@ static void ota_remove_overlay(void) {
             lv_obj_delete(ota_overlay);
             ota_overlay = NULL;
             ota_progress_forget();
+            ota_overlay_modal(false);
         }
         bsp_display_unlock();
     }
@@ -299,6 +319,7 @@ static void ota_refusal_dismiss(void) {
         lv_obj_delete_async(ota_overlay);
         ota_overlay = NULL;
         ota_progress_forget();
+        ota_overlay_modal(false);
     }
 }
 
@@ -324,10 +345,10 @@ static void ota_family_reject_texts(ota_family_verdict_t verdict,
                 "descriptor, so it is not an ESP32-P4 application image. Download the "
                 "binary that matches this device.\"}";
     } else {
-        *screen_msg = "The uploaded file is built for the other panel shape and would "
+        *screen_msg = "The uploaded file is built for a different screen shape and would "
                       "leave this screen dark. Flash the binary that matches this device.";
-        *json = "{\"error\":\"wrong firmware family: this image is built for the other "
-                "panel shape and would leave the screen dark. Download the binary that "
+        *json = "{\"error\":\"wrong firmware family: this image is built for a different "
+                "screen shape and would leave the screen dark. Download the binary that "
                 "matches this device.\"}";
     }
 }
@@ -341,12 +362,13 @@ static void ota_show_refusal(const char *message) {
          * same black base the progress screen uses. */
         ota_overlay = lv_obj_create(lv_scr_act());
         lv_obj_remove_style_all(ota_overlay);
-        lv_obj_set_size(ota_overlay, screen_size(), screen_size());
+        lv_obj_set_size(ota_overlay, screen_w(), screen_h());
         lv_obj_set_style_bg_color(ota_overlay, lv_color_hex(0x000000), 0);
         lv_obj_set_style_bg_opa(ota_overlay, LV_OPA_COVER, 0);
         lv_obj_center(ota_overlay);
     }
     ota_progress_forget();
+    ota_overlay_modal(true);
 
     const theme_t *t = nina_dashboard_get_theme();
     bool red_night = (t && theme_is_red_night(t));
@@ -773,8 +795,9 @@ esp_err_t panel_post_handler(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
 
-    /* The square family has exactly one panel, so there is nothing to select
-     * and writing the key would only leave misleading NVS content behind. */
+    /* The square and landscape families have exactly one panel each, so there is
+     * nothing to select and writing the key would only leave misleading NVS
+     * content behind. */
     if (strcmp(board_profile_shape(), "round") != 0) {
         httpd_resp_set_status(req, "400 Bad Request");
         httpd_resp_set_type(req, "application/json");

@@ -258,6 +258,7 @@ static void bar_reset_exposure_state(summary_card_t *sc) {
     sc->cached_nina_mono_us = 0;
     if (sc->bar_progress) set_bar_if_changed(sc->bar_progress, 0, LV_ANIM_OFF);
     if (sc->lbl_pct)      set_label_if_changed(sc->lbl_pct, "");
+    if (sc->lbl_time)     set_label_if_changed(sc->lbl_time, "--");
     strlcpy(sc->round_time, "--", sizeof(sc->round_time));
 }
 
@@ -351,6 +352,18 @@ static void summary_bar_interp_cb(lv_timer_t *timer) {
                 strlcpy(sc->round_time, t, sizeof(sc->round_time));
                 summary_round_compose_row(sc);
             }
+        }
+
+        /* The landscape row's exposure seconds: the text only changes with the
+         * whole second. */
+        if (sc->lbl_time) {
+            int es = (int)elapsed;
+            int ts = (int)sc->cached_total;
+            if (es < 0) es = 0;
+            if (es > 9999) es = 9999;
+            if (ts < 0) ts = 0;
+            if (ts > 9999) ts = 9999;
+            SET_LABEL_FMT_IF_CHANGED(sc->lbl_time, 28, "%d / %d s", es, ts);
         }
 
         if (!sc->bar_progress) continue;
@@ -499,9 +512,10 @@ static void apply_glass_theme(void) {
     }
 }
 
-#if !CONFIG_NINA_FAMILY_ROUND
-/* The square card builder and its stat-column helper. The round family builds
- * its cards in nina_summary_round.c, where neither has a caller. */
+#if CONFIG_NINA_FAMILY_SQUARE
+/* The square card builder and its stat-column helper. The round and landscape
+ * families build their cards in nina_summary_round.c and
+ * nina_summary_landscape.c, where neither has a caller. */
 
 /**
  * @brief Build a single stat column (label above, value below).
@@ -761,7 +775,7 @@ static void create_card(summary_card_t *sc, lv_obj_t *parent, int instance_index
     ui_set_theme_text_color(sc->lbl_detail, UI_THEME_COLOR(text_color));
 
 }
-#endif /* !CONFIG_NINA_FAMILY_ROUND */
+#endif /* CONFIG_NINA_FAMILY_SQUARE */
 
 /**
  * @brief Create the empty-state container (shown when no instances connected).
@@ -780,6 +794,9 @@ static void create_empty_state(lv_obj_t *parent) {
          * (which otherwise pins it to the top) and center it on the page. */
         lv_obj_add_flag(empty_cont, LV_OBJ_FLAG_FLOATING);
         lv_obj_align(empty_cont, LV_ALIGN_CENTER, 0, 0);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        nina_empty_state_set_side_icon(empty_cont);
+#endif
     }
 }
 
@@ -812,6 +829,17 @@ lv_obj_t *summary_page_create(lv_obj_t *parent) {
             nina_summary_round_create_card(&cards[i], sum_page, i);
             lv_obj_add_flag(cards[i].card, LV_OBJ_FLAG_HIDDEN);
         }
+    }
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Full-bleed root, so child coordinates are panel pixels. The cards are
+     * placed absolutely by nina_summary_landscape_apply(). */
+    lv_obj_set_size(sum_page, screen_w(), screen_h());
+    lv_obj_set_pos(sum_page, -lv_obj_get_style_pad_left(parent, 0),
+                   -lv_obj_get_style_pad_top(parent, 0));
+    lv_obj_clear_flag(sum_page, LV_OBJ_FLAG_SCROLLABLE);
+    for (int i = 0; i < MAX_NINA_INSTANCES; i++) {
+        nina_summary_landscape_create_card(&cards[i], sum_page, i);
+        lv_obj_add_flag(cards[i].card, LV_OBJ_FLAG_HIDDEN);
     }
 #else
     /* 688 on square (screen_size() 720 minus 2 * 16), the inscribed square on
@@ -912,8 +940,9 @@ void summary_page_rebuild(void) {
 static void update_card_layout(summary_card_t *sc, int visible_count) {
     /* The three font and padding tiers exist for the square card's widget set.
      * The round card carries none of them: it is cut to its chord and its
-     * numbers are rings. */
-    if (!sc->bar_progress) return;
+     * numbers are rings. The landscape card has the bar but is placed by
+     * nina_summary_landscape_apply(). */
+    if (!sc->bar_progress || !sc->stats_row) return;
     int idx = (visible_count <= 1) ? 0 : (visible_count == 2) ? 1 : 2;
     const card_layout_preset_t *p = &layout_presets[idx];
 
@@ -1049,6 +1078,25 @@ static void animate_card_move(summary_card_t *sc, int32_t dy) {
 
 /* ── Data Update ───────────────────────────────────────────────────── */
 
+void summary_format_time_left(const nina_client_t *d, char *out, size_t n) {
+    if (n == 0) return;
+    out[0] = '\0';
+    if (!d->target_time_remaining[0]) return;
+
+    if (d->target_time_reason[0] &&
+        strcmp(d->target_time_reason, "TIME LIMIT") != 0) {
+        // Show constraint-specific label: "sets in 2:30" / "dawn in 1:45"
+        char reason_lower[16];
+        strlcpy(reason_lower, d->target_time_reason, sizeof(reason_lower));
+        for (int c = 0; reason_lower[c]; c++)
+            if (reason_lower[c] >= 'A' && reason_lower[c] <= 'Z')
+                reason_lower[c] += 32;
+        snprintf(out, n, "%s %s", reason_lower, d->target_time_remaining);
+    } else {
+        snprintf(out, n, "%s left", d->target_time_remaining);
+    }
+}
+
 void summary_page_update(const nina_client_t *instances, int count, const bool *locked) {
     if (!sum_page) return;
 
@@ -1068,6 +1116,23 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
          * guard for these accesses. */
         if (nina_slot_available[i] && i < count && nina_connection_is_connected(i)) visible++;
     }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* One row per enabled rig, an offline one included. online[] is read once
+     * and used for the whole pass, so the placement and the contents of a row
+     * cannot disagree when a connection changes in between. */
+    bool online[MAX_NINA_INSTANCES];
+    {
+        bool avail[MAX_NINA_INSTANCES];
+        sum_land_row_t rows[MAX_NINA_INSTANCES];
+        for (int i = 0; i < MAX_NINA_INSTANCES; i++) {
+            avail[i]  = i < count && nina_slot_available[i];
+            online[i] = avail[i] && nina_connection_is_connected(i);
+        }
+        visible = summary_land_layout(avail, online, MAX_NINA_INSTANCES, rows);
+        nina_summary_landscape_apply(cards, rows, MAX_NINA_INSTANCES);
+    }
+#endif
 
     /* Empty state: show message when nothing is visible */
     if (visible == 0) {
@@ -1091,7 +1156,9 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
 
     bool layout_changed = (visible != prev_visible_count);
 
-    if (layout_changed) {
+    if (cards[0].land_shot) {
+        /* Landscape: the rows are placed above, without animation. */
+    } else if (layout_changed) {
         /* ── FLIP animation: First, Last, Invert, Play ───────────── */
 
         /* FIRST: snapshot current visibility, Y positions and heights */
@@ -1186,7 +1253,12 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
         summary_card_t *sc = &cards[i];
         const nina_client_t *d = &instances[i];
 
-        if (!nina_slot_available[i] || !nina_connection_is_connected(i)) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        const bool live = online[i];
+#else
+        const bool live = nina_slot_available[i] && nina_connection_is_connected(i);
+#endif
+        if (!live) {
             /* Card is hidden this cycle — drop any stale exposure anchor so the
              * interp timer doesn't keep driving an off-screen bar. */
             bar_reset_exposure_state(sc);
@@ -1194,6 +1266,10 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
             if (sc->ring.cont)      nina_subbar_set_shown(&sc->ring, false);
             if (sc->ring_crown)     lv_obj_add_flag(sc->ring_crown, LV_OBJ_FLAG_HIDDEN);
             if (sc->ring_flip_tick) lv_obj_add_flag(sc->ring_flip_tick, LV_OBJ_FLAG_HIDDEN);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            /* An offline rig keeps its row on landscape. */
+            if (nina_slot_available[i]) nina_summary_landscape_set_offline(sc, i);
+#endif
             continue;
         }
         if (sc->ring.cont)  nina_subbar_set_shown(&sc->ring, true);
@@ -1208,8 +1284,11 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
 
         /* Instance name: telescope + camera, fallback to profile, then host.
          * The round band has one short line instead: the scope, cut at its
-         * second underscore. */
-        if (sc->ring.cont) {
+         * second underscore. nina_summary_landscape_update() writes its own:
+         * scope and camera are separate lines on the one-rig page. */
+        if (sc->land_shot) {
+            /* written below */
+        } else if (sc->ring.cont) {
             const char *url = app_config_get_instance_url(i);
             char host[64] = {0};
             extract_host_from_url(url, host, sizeof(host));
@@ -1252,7 +1331,8 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
                     uint32_t dimmed_fc = app_config_apply_brightness(fc, gb);
                     set_text_color_cached(sc->lbl_filter, &sc->cached_filter_text_color, dimmed_fc);
                     set_bg_color_cached(sc->filter_box, &sc->cached_filter_bg_color, dimmed_fc, 0);
-                    set_bg_opa_cached(sc->filter_box, &sc->cached_filter_bg_opa, LV_OPA_20, 0);
+                    set_bg_opa_cached(sc->filter_box, &sc->cached_filter_bg_opa,
+                        sc->land_shot ? LV_OPA_COVER * 18 / 100 : LV_OPA_20, 0);
                 } else if (current_theme) {
                     set_text_color_cached(sc->lbl_filter, &sc->cached_filter_text_color,
                         app_config_apply_brightness(current_theme->filter_text_color, gb));
@@ -1281,8 +1361,10 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
                      d->current_filter[0] ? d->current_filter : "--");
         }
 
-        /* Target name */
-        if (d->target_name[0]) {
+        /* Target name (fitted and written by the landscape update there) */
+        if (sc->land_shot) {
+            /* written below */
+        } else if (d->target_name[0]) {
             set_label_if_changed(sc->lbl_target, d->target_name);
         } else {
             set_label_if_changed(sc->lbl_target, "Idle");
@@ -1346,6 +1428,12 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
                     lv_anim_start(&a);
                 }
                 if (sc->lbl_pct) SET_LABEL_FMT_IF_CHANGED(sc->lbl_pct, 8, "%d%%", 100);
+                if (sc->lbl_time) {
+                    int ts = (int)sc->cached_total;
+                    if (ts < 0) ts = 0;
+                    if (ts > 9999) ts = 9999;
+                    SET_LABEL_FMT_IF_CHANGED(sc->lbl_time, 28, "%d / %d s", ts, ts);
+                }
                 if (sc->ring.cont) {
                     int ts = (int)sc->cached_total;
                     if (ts < 0) ts = 0;
@@ -1608,7 +1696,7 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
                 ? 0 : app_config_get_rms_color(d->guider.rms_total, i);
             if (rms_col != 0) {
                 set_text_color_cached(sc->lbl_rms_val, &sc->cached_rms_color,
-                    app_config_apply_brightness(rms_col, gb));
+                    rms_col);  /* brightness already applied by the getter */
             } else if (current_theme) {
                 set_text_color_cached(sc->lbl_rms_val, &sc->cached_rms_color,
                     app_config_apply_brightness(current_theme->rms_color, gb));
@@ -1631,7 +1719,7 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
                     ? 0 : app_config_get_hfr_color(d->hfr, i);
                 if (hfr_col != 0) {
                     set_text_color_cached(sc->lbl_hfr_val, &sc->cached_hfr_color,
-                        app_config_apply_brightness(hfr_col, gb));
+                        hfr_col);  /* brightness already applied by the getter */
                 } else if (current_theme) {
                     set_text_color_cached(sc->lbl_hfr_val, &sc->cached_hfr_color,
                         app_config_apply_brightness(current_theme->hfr_color, gb));
@@ -1715,20 +1803,10 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
                     "  |  %d stars", d->stars);
             }
             if (d->target_time_remaining[0] && len > 0) {
-                if (d->target_time_reason[0] &&
-                    strcmp(d->target_time_reason, "TIME LIMIT") != 0) {
-                    // Show constraint-specific label: "sets in 2:30" / "dawn in 1:45"
-                    char reason_lower[16];
-                    strlcpy(reason_lower, d->target_time_reason, sizeof(reason_lower));
-                    for (int c = 0; reason_lower[c]; c++)
-                        if (reason_lower[c] >= 'A' && reason_lower[c] <= 'Z')
-                            reason_lower[c] += 32;
-                    len += snprintf(detail + len, sizeof(detail) - len,
-                        "  |  %s %s", reason_lower, d->target_time_remaining);
-                } else {
-                    len += snprintf(detail + len, sizeof(detail) - len,
-                        "  |  %s left", d->target_time_remaining);
-                }
+                char left[40];
+                summary_format_time_left(d, left, sizeof(left));
+                len += snprintf(detail + len, sizeof(detail) - len,
+                    "  |  %s", left);
             }
 
             set_label_if_changed(sc->lbl_detail, detail);
@@ -1758,6 +1836,10 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
                     theme_is_red_night(current_theme) ? current_theme->label_color : 0x999999);
             }
         }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        nina_summary_landscape_update(sc, d, i);
+#endif
     }
 }
 
@@ -1831,6 +1913,9 @@ void summary_page_apply_theme(void) {
             lv_obj_set_style_text_color(sc->lbl_row,
                 lv_color_hex(app_config_apply_brightness(current_theme->label_color, gb)), 0);
         }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        nina_summary_landscape_apply_theme(sc);
+#endif
     }
 
     /* Update empty state theme via shared component */

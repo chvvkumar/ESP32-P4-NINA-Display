@@ -202,6 +202,21 @@ typedef struct {
 esp_err_t ppa_srm_rgb565(ppa_srm_job_t *job);
 
 /**
+ * @brief Fit the whole picture into a @p box_w x @p box_h box with one
+ * ppa_srm_rgb565() pass (rule: image_fit_pick_contain(), so no crop, and a
+ * smaller picture is enlarged). BLOCKING.
+ *
+ * @p src is tightly packed RGB565, @p w x @p h. On success *out_w, *out_h and
+ * *out_size describe the result; on failure they are untouched.
+ *
+ * @return a new 128-byte aligned PSRAM buffer holding a picture of exactly
+ * *out_w x *out_h (no bands), freed with free(), or NULL.
+ */
+uint8_t *ppa_fit_rgb565(const uint8_t *src, uint32_t w, uint32_t h,
+                        uint32_t box_w, uint32_t box_h,
+                        uint32_t *out_w, uint32_t *out_h, size_t *out_size);
+
+/**
  * @brief One PPA Blend pass: out = bg*(1 - a) + fg*a, RGB565 throughout.
  *
  * All three pictures are @p w x @p h with no offsets (the Blend engine cannot

@@ -681,8 +681,11 @@ static void handle_websocket_message(int index, const char *payload, int len) {
             audio_alert_speak_event_id(VOICE_EV_CONDITIONS_SAFE, index);
             nina_event_log_add(EVENT_SEV_SUCCESS, index, "Observatory is safe");
         } else {
-            if (toast_allowed(index, 7))
-                ws_toast(index, TOAST_ERROR, "UNSAFE");
+            if (toast_allowed(index, 7)) {
+                char host[48];
+                get_instance_hostname(index, host, sizeof(host));
+                nina_toast_show_safety("%s%sUNSAFE", host, host[0] ? ": " : "");
+            }
             nina_event_log_add(EVENT_SEV_ERROR, index, "Observatory UNSAFE!");
         }
         /* Only the SAFE edge speaks from here.  The UNSAFE edge is announced by

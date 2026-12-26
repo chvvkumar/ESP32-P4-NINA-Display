@@ -4,7 +4,7 @@
  * @file nina_sky_scene.h
  * @brief The sky scene renderer shared by NINA page layouts 8 ("Horizon",
  *        nina_layout_ground.c) and 9 ("Horizon (Minimal)",
- *        nina_layout_skywords.c). Compiled into BOTH panel families.
+ *        nina_layout_skywords.c). Compiled into every panel family.
  *
  * One full-panel LVGL object with one LV_EVENT_DRAW_MAIN_END callback that
  * issues lv_draw_rect / lv_draw_line / lv_draw_arc / lv_draw_triangle calls
@@ -41,7 +41,7 @@
  * every field it needs out of @p d. The scene's own lv_timer runs in the LVGL
  * task and NEVER touches nina_client_t, so it can never invert that order.
  *
- * MEMORY. The scene state (path, draw list, sky strips, Moon glow picture, star vectors, about 170 KB)
+ * MEMORY. The scene state (path, draw list, sky strips, Moon glow picture, star vectors, about 720 KB)
  * is one heap_caps_calloc(MALLOC_CAP_SPIRAM) block, freed from the object's
  * LV_EVENT_DELETE together with the timer. Deleting the page root (any slot
  * rebuild) therefore frees everything; there is no destroy call.
@@ -64,13 +64,21 @@ typedef struct {
      *  and keeps the horizon at the look direction at or above it. 0 = no
      *  band (layout 9): the frame is the whole safe area. */
     int ground_band_top;
+    /** Landscape layout 8: draw the sky as a panorama (sky_pano.h, azimuth
+     *  and altitude mapped linearly) with the level horizon on row
+     *  SKY_PANO_FLOOR_Y. The telescope, the grass, the beam and the slew trail
+     *  keep the camera, held level at a fixed zoom; only its yaw moves, and
+     *  the tube is turned so that its beam ends on the drawn target. Use with
+     *  ground_band_top 0. false = the camera for everything. */
+    bool panorama;
 } nina_sky_scene_opts_t;
 
 /**
- * Create the scene as a full-panel (screen_size() square) child of @p parent
+ * Create the scene as a full-panel (screen_w() x screen_h()) child of @p parent
  * at (0,0), not clickable and not scrollable, so swipes and taps reach the
  * page underneath. Create it FIRST so the layout's labels draw over it.
- * Frame: square panel -> rect 24..S-24 (y1 = ground_band_top when set);
+ * Frame: square and landscape panel -> rect 24..w-24, 24..h-24 (y1 =
+ * ground_band_top when set);
  * round panel -> disc about the panel centre, r = screen_safe_radius() - 8,
  * cut at ground_band_top when set. The camera starts snapped (no fly) to the
  * home pose. Returns NULL when the PSRAM block cannot be allocated (the

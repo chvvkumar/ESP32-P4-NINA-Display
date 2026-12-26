@@ -212,7 +212,7 @@ void update_series_colors(void) {
 void update_threshold_lines(int y_min_x100, int y_max_x100) {
     if (!chart) return;
 
-    int instance_idx = return_page_index - 1;
+    int instance_idx = return_page_index - NINA_PAGE_OFFSET;
     if (instance_idx < 0) instance_idx = 0;
     if (instance_idx >= MAX_NINA_INSTANCES) instance_idx = MAX_NINA_INSTANCES - 1;
 
@@ -224,11 +224,10 @@ void update_threshold_lines(int y_min_x100, int y_max_x100) {
     }
 
     int gb = app_config_get()->color_brightness;
-    int chart_h = lv_obj_get_height(chart);
-    int chart_w = lv_obj_get_width(chart);
-    int pad = GR_CHART_PAD;
-    int data_h = chart_h - 2 * pad;
-    int data_w = chart_w - 2 * pad;
+    /* The area the series are drawn in. A child's position already starts at its
+     * top left corner, so no padding is added below. */
+    int data_h = lv_obj_get_content_height(chart);
+    int data_w = lv_obj_get_content_width(chart);
     int y_range = y_max_x100 - y_min_x100;
 
     /* Build threshold entries */
@@ -257,7 +256,7 @@ void update_threshold_lines(int y_min_x100, int y_max_x100) {
             entries[i].val_x100 >= y_min_x100 && entries[i].val_x100 <= y_max_x100) {
 
             float frac = (float)(entries[i].val_x100 - y_min_x100) / (float)y_range;
-            int pixel_y = pad + (int)(data_h * (1.0f - frac));
+            int pixel_y = (int)(data_h * (1.0f - frac));
 
             thresh_line_pts[i][0].x = 0;
             thresh_line_pts[i][0].y = 0;
@@ -267,7 +266,7 @@ void update_threshold_lines(int y_min_x100, int y_max_x100) {
             lv_line_set_points(thresh_lines[i], thresh_line_pts[i], 2);
             uint32_t color = app_config_apply_brightness(entries[i].color, gb);
             lv_obj_set_style_line_color(thresh_lines[i], lv_color_hex(color), 0);
-            lv_obj_set_pos(thresh_lines[i], pad, pixel_y);
+            lv_obj_set_pos(thresh_lines[i], 0, pixel_y);
             lv_obj_clear_flag(thresh_lines[i], LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(thresh_lines[i], LV_OBJ_FLAG_HIDDEN);
@@ -301,7 +300,7 @@ void show_loading_state(void) {
 void nina_graph_overlay_create(lv_obj_t *parent) {
     overlay = lv_obj_create(parent);
     lv_obj_remove_style_all(overlay);
-    lv_obj_set_size(overlay, screen_size(), screen_size());
+    lv_obj_set_size(overlay, screen_w(), screen_h());
     lv_obj_set_style_bg_color(overlay, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
     lv_obj_set_flex_flow(overlay, LV_FLEX_FLOW_COLUMN);
@@ -478,6 +477,8 @@ void nina_graph_overlay_create(lv_obj_t *parent) {
      * shipped ones on both families. */
 #if CONFIG_NINA_FAMILY_ROUND
     graph_round_fit();
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+    graph_landscape_fit();
 #endif
 }
 
@@ -541,6 +542,10 @@ bool nina_graph_visible(void) {
     return overlay && !lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN);
 }
 
+int nina_graph_get_rig(void) {
+    return nina_graph_visible() ? return_page_index - NINA_PAGE_OFFSET : -1;
+}
+
 bool nina_graph_requested(void) {
     return graph_requested;
 }
@@ -568,6 +573,7 @@ int nina_graph_get_requested_points(void) {
 
 void nina_graph_set_rms_data(const graph_rms_data_t *data) {
     if (!overlay || !chart || !data) return;
+    if (current_type != GRAPH_TYPE_RMS) return;   /* late result of the other graph */
     if (lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN)) return;
 
     int count = data->count;
@@ -632,7 +638,7 @@ void nina_graph_set_rms_data(const graph_rms_data_t *data) {
 
     /* Update summary */
     if (lbl_summary) {
-        lv_label_set_text_fmt(lbl_summary, "RA:%.2f\" DEC:%.2f\" Tot:%.2f\"",
+        lv_label_set_text_fmt(lbl_summary, GR_RMS_SUMMARY_FMT,
                               data->rms_ra, data->rms_dec, data->rms_total);
     }
 
@@ -643,6 +649,7 @@ void nina_graph_set_rms_data(const graph_rms_data_t *data) {
 
 void nina_graph_set_hfr_data(const graph_hfr_data_t *data) {
     if (!overlay || !chart || !data) return;
+    if (current_type != GRAPH_TYPE_HFR) return;   /* late result of the other graph */
     if (lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN)) return;
 
     int count = data->count;
@@ -704,7 +711,7 @@ void nina_graph_set_hfr_data(const graph_hfr_data_t *data) {
     /* Update summary */
     if (lbl_summary) {
         float avg = (count > 0) ? (sum / count) : 0;
-        lv_label_set_text_fmt(lbl_summary, "Avg:%.2f  (%d imgs)", avg, count);
+        lv_label_set_text_fmt(lbl_summary, GR_HFR_SUMMARY_FMT, avg, count);
     }
 
     /* Hide loading, show legend */
@@ -780,6 +787,10 @@ void apply_chart_theme(void) {
 
     /* Update series colors for theme */
     update_series_colors();
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    graph_landscape_restyle();
+#endif
 }
 
 void nina_graph_overlay_apply_theme(void) {

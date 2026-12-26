@@ -59,7 +59,7 @@
 #include <string.h>
 
 #include "radar_wms.h"    /* radar_wms_merc_x/y, radar_wms_find */
-#include "screen_geom.h"  /* screen_size(): the frame is the panel width */
+#include "screen_geom.h"  /* screen_w()/screen_h()/screen_size(): the frame is the panel */
 #include "sun_pos.h"      /* sun_elevation_deg(): day/night pick for a photo layer */
 
 #define CLOUDS_URL_MAX        RADAR_WMS_URL_MAX   /* 512: the GIBS GetMap URL is ~290 chars, 302 worst
@@ -71,10 +71,25 @@
 #define CLOUDS_GIBS_PERIOD_S  600u                /* GOES/Himawari ABI-AHI cadence, PT10M; also the
                                                     DescribeDomains default when a segment omits PTnM */
 #define CLOUDS_FALLBACK_LAG_S 3000u               /* 50 min behind wall clock when the domain fetch fails */
-/* Frame size in pixels, which is the panel width. The GIBS GetMap WIDTH/HEIGHT
- * and the EPSG:3857 bbox half-width are BOTH derived from this number: change
- * one without the other and the map scale silently changes. */
-#define CLOUDS_PX             (screen_size())
+/* Frame size in pixels: the whole panel on landscape, the square of side
+ * screen_size() elsewhere. The GIBS GetMap WIDTH/HEIGHT and the EPSG:3857 bbox
+ * half extents are BOTH derived from these numbers: change one without the
+ * other and the map scale silently changes. The host test overrides them. */
+#ifndef CLOUDS_PX_W
+#ifdef CONFIG_NINA_FAMILY_LANDSCAPE
+#define CLOUDS_PX_W           (screen_w())
+#else
+#define CLOUDS_PX_W           (screen_size())
+#endif
+#endif
+#ifndef CLOUDS_PX_H
+#ifdef CONFIG_NINA_FAMILY_LANDSCAPE
+#define CLOUDS_PX_H           (screen_h())
+#else
+#define CLOUDS_PX_H           (screen_size())
+#endif
+#endif
+#define CLOUDS_PX             CLOUDS_PX_W
 #define CLOUDS_ZOOM_MIN       5
 #define CLOUDS_ZOOM_MAX       9
 #define CLOUDS_DOMAIN_BACK_S  (3u * 3600u)        /* DescribeDomains window: now-3h .. now+1h */
@@ -312,18 +327,30 @@ static inline const char *clouds_eumet_basemap_suffix(uint8_t bm)
     return s_clouds_eumet_basemaps[(bm < CLOUDS_BASEMAP_COUNT) ? bm : 0];
 }
 
-/* Half-width of the CLOUDS_PX box in Web-Mercator metres at Web-Mercator zoom
- * @p zoom (clamped 5..9): CLOUDS_PX px * (world circumference / (256 * 2^zoom)) / 2. */
-static inline float clouds_half_m(uint8_t zoom)
+/* Half extent of @p px pixels in Web-Mercator metres at Web-Mercator zoom
+ * @p zoom (clamped 5..9): px * (world circumference / (256 * 2^zoom)) / 2. */
+static inline float clouds_half_px_m(int px, uint8_t zoom)
 {
     if (zoom < CLOUDS_ZOOM_MIN) zoom = CLOUDS_ZOOM_MIN;
     if (zoom > CLOUDS_ZOOM_MAX) zoom = CLOUDS_ZOOM_MAX;
-    return ((float)CLOUDS_PX / 2.0f) * 40075016.686f / (256.0f * (float)(1u << zoom));
+    return ((float)px / 2.0f) * 40075016.686f / (256.0f * (float)(1u << zoom));
+}
+
+/* Half-width of the frame's box. */
+static inline float clouds_half_m(uint8_t zoom)
+{
+    return clouds_half_px_m(CLOUDS_PX_W, zoom);
+}
+
+/* Half-height of the frame's box. */
+static inline float clouds_half_h_m(uint8_t zoom)
+{
+    return clouds_half_px_m(CLOUDS_PX_H, zoom);
 }
 
 /* Full width of the Web-Mercator world in metres. A box that would run past
  * either edge is SHIFTED back inside, not shrunk, so the picture stays
- * CLOUDS_PX wide with no black band near the date line (spec 3.5). */
+ * CLOUDS_PX_W wide with no black band near the date line (spec 3.5). */
 #define CLOUDS_MERC_MAX 20037508.0f
 
 /* How far east the box has to move, in metres, to keep it inside the world:
@@ -341,7 +368,7 @@ static inline float clouds_clamp_shift_m(float lon, uint8_t zoom)
     return 0.0f;
 }
 
-/* Square EPSG:3857 box centred on lat/lon, clamped into the world in x.
+/* EPSG:3857 box of the frame centred on lat/lon, clamped into the world in x.
  * Latitude is clamped to +-85 inside radar_wms_merc_y(). (0,0) is a valid
  * centre (Gulf of Guinea), no special case. */
 static inline void clouds_bbox(float lat, float lon, uint8_t zoom,
@@ -350,10 +377,11 @@ static inline void clouds_bbox(float lat, float lon, uint8_t zoom,
     float cx = radar_wms_merc_x(lon) + clouds_clamp_shift_m(lon, zoom);
     float cy = radar_wms_merc_y(lat);
     float half = clouds_half_m(zoom);
+    float half_h = clouds_half_h_m(zoom);
     if (minx) *minx = cx - half;
-    if (miny) *miny = cy - half;
+    if (miny) *miny = cy - half_h;
     if (maxx) *maxx = cx + half;
-    if (maxy) *maxy = cy + half;
+    if (maxy) *maxy = cy + half_h;
 }
 
 /* clouds_bbox(), rounded to whole metres for the GetMap BBOX and then widened
@@ -386,14 +414,14 @@ static inline void clouds_bbox_rounded(float lat, float lon, uint8_t zoom,
     if (minx == NULL || miny == NULL || maxx == NULL || maxy == NULL) return;
     const bool west_pinned = fminx <= -CLOUDS_MERC_MAX;
     const bool east_pinned = fmaxx >=  CLOUDS_MERC_MAX;
-    radar_wms_square_pixels(minx, miny, maxx, maxy, CLOUDS_PX, CLOUDS_PX, west_pinned, east_pinned);
+    radar_wms_square_pixels(minx, miny, maxx, maxy, CLOUDS_PX_W, CLOUDS_PX_H, west_pinned, east_pinned);
 }
 
-/* Where the CLOUDS_PX window sits on the world, in one or two pieces.
+/* Where the frame's window sits on the world, in one or two pieces.
  *
  * parts == 1 is every ordinary location: box[0] is exactly what clouds_bbox()
  * gives (its clamp shift included, which is then 0 or under half a pixel),
- * px_x[0] == 0 and px_w[0] == CLOUDS_PX, so the single-request URL is byte for
+ * px_x[0] == 0 and px_w[0] == CLOUDS_PX_W, so the single-request URL is byte for
  * byte the string this header produced before the split existed.
  *
  * parts == 2 means the CENTRED window crosses +-180. Part 0 is the WEST half
@@ -425,7 +453,7 @@ typedef struct {
 static inline void clouds_split(float lat, float lon, uint8_t zoom, clouds_split_t *s)
 {
     if (s == NULL) return;
-    const int   px   = CLOUDS_PX;
+    const int   px   = CLOUDS_PX_W;
     const float half = clouds_half_m(zoom);
     const float mpp  = 2.0f * half / (float)px;      /* metres per pixel, both parts */
     const float cx   = radar_wms_merc_x(lon);        /* NO clamp shift: centred */
@@ -452,8 +480,8 @@ static inline void clouds_split(float lat, float lon, uint8_t zoom, clouds_split
     }
     const float cy = radar_wms_merc_y(lat);
     s->parts   = 2;
-    s->miny    = cy - half;
-    s->maxy    = cy + half;
+    s->miny    = cy - clouds_half_h_m(zoom);
+    s->maxy    = cy + clouds_half_h_m(zoom);
     s->maxx[0] = CLOUDS_MERC_MAX;
     s->minx[0] = CLOUDS_MERC_MAX - (float)w0 * mpp;
     s->px_x[0] = 0;
@@ -618,7 +646,7 @@ static inline bool clouds_eumet_frame_url(char *out, size_t sz, const clouds_sat
                      "&bgcolor=0x000000",
                      clouds_sat_layer(sat, role), clouds_eumet_basemap_suffix(basemap),
                      minx, miny, maxx, maxy,
-                     CLOUDS_PX, CLOUDS_PX, tstr);
+                     CLOUDS_PX_W, CLOUDS_PX_H, tstr);
     if (n < 0 || (size_t)n >= sz) {
         out[0] = '\0';
         return false;
@@ -630,7 +658,7 @@ static inline bool clouds_eumet_frame_url(char *out, size_t sz, const clouds_sat
  * satellite is never split (clouds_split() refuses it) and has its own builder,
  * so this returns false rather than sending a GIBS request for one.
  *
- * WIDTH is the part width, HEIGHT is always CLOUDS_PX. The rounded box is
+ * WIDTH is the part width, HEIGHT is always CLOUDS_PX_H. The rounded box is
  * widened for the GIBS square-or-wider-pixel rule through the same shared
  * helper clouds_bbox_rounded() uses, with the part's PINNED side declared: a
  * part of a split is edge-pinned on exactly one x side (part 0 on its east
@@ -660,7 +688,7 @@ static inline bool clouds_frame_url_part(char *out, size_t sz, float lat, float 
     long maxy = (long)lroundf(sp->maxy);
     const bool west_pinned = (sp->parts == 2) ? (i == 1) : (sp->minx[0] <= -CLOUDS_MERC_MAX);
     const bool east_pinned = (sp->parts == 2) ? (i == 0) : (sp->maxx[0] >=  CLOUDS_MERC_MAX);
-    radar_wms_square_pixels(&minx, &miny, &maxx, &maxy, sp->px_w[i], CLOUDS_PX,
+    radar_wms_square_pixels(&minx, &miny, &maxx, &maxy, sp->px_w[i], CLOUDS_PX_H,
                             west_pinned, east_pinned);
     int n = snprintf(out, sz,
                      CLOUDS_GIBS_BASE "wms/epsg3857/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0"
@@ -669,7 +697,7 @@ static inline bool clouds_frame_url_part(char *out, size_t sz, float lat, float 
                      clouds_sat_layer(sat, clouds_role(ch, lat, lon, stamp)),
                      clouds_basemap_suffix(basemap),
                      minx, miny, maxx, maxy,
-                     sp->px_w[i], CLOUDS_PX, tstr);
+                     sp->px_w[i], CLOUDS_PX_H, tstr);
     if (n < 0 || (size_t)n >= sz) {
         out[0] = '\0';
         return false;
@@ -1032,31 +1060,43 @@ static inline bool clouds_px_near_black(uint16_t v)
 #define CLOUDS_HOLE_CELL_PCT   75   /* >= this % of a cell's ref-lit samples gone black = hole */
 #define CLOUDS_HOLE_MIN_LIT_Q  4    /* ref cell needs >= samples/4 lit to be judged at all */
 #define CLOUDS_HOLE_MIN_CELL_N 8    /* and at least this many samples (tiny frames say nothing) */
-static inline bool clouds_frame_holes(const uint16_t *f, const uint16_t *ref,
-                                      int w, int h, int stride_px)
+#define CLOUDS_HOLE_MAX_CELLS  60   /* largest grid: the landscape frame's 10x6 */
+static inline bool clouds_frame_holes_grid(const uint16_t *f, const uint16_t *ref,
+                                           int w, int h, int stride_px,
+                                           int cols, int rows)
 {
     if (f == NULL || ref == NULL || w <= 0 || h <= 0) return false;
+    if (cols <= 0 || rows <= 0 || cols * rows > CLOUDS_HOLE_MAX_CELLS) return false;
     if (stride_px < w) stride_px = w;
-    enum { NCELL = CLOUDS_HOLE_CELLS * CLOUDS_HOLE_CELLS };
-    uint32_t n[NCELL] = {0}, lit[NCELL] = {0}, hole[NCELL] = {0};
+    uint32_t n[CLOUDS_HOLE_MAX_CELLS] = {0};
+    uint32_t lit[CLOUDS_HOLE_MAX_CELLS] = {0};
+    uint32_t hole[CLOUDS_HOLE_MAX_CELLS] = {0};
     for (int y = 0; y < h; y += CLOUDS_BLANK_STEP) {
         const uint16_t *fr = f   + (size_t)y * (size_t)stride_px;
         const uint16_t *rr = ref + (size_t)y * (size_t)stride_px;
-        int row = (y * CLOUDS_HOLE_CELLS / h) * CLOUDS_HOLE_CELLS;
+        int row = (y * rows / h) * cols;
         for (int x = 0; x < w; x += CLOUDS_BLANK_STEP) {
-            int c = row + x * CLOUDS_HOLE_CELLS / w;
+            int c = row + x * cols / w;
             n[c]++;
             if (clouds_px_near_black(rr[x])) continue;
             lit[c]++;
             if (clouds_px_near_black(fr[x])) hole[c]++;
         }
     }
-    for (int c = 0; c < NCELL; c++) {
+    for (int c = 0; c < cols * rows; c++) {
         if (n[c] < CLOUDS_HOLE_MIN_CELL_N) continue;
         if (lit[c] * (uint32_t)CLOUDS_HOLE_MIN_LIT_Q < n[c]) continue;
         if (hole[c] * 100u >= lit[c] * (uint32_t)CLOUDS_HOLE_CELL_PCT) return true;
     }
     return false;
+}
+
+/* The square-frame grid. */
+static inline bool clouds_frame_holes(const uint16_t *f, const uint16_t *ref,
+                                      int w, int h, int stride_px)
+{
+    return clouds_frame_holes_grid(f, ref, w, h, stride_px,
+                                   CLOUDS_HOLE_CELLS, CLOUDS_HOLE_CELLS);
 }
 
 static inline bool clouds_frame_incomplete(const uint16_t *rgb565, int w, int h,

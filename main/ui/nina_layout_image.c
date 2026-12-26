@@ -23,10 +23,10 @@
  * no LVGL object; the matching latch write lives in
  * nina_layout_image_note_capture_request(), which does take the lock's caller.
  *
- * Family split: the builder below is the SQUARE one and is compiled out of the
- * round binary, where nina_layout_image_round.c defines the same four entry
- * points (radial board 2). The retained-capture store and its handoff, at the
- * bottom of this file, are compiled on both families and serve all four capture
+ * Family split: the builder below is the SQUARE one. The round and landscape
+ * binaries take the same four entry points from nina_layout_image_round.c
+ * (radial board 2) and nina_layout_image_landscape.c. The retained-capture store and its handoff, at the
+ * bottom of this file, are compiled on every family and serve all four capture
  * layouts (1 Image-forward, 2 Halo, 3 Meridian, 4 Orbit), including the one-off
  * COVER pre-scale layout 2 asks for.
  */
@@ -47,17 +47,16 @@
 #include "ui_helpers.h"
 
 /* Everything from here to the capture handoff is the SQUARE Image-forward
- * builder. On the round family nina_layout_image_round.c defines the same
- * three entry points and these bodies would be unreferenced, so the whole
- * region is compiled out (addendum section 6 rule 2). The retained-capture
- * store below the guard is shared by both families, and so are the two helpers
- * the square builder also calls: their prototypes stay here, above the guard,
- * so no square call site precedes a declaration. */
+ * builder. The round and landscape families define the same entry points in
+ * their own files, so the whole region is compiled out there. The
+ * retained-capture store below the guard is shared by every family, and so are
+ * the two helpers the square builder also calls: their prototypes stay here,
+ * above the guard, so no square call site precedes a declaration. */
 
 static bool      if_red_night(void);
 static void      if_release(int instance);
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_SQUARE
 
 LV_FONT_DECLARE(lv_font_material_safety);
 LV_FONT_DECLARE(lv_font_hanken_bold_64);
@@ -81,8 +80,8 @@ LV_FONT_DECLARE(lv_font_hanken_bold_28);
 #define IF_FONT_FILTER    (&lv_font_montserrat_24)
 #define IF_EXP_TOTAL_GAP  2     /* exposure length -> elapsed digits */
 
-/* The page root IS full-bleed 720x720 for this layout: create_dashboard_page()
- * in nina_dashboard.c sizes it screen_size() square and offsets it by
+/* The page root IS full-bleed (the whole panel) for this layout:
+ * create_dashboard_page() in nina_dashboard.c sizes it and offsets it by
  * -OUTER_PADDING to negate main_cont's padding (same trick as the six image
  * pages in nina_image_page.c). The two text groups hug the panel edges; only
  * their inner padding keeps the glyphs off the physical edge. */
@@ -224,7 +223,7 @@ void nina_layout_image_create(dashboard_page_t *p, lv_obj_t *parent, int page_in
      * NULL source) even when there is no capture so the tap target for the
      * full-screen preview is always present. */
     p->alt.cap_img = lv_image_create(parent);
-    lv_obj_set_size(p->alt.cap_img, screen_size(), screen_size());
+    lv_obj_set_size(p->alt.cap_img, screen_w(), screen_h());
     lv_obj_center(p->alt.cap_img);
     /* ponytail: LVGL software-scales the cover fit on redraw (PPA only helps at
      * 1.0x). Fine for a background that changes once per sub; if it ever shows
@@ -461,14 +460,15 @@ void nina_layout_image_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t rms_c;
         if (d->guider.rms_total > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f\"", (double)d->guider.rms_total);
-            rms_c = red ? current_theme->rms_color
+            /* app_config_get_rms_color() has the brightness applied already. */
+            rms_c = red ? if_dim(current_theme->rms_color, gb)
                         : app_config_get_rms_color(d->guider.rms_total, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            rms_c = current_theme->label_color;
+            rms_c = if_dim(current_theme->label_color, gb);
         }
         if_set_text(p->alt.lbl_rms, buf);
-        lv_obj_set_style_text_color(p->alt.lbl_rms, lv_color_hex(if_dim(rms_c, gb)), 0);
+        lv_obj_set_style_text_color(p->alt.lbl_rms, lv_color_hex(rms_c), 0);
     }
 
     /* Counter "done / target". */
@@ -512,9 +512,9 @@ void nina_layout_image_update(dashboard_page_t *p, const nina_client_t *d,
     if (d->exposure_total <= 0.0f) if_elapsed_cb(p, -1);
 }
 
-#endif  /* !CONFIG_NINA_FAMILY_ROUND */
+#endif  /* CONFIG_NINA_FAMILY_SQUARE */
 
-/* ── capture handoff, compiled on both families ──────────────────────────── */
+/* ── capture handoff, compiled on every family ──────────────────────────── */
 
 typedef struct {
     uint8_t        *buf;      /* PSRAM RGB565, owned here, freed with free() */
@@ -542,10 +542,15 @@ bool nina_layout_uses_capture(uint8_t layout) {
      * bodies are picture boards under the shared overlay, so they join the
      * round-only list too; their square bodies draw no picture at all, so
      * they stay out of the shared return below. Id 6 is also retired. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Dashboard, Image-forward and Night rail have a picture box. */
+    return (layout == 0 || layout == 1 || layout == 5);
+#else
 #if CONFIG_NINA_FAMILY_ROUND
     if (layout == 0 || layout == 5 || layout == 7) return true;
 #endif
     return (layout == 1 || layout == 2 || layout == 4);
+#endif
 }
 
 bool nina_layout_image_has_capture(int instance) {
@@ -565,6 +570,30 @@ nina_capture_fit_t nina_layout_capture_fit(uint8_t layout) {
 #endif
     return (layout == 2 || layout == 4) ? NINA_CAPTURE_FIT_COVER
                                         : NINA_CAPTURE_FIT_CONTAIN;
+}
+
+bool nina_layout_capture_same(uint8_t a, uint8_t b) {
+    if (!nina_layout_uses_capture(a) || !nina_layout_uses_capture(b)) return false;
+    if (screen_is_landscape()) return a == b;
+    return nina_layout_capture_fit(a) == nina_layout_capture_fit(b);
+}
+
+void nina_layout_capture_request_size(uint8_t layout, bool full_view, int *w, int *h) {
+    if (!screen_is_landscape()) {
+        *w = screen_w();
+        *h = screen_h();
+        return;
+    }
+    /* Picture boxes of the 1024x600 designs. */
+    *w = 908;                    /* full-screen picture, beside its Back button */
+    *h = 600;
+    if (full_view) return;
+    switch (layout) {
+        case 0: *w = 242; *h = 166; break;
+        case 1: *w = 780; *h = 516; break;
+        case 5: *w = 318; *h = 212; break;
+        default: break;
+    }
 }
 
 /* Crop the centre square out of the decoded frame and scale it to the panel in
@@ -703,6 +732,23 @@ void nina_layout_image_set_capture(int instance, uint8_t *rgb565,
     lv_image_align_t align = LV_IMAGE_ALIGN_CONTAIN;
     if (nina_layout_capture_fit(p->layout) == NINA_CAPTURE_FIT_COVER
         && if_cover_prescale(&rgb565, &w, &h, &size)) {
+        align = LV_IMAGE_ALIGN_CENTER;
+    }
+
+    /* Landscape: the whole picture at 1:1 in the layout's box, scaled down once
+     * when it is larger. An oversized buffer must never reach the widget, which
+     * would crop it. */
+    if (screen_is_landscape()) {
+        int box_w, box_h;
+        nina_layout_capture_request_size(p->layout, false, &box_w, &box_h);
+        if (w > (uint32_t)box_w || h > (uint32_t)box_h) {
+            size_t fit_size = 0;
+            uint8_t *fit = ppa_fit_rgb565(rgb565, w, h, box_w, box_h, &w, &h, &fit_size);
+            free(rgb565);
+            if (!fit) return;
+            rgb565 = fit;
+            size = (uint32_t)fit_size;
+        }
         align = LV_IMAGE_ALIGN_CENTER;
     }
 

@@ -30,7 +30,11 @@
  * Any source field ("path" for JSON, "entity_id"/"attr" for HA) is IGNORED here
  * and parsed only by the page's client.
  *
- * Caps: 6 rows, 4 tiles/row, JSON_MAX_TILES tiles total.
+ * Caps: 6 saved rows, TILE_ROW_CAP (5) tiles across, JSON_MAX_TILES tiles in
+ * total. No tile of those rows is dropped, because a dropped tile would shift
+ * every later value: a longer row goes on in an extra row, and pages with more
+ * rows than the panel draws (3 on landscape, 6 elsewhere) are spread evenly over
+ * fewer rows in the same order (tile_layout.h).
  *
  * LVGL lock: every function runs with the display lock held BY THE CALLER
  * (matches nina_allsky.c / nina_json.c); this module never takes the lock.

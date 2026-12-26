@@ -27,6 +27,7 @@ typedef enum {
     BOARD_CTRL_UNKNOWN = 0,
     BOARD_CTRL_JD9365,   /* both round panels */
     BOARD_CTRL_ST7703,   /* square 4B panel   */
+    BOARD_CTRL_EK79007,  /* landscape 7B panel, no captured id yet */
 } board_controller_t;
 
 /**
@@ -50,7 +51,7 @@ board_controller_t board_detect_controller(const board_rddid_entry_t *table,
                                            size_t count,
                                            const uint8_t rddid[3]);
 
-/** @brief "ST7703", "JD9365" or "unknown". */
+/** @brief "ST7703", "JD9365", "EK79007" or "unknown". */
 const char *board_detect_controller_name(board_controller_t controller);
 
 #ifdef __cplusplus

@@ -54,6 +54,15 @@ static lv_obj_t *r_label(lv_obj_t *parent, const lv_font_t *font)
     return l;
 }
 
+/** Reconnect cue, centred at @p y. On the root, so it never dims. */
+static lv_obj_t *r_cue(lv_obj_t *root, int y)
+{
+    lv_obj_t *l = r_label(root, &lv_font_montserrat_28);
+    lv_label_set_text(l, "Reconnecting...");
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
+    return l;
+}
+
 /** Translucent chord cap over the disc. The panel clips it to a segment. */
 static lv_obj_t *r_cap(lv_obj_t *parent, int y, int h)
 {
@@ -123,6 +132,8 @@ static void build_sky(lv_obj_t *root, lv_obj_t *content, const adsb_slots_t *s)
     lv_obj_set_width(*s->lbl_strip, screen_size());
     lv_obj_set_style_text_align(*s->lbl_strip, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(*s->lbl_strip, LV_ALIGN_TOP_MID, 0, 4);
+    /* Same line as the count, which hides while the cue shows. */
+    *s->sky_cue = r_cue(root, screen_size() - ADSBR_CAP_H + 4);
 }
 
 /* -- Radar Scope --------------------------------------------------------- */
@@ -218,6 +229,7 @@ static void build_scope(lv_obj_t *root, lv_obj_t *content, const adsb_slots_t *s
 /* Board, board 7. Rows are cut to the chord at their own narrow edge, so the
  * stack tapers into a lens; the rail keeps ONE extent on every row so the five
  * dots share one distance scale and can be compared down the column. */
+#define ADSBR_BD_CUE_DY    (-222)   /* reconnect cue, above the lead callsign */
 #define ADSBR_BD_LEAD_DY   (-174)
 #define ADSBR_BD_SUB_DY     (-82)
 #define ADSBR_BD_ROW_Y0     (-38)
@@ -338,6 +350,12 @@ void adsb_round_build(lv_obj_t *root, lv_obj_t *content,
 {
     /* Defaults first: build_scope() and build_board() write into g. */
     *g = (adsb_geom_t){
+        .disc_cx     = screen_center(),
+        .disc_cy     = screen_center(),
+        .disc_edge_r = screen_center() - 4,
+        .tag_w       = ADSBR_TAG_W,
+        .field       = { 0, 0, screen_size(), screen_size() },
+        .drag_in_disc_only = false,
         .card_off_v = { ADSBR_SKY_CARD_V, ADSBR_SCOPE_CARD },
         .card_off_h = { ADSBR_SKY_CARD_H, ADSBR_SCOPE_CARD },
         .card_off_diag = ADSBR_SCOPE_CARD_DIAG,
@@ -381,4 +399,6 @@ void adsb_round_build(lv_obj_t *root, lv_obj_t *content,
     build_sky(root, content, s);
 
     build_scope(root, content, s, g);
+
+    *s->board_cue = r_cue(root, screen_center() + ADSBR_BD_CUE_DY);
 }

@@ -555,14 +555,15 @@ void nina_round_overlay_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t c;
         if (d->guider.rms_total > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f\"", (double)d->guider.rms_total);
-            c = red ? current_theme->rms_color
+            /* app_config_get_rms_color() has the brightness applied already. */
+            c = red ? rov_dim(current_theme->rms_color, gb)
                     : app_config_get_rms_color(d->guider.rms_total, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            c = current_theme->label_color;
+            c = rov_dim(current_theme->label_color, gb);
         }
         ui_label_set_text(p->alt.ov.lbl_rms, buf);
-        rov_set_color(p->alt.ov.lbl_rms, rov_dim(c, gb));
+        rov_set_color(p->alt.ov.lbl_rms, c);
     }
 
     /* HFR, threshold tone. */
@@ -571,14 +572,15 @@ void nina_round_overlay_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t c;
         if (d->hfr > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f", (double)d->hfr);
-            c = red ? current_theme->hfr_color
+            /* app_config_get_hfr_color() has the brightness applied already. */
+            c = red ? rov_dim(current_theme->hfr_color, gb)
                     : app_config_get_hfr_color(d->hfr, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            c = current_theme->label_color;
+            c = rov_dim(current_theme->label_color, gb);
         }
         ui_label_set_text(p->alt.ov.lbl_hfr, buf);
-        rov_set_color(p->alt.ov.lbl_hfr, rov_dim(c, gb));
+        rov_set_color(p->alt.ov.lbl_hfr, c);
     }
 
     /* Filter name in its configured colour, and the rim arc follows it. The

@@ -195,7 +195,8 @@ const uint16_t *adsb_basemap_render(float up_deg, int *side_out)
         return NULL;
     }
 
-    int D = screen_size();
+    /* The disc is as tall as the panel's shorter side, so the buffer is too. */
+    int D = (screen_w() < screen_h()) ? screen_w() : screen_h();
     if (s_disp == NULL) {
         s_disp = (uint16_t *)heap_caps_aligned_alloc(128, (size_t)D * D * 2, MALLOC_CAP_SPIRAM);
         if (s_disp == NULL) {

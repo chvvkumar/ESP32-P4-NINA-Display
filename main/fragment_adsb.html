@@ -40,15 +40,16 @@
 
         <div class="card">
           <div class="card-title"><span class="card-title-label">View <button type="button" class="help-btn" aria-label="About this section" onclick="toggleHelp(event,this)"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg></button></span></div>
-          <div class="help-popover"><div class="help-popover-title">View</div><p>Sky Dome draws the sky as seen looking straight up: the middle of the circle is directly overhead and the edge is the horizon. Radar Scope draws a flat map with distance from you, like a radar screen. Board is a plain list of the nearest aircraft with no picture. Tapping the page on the device also cycles through the three.</p><p>Minimum elevation hides aircraft that sit low on the horizon, where buildings and trees are in the way anyway.</p><p>Up direction turns the whole picture so that a compass direction of your choosing is at the top of the screen. Set it to the direction your house or window faces and what you see on screen matches what you see outside. Dragging on the device turns it too, and the two stay in step.</p></div>
+          <div class="help-popover"><div class="help-popover-title">View</div><p>Sky Dome draws the sky as seen looking straight up: the middle of the circle is directly overhead and the edge is the horizon. Radar Scope draws a flat map with distance from you, like a radar screen. Board is a plain list of the nearest aircraft with no picture. Tapping the page on the device also steps through the views.</p><p>Minimum elevation hides aircraft that sit low on the horizon, where buildings and trees are in the way anyway.</p><p>Up direction turns the whole picture so that a compass direction of your choosing is at the top of the screen. Set it to the direction your house or window faces and what you see on screen matches what you see outside. Dragging on the device turns it too, and the two stay in step.</p></div>
           <div class="field">
             <label class="field-label" for="flights_mode">View</label>
             <select class="input" id="flights_mode">
               <option value="0">Sky Dome</option>
               <option value="1">Radar Scope</option>
               <option value="2">Board</option>
+              <option value="3">Radar Scope with aircraft list</option>
             </select>
-            <div class="field-hint">How the aircraft are drawn; a tap on the device cycles through the same three.</div>
+            <div class="field-hint">How the aircraft are drawn. Tapping the page on the device also steps through the views.</div>
           </div>
           <div class="field">
             <label class="field-label" for="flights_icon_style">Radar Scope icons</label>

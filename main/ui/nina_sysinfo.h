@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sdkconfig.h"
 #include "lvgl.h"
 
 /**
@@ -19,3 +20,11 @@ void sysinfo_page_refresh(void);
  * @brief Apply the current theme to the system info page.
  */
 void sysinfo_page_apply_theme(void);
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/**
+ * @brief Add one sample (percent) to each history of the page. Any task, no
+ *        display lock needed. The page draws the last 28 samples.
+ */
+void sysinfo_history_sample(int rssi_pct, int heap_pct, int psram_pct);
+#endif

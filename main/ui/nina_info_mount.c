@@ -44,6 +44,7 @@ static lv_obj_t *lbl_mount_name  = NULL;
 /* Divider object (for theme updates) */
 static lv_obj_t *coord_divider   = NULL;
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* ── Status pill helper ──────────────────────────────────────────── */
 
 static lv_obj_t *make_status_pill(lv_obj_t *parent, const char *text, lv_obj_t **out_lbl) {
@@ -52,6 +53,7 @@ static lv_obj_t *make_status_pill(lv_obj_t *parent, const char *text, lv_obj_t *
     *out_lbl = lbl;
     return lbl;
 }
+#endif
 
 /* ── Build content ───────────────────────────────────────────────── */
 
@@ -64,6 +66,45 @@ void build_mount_content(lv_obj_t *content) {
     lbl_parked = lbl_home = lbl_slewing = lbl_mount_name = NULL;
     coord_divider = NULL;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const lv_font_t *f22 = &lv_font_montserrat_22;
+    info_land_frame(content);
+
+    lv_obj_t *card = info_land_card(content, 0, 0, 992, 108, "COORDINATES");
+    lv_obj_t *row = info_land_row(card);
+    lbl_ra_value  = info_land_cell(row, "RA", &lv_font_montserrat_36);
+    coord_divider = info_land_divider(row);
+    lbl_dec_value = info_land_cell(row, "DEC", &lv_font_montserrat_36);
+
+    card = info_land_card(content, 0, 122, 356, 250, "POSITION");
+    lbl_altitude  = info_land_kv(card, "Altitude", f22);
+    lbl_azimuth   = info_land_kv(card, "Azimuth", f22);
+    lbl_pier_side = info_land_kv(card, "Pier Side", f22);
+    lbl_alignment = info_land_kv(card, "Alignment", f22);
+
+    card = info_land_card(content, 370, 122, 262, 152, "TRACKING");
+    lbl_track_mode    = info_land_kv(card, "Mode", f22);
+    lbl_track_enabled = info_land_kv(card, "Enabled", f22);
+    lbl_sidereal      = info_land_kv(card, "Sidereal T", f22);
+
+    card = info_land_card(content, 370, 288, 262, 84, "MERIDIAN");
+    lbl_flip_time = info_land_kv(card, "Flip In", &lv_font_montserrat_28);
+
+    card = info_land_card(content, 646, 122, 346, 250, "SITE");
+    lbl_latitude  = info_land_kv(card, "Latitude", f22);
+    lbl_longitude = info_land_kv(card, "Longitude", f22);
+    lbl_elevation = info_land_kv(card, "Elevation", f22);
+
+    row = info_land_foot(content, NULL);
+    lv_obj_set_style_pad_column(row, 28, 0);
+    lbl_parked  = info_land_caption(ui_label(row, "Parked: --", f22, UI_THEME_COLOR(label_color)));
+    lbl_home    = info_land_caption(ui_label(row, "Home: --", f22, UI_THEME_COLOR(label_color)));
+    lbl_slewing = info_land_caption(ui_label(row, "Slewing: --", f22, UI_THEME_COLOR(label_color)));
+    lbl_mount_name = info_land_caption(ui_label(row, "Mount: --", f22, UI_THEME_COLOR(label_color)));
+    lv_obj_set_flex_grow(lbl_mount_name, 1);   /* the name takes the rest of the row */
+    lv_obj_set_style_text_align(lbl_mount_name, LV_TEXT_ALIGN_RIGHT, 0);
+    info_land_one_line(lbl_mount_name);
+#else
     /* Content uses column flow */
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(content, 10, 0);
@@ -209,6 +250,7 @@ void build_mount_content(lv_obj_t *content) {
         make_status_pill(status_row, "Slewing: --", &lbl_slewing);
         make_status_pill(status_row, "Mount: --",   &lbl_mount_name);
     }
+#endif
 }
 
 /* ── Populate data ───────────────────────────────────────────────── */
@@ -297,6 +339,7 @@ void populate_mount_data(const mount_detail_data_t *data) {
 
 /* ── Theme update ────────────────────────────────────────────────── */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void apply_theme_to_children_mount(lv_obj_t *obj);
 
 static void apply_theme_to_label_mount(lv_obj_t *obj) {
@@ -333,11 +376,16 @@ static void apply_theme_to_children_mount(lv_obj_t *obj) {
         apply_theme_to_children_mount(child);
     }
 }
+#endif
 
 void theme_mount_content(void) {
     if (!info_content || !current_theme) return;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    info_land_apply_theme(info_content);
+#else
     apply_theme_to_children_mount(info_content);
+#endif
 
     /* Divider between RA and Dec */
     if (coord_divider) {

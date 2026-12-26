@@ -260,7 +260,7 @@ void legend_item_cb(lv_event_t *e) {
         lv_chart_hide_series(chart, series, *hidden_flag);
         lv_chart_refresh(chart);
     }
-    lv_obj_set_style_opa(item, *hidden_flag ? LV_OPA_30 : LV_OPA_COVER, 0);
+    lv_obj_set_style_opa(item, *hidden_flag ? GR_LEGEND_OFF_OPA : LV_OPA_COVER, 0);
 }
 
 /* -- Rebuild the legend -------------------------------------------------- */
@@ -295,27 +295,27 @@ void rebuild_legend(void) {
     for (int i = 0; i < item_count; i++) {
         /* Pill button with series color background */
         lv_obj_t *btn = lv_button_create(legend_cont);
-        lv_obj_set_height(btn, 36);
+        lv_obj_set_height(btn, GR_LEGEND_H);
         lv_obj_set_width(btn, LV_SIZE_CONTENT);
-        lv_obj_set_style_min_width(btn, 48, 0);
-        lv_obj_set_style_radius(btn, 18, 0);
+        lv_obj_set_style_min_width(btn, GR_LEGEND_MIN_W, 0);
+        lv_obj_set_style_radius(btn, GR_LEGEND_H / 2, 0);
         lv_obj_set_style_border_width(btn, 0, 0);
         lv_obj_set_style_shadow_width(btn, 0, 0);
-        lv_obj_set_style_pad_hor(btn, 14, 0);
+        lv_obj_set_style_pad_hor(btn, GR_LEGEND_PAD_HOR, 0);
         lv_obj_set_style_pad_ver(btn, 4, 0);
         lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(btn, lv_color_hex(items[i].color), 0);
-        lv_obj_set_style_opa(btn, items[i].hidden ? LV_OPA_30 : LV_OPA_COVER, 0);
+        lv_obj_set_style_opa(btn, items[i].hidden ? GR_LEGEND_OFF_OPA : LV_OPA_COVER, 0);
         lv_obj_add_event_cb(btn, legend_item_cb, LV_EVENT_CLICKED,
                             (void *)(intptr_t)items[i].cb_idx);
 
         lv_obj_t *lbl = lv_label_create(btn);
         lv_label_set_text(lbl, items[i].text);
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_16, 0);
-        lv_obj_set_style_text_color(lbl, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_text_font(lbl, GR_LEGEND_FONT, 0);
+        lv_obj_set_style_text_color(lbl, lv_color_hex(GR_LEGEND_TEXT), 0);
         lv_obj_center(lbl);
     }
 
     /* Re-align after content change */
-    lv_obj_align(legend_cont, LV_ALIGN_TOP_RIGHT, -4, 4);
+    lv_obj_align(legend_cont, LV_ALIGN_TOP_RIGHT, GR_LEGEND_OFS_X, GR_LEGEND_OFS_Y);
 }

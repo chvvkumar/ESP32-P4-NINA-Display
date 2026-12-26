@@ -20,6 +20,7 @@
 #include "spotify_client.h"
 #include "app_config.h"
 #include "screen_geom.h"
+#include "image_fit.h"
 #include "mqtt_ha.h"
 #include "ui/nina_dashboard.h"
 #include "ui/nina_dashboard_internal.h"
@@ -32,6 +33,9 @@
 #include "ui/nina_octoprint.h"
 #include "ui/nina_adsb.h"
 #include "ui/nina_spotify.h"
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "ui/nina_spotify_internal.h"
+#endif
 #include "ui/nina_graph_overlay.h"
 #include "ui/nina_info_overlay.h"
 #include "ui/nina_net_debug.h"
@@ -74,10 +78,25 @@ static QueueHandle_t s_fetch_queue = NULL;        /* fetch_request_t */
 static QueueHandle_t s_fetch_result_queue = NULL;  /* fetch_result_t */
 #define FETCH_QUEUE_LEN      4
 #define FETCH_RESULT_QUEUE_LEN 4
+/* A fetch request with no result after this long counts as lost. */
+#define FETCH_LOST_US (30 * 1000000LL)
 
 #define BOOT_BUTTON_GPIO    GPIO_NUM_35
 #define HEARTBEAT_INTERVAL_MS 10000
 /* Graph refresh interval read from config at runtime (graph_update_interval_s) */
+
+/* *since_us is the time a request was sent, 0 when none is waiting. A result
+ * dropped on a full result queue would otherwise block that request for good.
+ * True once, when the wait is given up; a late result is still handled. */
+static bool fetch_wait_expired(int64_t *since_us, int64_t now_us, const char *what)
+{
+    if (*since_us == 0 || now_us - *since_us < FETCH_LOST_US) {
+        return false;
+    }
+    *since_us = 0;
+    ESP_LOGW(TAG, "No result for the %s request, no longer waiting", what);
+    return true;
+}
 
 /* Signals the data task that a page switch occurred */
 _Atomic bool page_changed = false;
@@ -669,6 +688,29 @@ void instance_poll_task(void *arg) {
     vTaskDelete(NULL);
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Used share of the memory with these capabilities, in percent. */
+static int heap_used_pct(uint32_t caps) {
+    size_t total = heap_caps_get_total_size(caps);
+    return total > 0 ? (int)((total - heap_caps_get_free_size(caps)) * 100 / total) : 0;
+}
+#endif
+
+/* Set while the update overlay is on screen with nobody waiting on it, because
+ * the display lock timed out on the close. data_update_task only. */
+static bool s_ota_close_pending = false;
+
+/* Close the update overlay. On a lock timeout the close stays pending and the
+ * main loop calls this again every pass until the lock is taken. */
+static void ota_prompt_close(void) {
+    s_ota_close_pending = true;
+    if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+        nina_ota_prompt_hide();
+        bsp_display_unlock();
+        s_ota_close_pending = false;
+    }
+}
+
 /* OTA progress callback — updates the LVGL progress bar from the download task */
 static void ota_progress_cb(int percent) {
     if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
@@ -1040,6 +1082,25 @@ void spotify_poll_task(void *arg)
                         perf_timer_start(&g_perf.spotify_art_decode);
                         bool art_dec = jpeg_decode_rgb565(jpg_buf, jpg_size,
                                                           &art, &art_w, &art_h, &art_size);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+                        if (art_dec && art) {
+                            /* Whole cover, never cropped. If the pass fails, the
+                             * page shows the cover only if it is small enough. */
+                            uint32_t fit_w = 0, fit_h = 0;
+                            size_t fit_size = 0;
+                            uint8_t *fitted = ppa_fit_rgb565(art, art_w, art_h,
+                                                             SPOTIFY_LAND_COVER, SPOTIFY_LAND_COVER,
+                                                             &fit_w, &fit_h, &fit_size);
+                            if (fitted) {
+                                free(art);
+                                art = fitted;
+                                art_w = fit_w;
+                                art_h = fit_h;
+                                art_size = fit_size;
+                            }
+                            spotify_landscape_stage_cover((const uint16_t *)art, art_w, art_h);
+                        }
+#else
                         const uint32_t art_target = (uint32_t)screen_size();
                         if (art_dec && art && (art_w != art_target || art_h != art_target)) {
                             size_t scaled_size = 0;
@@ -1055,6 +1116,7 @@ void spotify_poll_task(void *arg)
                             /* PPA refused: hand over the unscaled frame and let LVGL
                              * software-scale it, exactly as before. */
                         }
+#endif
                         perf_timer_stop(&g_perf.spotify_art_decode);
 
                         if (art_dec && art) {
@@ -1156,10 +1218,6 @@ void spotify_ensure_task_running(void)
 void fetch_worker_task(void *arg) {
     ESP_LOGI(TAG, "Fetch worker task started on core %d", xPortGetCoreID());
 
-    /* Allocate graph data buffers in PSRAM (reused across requests) */
-    graph_rms_data_t *rms_buf = heap_caps_calloc(1, sizeof(graph_rms_data_t), MALLOC_CAP_SPIRAM);
-    graph_hfr_data_t *hfr_buf = heap_caps_calloc(1, sizeof(graph_hfr_data_t), MALLOC_CAP_SPIRAM);
-
     while (1) {
         fetch_request_t req;
         if (xQueueReceive(s_fetch_queue, &req, portMAX_DELAY) != pdTRUE) continue;
@@ -1171,11 +1229,13 @@ void fetch_worker_task(void *arg) {
         };
 
         switch (req.type) {
-        case FETCH_THUMBNAIL: {
+        case FETCH_THUMBNAIL:
+        case FETCH_SUMMARY_SHOT: {
             size_t jpeg_size = 0;
             perf_timer_start(&g_perf.jpeg_fetch);
-            uint8_t *jpeg_buf = nina_client_fetch_prepared_image(req.url, screen_size(),
-                                                                 screen_size(), 70, &jpeg_size);
+            uint8_t *jpeg_buf = nina_client_fetch_prepared_image(req.url,
+                req.req_w ? req.req_w : screen_w(),
+                req.req_h ? req.req_h : screen_h(), 70, &jpeg_size);
             perf_timer_stop(&g_perf.jpeg_fetch);
             if (!jpeg_buf || jpeg_size == 0) break;
 
@@ -1198,38 +1258,47 @@ void fetch_worker_task(void *arg) {
             result.thumbnail.w = rgb_w;
             result.thumbnail.h = rgb_h;
             result.thumbnail.data_size = (uint32_t)rgb_size;
+            result.thumbnail.full_view = req.full_view;
             break;
         }
 
-        case FETCH_GRAPH_RMS:
-            if (rms_buf) {
-                memset(rms_buf, 0, sizeof(*rms_buf));
-                fetch_guider_graph(req.url, rms_buf, req.max_points);
+        /* Each graph result has its own block, like the details results: the UI
+         * task frees it, or the code below when the result queue is full. */
+        case FETCH_GRAPH_RMS: {
+            graph_rms_data_t *rms = heap_caps_calloc(1, sizeof(graph_rms_data_t), MALLOC_CAP_SPIRAM);
+            if (rms) {
+                fetch_guider_graph(req.url, rms, req.max_points);
                 result.success = true;
-                result.data = rms_buf;  /* Pointer to worker-owned buffer, consumed before next request */
+                result.data = rms;
             }
             break;
+        }
 
-        case FETCH_GRAPH_HFR:
-            if (hfr_buf) {
-                memset(hfr_buf, 0, sizeof(*hfr_buf));
-                fetch_hfr_history(req.url, hfr_buf, req.max_points);
+        case FETCH_GRAPH_HFR: {
+            graph_hfr_data_t *hfr = heap_caps_calloc(1, sizeof(graph_hfr_data_t), MALLOC_CAP_SPIRAM);
+            if (hfr) {
+                fetch_hfr_history(req.url, hfr, req.max_points);
                 result.success = true;
-                result.data = hfr_buf;
+                result.data = hfr;
             }
             break;
+        }
 
-        case FETCH_GRAPH_HFR_RING:
-            if (hfr_buf && req.client) {
-                memset(hfr_buf, 0, sizeof(*hfr_buf));
+        case FETCH_GRAPH_HFR_RING: {
+            if (!req.client) break;
+            graph_hfr_data_t *hfr = heap_caps_calloc(1, sizeof(graph_hfr_data_t), MALLOC_CAP_SPIRAM);
+            if (hfr) {
                 if (nina_client_lock(req.client, 50)) {
-                    build_hfr_from_ring(req.client, hfr_buf, req.max_points);
+                    build_hfr_from_ring(req.client, hfr, req.max_points);
                     nina_client_unlock(req.client);
                     result.success = true;
-                    result.data = hfr_buf;
+                    result.data = hfr;
+                } else {
+                    heap_caps_free(hfr);
                 }
             }
             break;
+        }
 
         case FETCH_INFO_CAMERA: {
             camera_detail_data_t *cam = heap_caps_calloc(1, sizeof(camera_detail_data_t), MALLOC_CAP_SPIRAM);
@@ -1282,11 +1351,11 @@ void fetch_worker_task(void *arg) {
         if (result.success) {
             if (xQueueSend(s_fetch_result_queue, &result, 0) != pdTRUE) {
                 /* Queue full — free any allocated result data */
-                if (result.type == FETCH_THUMBNAIL && result.thumbnail.rgb565_data) {
+                if ((result.type == FETCH_THUMBNAIL || result.type == FETCH_SUMMARY_SHOT)
+                    && result.thumbnail.rgb565_data) {
                     free(result.thumbnail.rgb565_data);
-                } else if (result.type == FETCH_INFO_CAMERA || result.type == FETCH_INFO_MOUNT
-                           || result.type == FETCH_INFO_SEQUENCE) {
-                    heap_caps_free(result.data);
+                } else {
+                    heap_caps_free(result.data);  /* graph and details blocks */
                 }
                 ESP_LOGW(TAG, "Fetch result queue full, dropping result type %d", result.type);
             }
@@ -1421,17 +1490,6 @@ void data_update_task(void *arg) {
         instances[i].hfr_ring.stars = heap_caps_calloc(HFR_RING_SIZE, sizeof(int),   MALLOC_CAP_SPIRAM);
     }
 
-    /* Allocate graph data in PSRAM for local use (overlays that don't go through fetch worker) */
-    graph_rms_data_t *rms_data = heap_caps_calloc(1, sizeof(graph_rms_data_t), MALLOC_CAP_SPIRAM);
-    graph_hfr_data_t *hfr_data = heap_caps_calloc(1, sizeof(graph_hfr_data_t), MALLOC_CAP_SPIRAM);
-    if (!rms_data || !hfr_data) {
-        ESP_LOGE(TAG, "Failed to allocate graph data from PSRAM");
-        if (rms_data) heap_caps_free(rms_data);
-        if (hfr_data) heap_caps_free(hfr_data);
-        vTaskDelete(NULL);
-        return;
-    }
-
     /* Create async fetch queues (request/result between UI coordinator and fetch worker) */
     s_fetch_queue = xQueueCreate(FETCH_QUEUE_LEN, sizeof(fetch_request_t));
     s_fetch_result_queue = xQueueCreate(FETCH_RESULT_QUEUE_LEN, sizeof(fetch_result_t));
@@ -1440,9 +1498,19 @@ void data_update_task(void *arg) {
     }
 
     /* Track pending async fetch requests to avoid duplicate submissions */
-    bool fetch_thumbnail_pending = false;
-    bool fetch_graph_pending = false;
-    bool fetch_info_pending = false;
+    int64_t fetch_thumbnail_since = 0;   /* see fetch_wait_expired() */
+    int fetch_thumbnail_rig = 0;
+    uint32_t capture_release = 0;   /* bit per rig: page latch still to release */
+    bool thumbnail_reask = false;   /* a picture wait expired */
+    int64_t fetch_graph_since = 0;
+    int64_t fetch_info_since = 0;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    int64_t fetch_shot_since = 0;
+    int fetch_shot_rig = 0;
+    /* Bit per rig: its Summary picture is out of date. Collected here and
+     * handed to the page the next time the display lock is held. */
+    uint32_t shot_stale = 0;
+#endif
 
     /* Initialize per-instance poll contexts */
     for (int i = 0; i < MAX_NINA_INSTANCES; i++) {
@@ -1471,7 +1539,7 @@ void data_update_task(void *arg) {
 
         /* Start demo data generator (spawns the persistent demo task) */
         demo_active = true;
-        demo_data_start(instances, allsky_task_handle ? NULL : &allsky_data, 3);
+        demo_data_start(instances, &allsky_data, 3);  /* the AllSky poll skips its writes in demo mode */
 
         /* The Astrospheric page's canned demo forecast is published by its own
          * task (no network use in demo mode). A demo boot skips the network
@@ -1517,24 +1585,31 @@ void data_update_task(void *arg) {
                     /* This release cannot be installed over WiFi — show a
                      * blocking warning and wait only for dismissal. */
                     ESP_LOGW(TAG, "Firmware %s requires manual USB erase+flash", rel->tag);
+                    bool shown = false;
                     if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                         nina_ota_prompt_show_manual_flash(rel->tag, rel->full_erase_tag);
+                        shown = nina_ota_prompt_visible();
                         bsp_display_unlock();
                     }
-                    while (nina_ota_prompt_visible()) {
+                    while (shown && nina_ota_prompt_visible()) {
                         vTaskDelay(pdMS_TO_TICKS(200));
                     }
                     heap_caps_free(rel);
                     goto boot_update_check_done;
                 }
                 /* Show the update prompt overlay */
+                bool shown = false;
                 if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                     nina_ota_prompt_show(rel->tag, cur_ver, rel->summary);
+                    shown = nina_ota_prompt_visible();
                     bsp_display_unlock();
+                }
+                if (!shown) {
+                    ESP_LOGW(TAG, "Update prompt not shown, treating as skipped");
                 }
                 /* Wait for user to accept or skip (flags clear on read, so store result) */
                 bool accepted = false;
-                while (1) {
+                while (shown) {
                     if (nina_ota_prompt_update_accepted()) { accepted = true;  break; }
                     if (nina_ota_prompt_skipped())          { accepted = false; break; }
                     vTaskDelay(pdMS_TO_TICKS(200));
@@ -1544,10 +1619,7 @@ void data_update_task(void *arg) {
                      * write stream against the same partition. */
                     ESP_LOGW(TAG, "OTA already in progress — ignoring boot update request");
                     nina_toast_show(TOAST_WARNING, "Update already in progress");
-                    if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                        nina_ota_prompt_hide();
-                        bsp_display_unlock();
-                    }
+                    ota_prompt_close();
                 } else if (accepted) {
                     /* Accepted — ota_in_progress was set true by the exchange above. */
                     ESP_LOGI(TAG, "User accepted OTA update to %s", rel->tag);
@@ -1568,22 +1640,25 @@ void data_update_task(void *arg) {
                     } else {
                         ESP_LOGE(TAG, "OTA download failed: %s", esp_err_to_name(ota_err));
                         ota_in_progress = false;
+                        bool err_shown = false;
                         if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                             nina_ota_prompt_show_error("Download failed. Please try again later.");
+                            err_shown = true;
                             bsp_display_unlock();
                         }
+                        if (!err_shown) {
+                            ESP_LOGW(TAG, "Update error not shown, closing the prompt");
+                            ota_prompt_close();
+                        }
                         /* Wait for user to dismiss the error */
-                        while (nina_ota_prompt_visible()) {
+                        while (err_shown && nina_ota_prompt_visible()) {
                             vTaskDelay(pdMS_TO_TICKS(200));
                         }
                     }
                 } else {
                     /* Skipped */
                     ESP_LOGI(TAG, "User skipped firmware update");
-                    if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                        nina_ota_prompt_hide();
-                        bsp_display_unlock();
-                    }
+                    ota_prompt_close();
                 }
             } else if (chk == OTA_CHECK_RATE_LIMITED) {
                 ESP_LOGW(TAG, "Boot firmware update check hit the GitHub rate limit; will retry later");
@@ -1605,8 +1680,10 @@ main_loop:
     while (1) {
         /* Suspend polling during OTA */
         while (ota_in_progress) {
+            if (s_ota_close_pending) ota_prompt_close();
             vTaskDelay(pdMS_TO_TICKS(500));
         }
+        if (s_ota_close_pending) ota_prompt_close();
 
         // ── Perf: Track effective cycle interval ──
         {
@@ -1625,7 +1702,7 @@ main_loop:
             while (s_fetch_result_queue && xQueueReceive(s_fetch_result_queue, &fres, 0) == pdTRUE) {
                 switch (fres.type) {
                 case FETCH_THUMBNAIL:
-                    fetch_thumbnail_pending = false;
+                    fetch_thumbnail_since = 0;
                     if (fres.success && fres.thumbnail.rgb565_data) {
                         if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                             /* The capture layouts show the last picture as their
@@ -1645,7 +1722,12 @@ main_loop:
                              * (the capture is asked for by the layout, not by a tap)
                              * and that case now hands the original straight to the
                              * layout: no 1 MB alloc + memcpy + free per sub. */
-                            bool want_thumb = nina_dashboard_thumbnail_wants_data();
+                            /* A picture sized for the page box never goes to the
+                             * full-screen view: when that was opened while this
+                             * one was on its way, its own request is still
+                             * waiting and it keeps its loading text. */
+                            bool want_thumb = fres.thumbnail.full_view
+                                && nina_dashboard_thumbnail_wants_data();
                             uint8_t *buf = fres.thumbnail.rgb565_data;
 
                             if (want_cap && want_thumb) {
@@ -1697,68 +1779,143 @@ main_loop:
                     }
                     break;
 
-                case FETCH_GRAPH_RMS:
-                    fetch_graph_pending = false;
-                    if (fres.success && fres.data) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+                case FETCH_SUMMARY_SHOT:
+                    /* A failure leaves the page's request latch set, for the
+                     * reason given under FETCH_THUMBNAIL. */
+                    fetch_shot_since = 0;
+                    if (fres.success && fres.thumbnail.rgb565_data) {
                         if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                            nina_graph_set_rms_data((graph_rms_data_t *)fres.data);
+                            summary_shot_set(fres.instance_idx, fres.thumbnail.rgb565_data,
+                                             fres.thumbnail.w, fres.thumbnail.h,
+                                             fres.thumbnail.data_size);
                             bsp_display_unlock();
+                        } else {
+                            free(fres.thumbnail.rgb565_data);
+                            shot_stale |= 1u << fres.instance_idx;
                         }
                     }
-                    last_graph_fetch_ms = esp_timer_get_time() / 1000;
                     break;
+#endif
+
+                case FETCH_GRAPH_RMS: {
+                    fetch_graph_since = 0;
+                    bool other_rig = false;   /* never draw it under another rig's name */
+                    if (fres.success && fres.data) {
+                        if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+                            int rig = nina_graph_get_rig();
+                            other_rig = rig >= 0 && rig != fres.instance_idx;
+                            if (!other_rig) {
+                                nina_graph_set_rms_data((graph_rms_data_t *)fres.data);
+                            }
+                            bsp_display_unlock();
+                        }
+                        heap_caps_free(fres.data);
+                    }
+                    if (!other_rig) last_graph_fetch_ms = esp_timer_get_time() / 1000;
+                    break;
+                }
 
                 case FETCH_GRAPH_HFR:
-                case FETCH_GRAPH_HFR_RING:
-                    fetch_graph_pending = false;
+                case FETCH_GRAPH_HFR_RING: {
+                    fetch_graph_since = 0;
+                    bool other_rig = false;
                     if (fres.success && fres.data) {
                         if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                            nina_graph_set_hfr_data((graph_hfr_data_t *)fres.data);
+                            int rig = nina_graph_get_rig();
+                            other_rig = rig >= 0 && rig != fres.instance_idx;
+                            if (!other_rig) {
+                                nina_graph_set_hfr_data((graph_hfr_data_t *)fres.data);
+                            }
                             bsp_display_unlock();
                         }
+                        heap_caps_free(fres.data);
                     }
-                    if (fres.type == FETCH_GRAPH_HFR) hfr_graph_seeded = true;
-                    last_graph_fetch_ms = esp_timer_get_time() / 1000;
+                    /* Another rig's history must not count as this one's. */
+                    if (!other_rig) {
+                        if (fres.type == FETCH_GRAPH_HFR) hfr_graph_seeded = true;
+                        last_graph_fetch_ms = esp_timer_get_time() / 1000;
+                    }
                     break;
+                }
 
-                case FETCH_INFO_CAMERA:
-                    fetch_info_pending = false;
+                case FETCH_INFO_CAMERA: {
+                    fetch_info_since = 0;
                     if (fres.success && fres.data) {
                         if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                            nina_info_overlay_set_camera_data((camera_detail_data_t *)fres.data);
+                            int rig = nina_info_overlay_get_rig();
+                            if (rig < 0 || rig == fres.instance_idx) {
+                                nina_info_overlay_set_camera_data((camera_detail_data_t *)fres.data);
+                            }
                             bsp_display_unlock();
                         }
                         heap_caps_free(fres.data);
                     }
                     break;
+                }
 
-                case FETCH_INFO_MOUNT:
-                    fetch_info_pending = false;
+                case FETCH_INFO_MOUNT: {
+                    fetch_info_since = 0;
                     if (fres.success && fres.data) {
                         if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                            nina_info_overlay_set_mount_data((mount_detail_data_t *)fres.data);
+                            int rig = nina_info_overlay_get_rig();
+                            if (rig < 0 || rig == fres.instance_idx) {
+                                nina_info_overlay_set_mount_data((mount_detail_data_t *)fres.data);
+                            }
                             bsp_display_unlock();
                         }
                         heap_caps_free(fres.data);
                     }
                     break;
+                }
 
-                case FETCH_INFO_SEQUENCE:
-                    fetch_info_pending = false;
+                case FETCH_INFO_SEQUENCE: {
+                    fetch_info_since = 0;
                     if (fres.success && fres.data) {
                         if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                            nina_info_overlay_set_sequence_data((sequence_detail_data_t *)fres.data);
+                            int rig = nina_info_overlay_get_rig();
+                            if (rig < 0 || rig == fres.instance_idx) {
+                                nina_info_overlay_set_sequence_data((sequence_detail_data_t *)fres.data);
+                            }
                             bsp_display_unlock();
                         }
                         heap_caps_free(fres.data);
                     }
                     break;
+                }
 
                 default:
                     break;
                 }
             }
         }
+
+        /* After the drain, so a result already waiting is never counted as lost.
+         * The page's own request latch is released too, or the picture would
+         * wait for the next new image. The release is kept until the display
+         * lock is taken, and an open full-screen view asks again. */
+        if (fetch_wait_expired(&fetch_thumbnail_since, esp_timer_get_time(), "picture")) {
+            capture_release |= 1u << fetch_thumbnail_rig;
+            thumbnail_reask = true;
+        }
+        if (capture_release && bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+            for (int i = 0; i < MAX_NINA_INSTANCES; i++) {
+                if (capture_release & (1u << i)) {
+                    nina_layout_image_note_capture_request(i, false);
+                }
+            }
+            capture_release = 0;
+            bsp_display_unlock();
+        }
+        /* No latch to release: the graph asks again on its own refresh, the
+         * info panel on its next open. */
+        fetch_wait_expired(&fetch_graph_since, esp_timer_get_time(), "graph");
+        fetch_wait_expired(&fetch_info_since, esp_timer_get_time(), "details");
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        if (fetch_wait_expired(&fetch_shot_since, esp_timer_get_time(), "Summary picture")) {
+            shot_stale |= 1u << fetch_shot_rig;
+        }
+#endif
 
         /* ── Apply any pending MQTT commands (brightness/text/theme/reboot) ──
          * The MQTT event callback only parses+enqueues; the blocking apply
@@ -1937,7 +2094,7 @@ main_loop:
                     nina_websocket_stop(i);               /* real WS must not write over demo data */
                 }
                 instance_count = 3;
-                demo_data_start(instances, allsky_task_handle ? NULL : &allsky_data, 3);
+                demo_data_start(instances, &allsky_data, 3);  /* the AllSky poll skips its writes in demo mode */
                 nav_arbiter_notify_topology_changed();
             } else if (!want && demo_active) {
                 /* OFF path keyed on demo_active, not demo_data_is_running():
@@ -2017,22 +2174,29 @@ main_loop:
                     /* This release cannot be installed over WiFi — show a
                      * blocking warning and wait only for dismissal. */
                     ESP_LOGW(TAG, "Firmware %s requires manual USB erase+flash", rel->tag);
+                    bool shown = false;
                     if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                         nina_ota_prompt_show_manual_flash(rel->tag, rel->full_erase_tag);
+                        shown = nina_ota_prompt_visible();
                         bsp_display_unlock();
                     }
-                    while (nina_ota_prompt_visible()) {
+                    while (shown && nina_ota_prompt_visible()) {
                         vTaskDelay(pdMS_TO_TICKS(200));
                     }
                 } else if (chk == OTA_CHECK_UPDATE_AVAILABLE) {
                     ESP_LOGI(TAG, "New firmware available: %s", rel->tag);
+                    bool shown = false;
                     if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                         nina_ota_prompt_show(rel->tag, cur_ver, rel->summary);
+                        shown = nina_ota_prompt_visible();
                         bsp_display_unlock();
+                    }
+                    if (!shown) {
+                        ESP_LOGW(TAG, "Update prompt not shown, treating as skipped");
                     }
                     /* Wait for user to accept or skip (flags clear on read, so store result) */
                     bool accepted = false;
-                    while (1) {
+                    while (shown) {
                         if (nina_ota_prompt_update_accepted()) { accepted = true;  break; }
                         if (nina_ota_prompt_skipped())          { accepted = false; break; }
                         vTaskDelay(pdMS_TO_TICKS(200));
@@ -2042,10 +2206,7 @@ main_loop:
                          * write stream against the same partition. */
                         ESP_LOGW(TAG, "OTA already in progress — ignoring update request");
                         nina_toast_show(TOAST_WARNING, "Update already in progress");
-                        if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                            nina_ota_prompt_hide();
-                            bsp_display_unlock();
-                        }
+                        ota_prompt_close();
                     } else if (accepted) {
                         /* Accepted — ota_in_progress was set true by the exchange above. */
                         ESP_LOGI(TAG, "User accepted OTA update to %s", rel->tag);
@@ -2066,44 +2227,51 @@ main_loop:
                         } else {
                             ESP_LOGE(TAG, "OTA download failed: %s", esp_err_to_name(ota_err));
                             ota_in_progress = false;
+                            bool err_shown = false;
                             if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                                 nina_ota_prompt_show_error("Download failed. Please try again later.");
+                                err_shown = true;
                                 bsp_display_unlock();
                             }
-                            while (nina_ota_prompt_visible()) {
+                            if (!err_shown) {
+                                ESP_LOGW(TAG, "Update error not shown, closing the prompt");
+                                ota_prompt_close();
+                            }
+                            while (err_shown && nina_ota_prompt_visible()) {
                                 vTaskDelay(pdMS_TO_TICKS(200));
                             }
                         }
                     } else {
                         ESP_LOGI(TAG, "User skipped firmware update");
-                        if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
-                            nina_ota_prompt_hide();
-                            bsp_display_unlock();
-                        }
+                        ota_prompt_close();
                     }
                 } else if (chk == OTA_CHECK_ERROR || chk == OTA_CHECK_RATE_LIMITED) {
                     bool limited = (chk == OTA_CHECK_RATE_LIMITED);
                     ESP_LOGW(TAG, "Firmware update check %s",
                              limited ? "hit the GitHub rate limit" : "failed (network/GitHub)");
+                    bool shown = false;
                     if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                         nina_ota_prompt_show("", cur_ver, NULL);
                         nina_ota_prompt_show_status(
                             limited ? "Update limit reached" : "Update check failed",
                             limited ? "GitHub update limit reached. Try again in about an hour."
                                     : "Update check failed - try again");
+                        shown = nina_ota_prompt_visible();
                         bsp_display_unlock();
                     }
-                    while (nina_ota_prompt_visible()) {
+                    while (shown && nina_ota_prompt_visible()) {
                         vTaskDelay(pdMS_TO_TICKS(200));
                     }
                 } else {
                     ESP_LOGI(TAG, "No firmware update available");
+                    bool shown = false;
                     if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                         nina_ota_prompt_show("", cur_ver, NULL);
                         nina_ota_prompt_show_status("Up to Date", "You are running the latest firmware.");
+                        shown = nina_ota_prompt_visible();
                         bsp_display_unlock();
                     }
-                    while (nina_ota_prompt_visible()) {
+                    while (shown && nina_ota_prompt_visible()) {
                         vTaskDelay(pdMS_TO_TICKS(200));
                     }
                 }
@@ -2122,6 +2290,9 @@ main_loop:
 
             /* Immediate summary render with cached data */
             if (on_summary) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+                shot_stale = (1u << MAX_NINA_INSTANCES) - 1;   /* new pictures on every visit */
+#endif
                 bool locked[MAX_NINA_INSTANCES];
                 for (int j = 0; j < instance_count; j++)
                     locked[j] = nina_client_lock(&instances[j], 15);
@@ -2240,6 +2411,17 @@ main_loop:
             }
         }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* History bars of the System page, collected on every page. */
+        static int64_t last_history_ms = 0;
+        if (last_history_ms == 0 || now_ms - last_history_ms >= 10000) {
+            last_history_ms = now_ms;
+            sysinfo_history_sample((rssi + 100) * 100 / 70,
+                                   heap_used_pct(MALLOC_CAP_INTERNAL),
+                                   heap_used_pct(MALLOC_CAP_SPIRAM));
+        }
+#endif
+
         /* ── Consolidated UI update: one LVGL lock section per active page type ──
          * Pre-compute data outside the LVGL lock, then do all UI updates in a single
          * lock/unlock to minimize contention with the LVGL render task. */
@@ -2325,6 +2507,20 @@ main_loop:
             for (int j = 0; j < instance_count; j++)
                 locked[j] = nina_client_lock(&instances[j], 15);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            /* Camera frame size, kept for the cycles where a lock is busy. */
+            static int shot_cam_w[MAX_NINA_INSTANCES], shot_cam_h[MAX_NINA_INSTANCES];
+            for (int j = 0; j < instance_count; j++) {
+                if (!locked[j]) continue;
+                shot_cam_w[j] = instances[j].cam_x_size;
+                shot_cam_h[j] = instances[j].cam_y_size;
+                if (instances[j].new_image_available) {
+                    instances[j].new_image_available = false;
+                    shot_stale |= 1u << j;
+                }
+            }
+#endif
+
             perf_timer_start(&g_perf.ui_update_total);
             int64_t lock_start = g_perf.enabled ? esp_timer_get_time() : 0;
             if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
@@ -2338,6 +2534,38 @@ main_loop:
 
             for (int j = 0; j < instance_count; j++)
                 if (locked[j]) nina_client_unlock(&instances[j]);
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            /* Row pictures: one request at a time for the whole page. The send
+             * never waits, so it can sit inside the display lock, which keeps
+             * the box size and the latch in step. */
+            if (s_fetch_queue && (shot_stale || !fetch_shot_since)
+                && bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+                for (int j = 0; j < MAX_NINA_INSTANCES; j++) {
+                    if (shot_stale & (1u << j)) summary_shot_mark_stale(j);
+                }
+                shot_stale = 0;
+
+                for (int j = 0; j < instance_count && !fetch_shot_since; j++) {
+                    int box_w, box_h;
+                    const char *shot_url = app_config_get_instance_url(j);
+                    if (shot_url[0] == '\0' || !nina_connection_is_connected(j)
+                        || !summary_shot_wanted(j, &box_w, &box_h)) {
+                        continue;
+                    }
+                    fetch_request_t req = { .type = FETCH_SUMMARY_SHOT, .instance_idx = j };
+                    strlcpy(req.url, shot_url, sizeof(req.url));
+                    req.req_w = (uint16_t)image_fit_request_w(box_w, box_h,
+                                                              shot_cam_w[j], shot_cam_h[j]);
+                    req.req_h = (uint16_t)box_h;
+                    if (xQueueSend(s_fetch_queue, &req, 0) != pdTRUE) break;
+                    fetch_shot_since = esp_timer_get_time();
+                    fetch_shot_rig = j;
+                    summary_shot_note_request(j, true);
+                }
+                bsp_display_unlock();
+            }
+#endif
 
             /* Yield to LVGL render task after summary update */
             taskYIELD();
@@ -2377,32 +2605,56 @@ main_loop:
             taskYIELD();
 
             /* ── Async thumbnail fetch (offloaded to Core 0 fetch worker) ── */
-            bool want_thumbnail = nina_dashboard_thumbnail_requested();
+            /* An expired wait asks once more while the full-screen view is open. */
+            bool want_thumbnail = nina_dashboard_thumbnail_requested()
+                                  || (thumbnail_reask && nina_dashboard_thumbnail_visible());
             /* A capture layout needs the same decoded frame for its page
              * background: once on entry (it has none yet) and on every new image
              * after that. */
             bool on_image_layout = (nina_slot_available[active_nina_idx]
                                     && nina_layout_uses_capture(
-                                           pages[active_nina_idx].layout));
+                                           pages[active_nina_idx].layout)
+                                    /* NULL test only, read without the display
+                                     * lock like .layout above: never
+                                     * dereference cap_img here. */
+                                    && pages[active_nina_idx].alt.cap_img);
             bool want_capture = on_image_layout
                                 && nina_layout_image_needs_capture(active_nina_idx);
             bool auto_refresh = false;
+            /* Camera frame size, kept for the cycles where the lock is busy. */
+            static int cam_w[MAX_NINA_INSTANCES], cam_h[MAX_NINA_INSTANCES];
             if (nina_client_lock(&instances[active_nina_idx], 15)) {
+                cam_w[active_nina_idx] = instances[active_nina_idx].cam_x_size;
+                cam_h[active_nina_idx] = instances[active_nina_idx].cam_y_size;
                 auto_refresh = (nina_dashboard_thumbnail_visible() || on_image_layout)
                                && instances[active_nina_idx].new_image_available;
                 if (auto_refresh) instances[active_nina_idx].new_image_available = false;
                 nina_client_unlock(&instances[active_nina_idx]);
             }
 
-            if ((want_thumbnail || auto_refresh || want_capture) && !fetch_thumbnail_pending) {
+            if ((want_thumbnail || auto_refresh || want_capture) && !fetch_thumbnail_since) {
                 if (want_thumbnail) nina_dashboard_clear_thumbnail_request();
 
                 const char *thumb_url = app_config_get_instance_url(active_nina_idx);
                 if (strlen(thumb_url) > 0 && nina_connection_is_connected(active_nina_idx) && s_fetch_queue) {
                     fetch_request_t req = { .type = FETCH_THUMBNAIL, .instance_idx = active_nina_idx };
                     strlcpy(req.url, thumb_url, sizeof(req.url));
+                    /* Square and round always ask for a panel-sized picture,
+                     * which serves the page and the full-screen view alike. */
+                    req.full_view = true;
+                    if (screen_is_landscape()) {
+                        int box_w, box_h;
+                        req.full_view = want_thumbnail || nina_dashboard_thumbnail_visible();
+                        nina_layout_capture_request_size(pages[active_nina_idx].layout,
+                                                         req.full_view, &box_w, &box_h);
+                        req.req_w = (uint16_t)image_fit_request_w(box_w, box_h,
+                            cam_w[active_nina_idx], cam_h[active_nina_idx]);
+                        req.req_h = (uint16_t)box_h;
+                    }
                     if (xQueueSend(s_fetch_queue, &req, 0) == pdTRUE) {
-                        fetch_thumbnail_pending = true;
+                        fetch_thumbnail_since = esp_timer_get_time();
+                        fetch_thumbnail_rig = active_nina_idx;
+                        thumbnail_reask = false;
                         /* Latch only now the request is really in flight. An empty
                          * URL, a disconnected rig or a full queue must leave the
                          * next cycle free to ask again. */
@@ -2429,7 +2681,7 @@ main_loop:
             }
 
             /* ── Async graph overlay data fetch (offloaded to Core 0) ── */
-            if (nina_graph_requested() && !fetch_graph_pending) {
+            if (nina_graph_requested() && !fetch_graph_since) {
                 nina_graph_clear_request();
                 const char *graph_url = app_config_get_instance_url(active_nina_idx);
                 if (strlen(graph_url) > 0 && nina_connection_is_connected(active_nina_idx) && s_fetch_queue) {
@@ -2452,7 +2704,7 @@ main_loop:
                     }
 
                     if (xQueueSend(s_fetch_queue, &req, 0) == pdTRUE) {
-                        fetch_graph_pending = true;
+                        fetch_graph_since = esp_timer_get_time();
                     }
                 }
             }
@@ -2482,7 +2734,7 @@ main_loop:
             }
 
             /* ── Async info overlay data fetch (HTTP types offloaded to Core 0) ── */
-            if (nina_info_overlay_requested() && !fetch_info_pending) {
+            if (nina_info_overlay_requested() && !fetch_info_since) {
                 nina_info_overlay_clear_request();
                 info_overlay_type_t itype = nina_info_overlay_get_type();
 
@@ -2544,7 +2796,7 @@ main_loop:
                         else if (itype == INFO_OVERLAY_SEQUENCE) req.type = FETCH_INFO_SEQUENCE;
 
                         if (xQueueSend(s_fetch_queue, &req, 0) == pdTRUE) {
-                            fetch_info_pending = true;
+                            fetch_info_since = esp_timer_get_time();
                         }
                     }
                 }
@@ -2730,7 +2982,7 @@ main_loop:
                         lv_obj_t *overlay = lv_obj_create(scr);
                         sleep_overlay = overlay;
                         lv_obj_remove_style_all(overlay);
-                        lv_obj_set_size(overlay, screen_size(), screen_size());
+                        lv_obj_set_size(overlay, screen_w(), screen_h());
                         lv_obj_set_style_bg_color(overlay, lv_color_black(), 0);
                         lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
                         lv_obj_center(overlay);

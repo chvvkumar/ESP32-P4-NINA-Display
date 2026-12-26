@@ -46,6 +46,14 @@ void nina_toast_show_fmt(toast_severity_t sev, const char *fmt, ...);
  */
 void nina_toast_show_timed(toast_severity_t sev, uint32_t duration_ms, const char *fmt, ...);
 
+/**
+ * Printf-style error toast for unsafe conditions.  Thread-safe.
+ *
+ * Never waits: with every bar taken it replaces the oldest other one, which
+ * comes back for the rest of its time when a bar is free.
+ */
+void nina_toast_show_safety(const char *fmt, ...);
+
 /** Re-apply current theme colors to visible toasts (LVGL context only). */
 void nina_toast_apply_theme(void);
 

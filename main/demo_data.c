@@ -312,7 +312,9 @@ static void demo_stop_cleanup(nina_client_t *instances, allsky_data_t *allsky, i
 
     if (allsky) {
         if (allsky_data_lock(allsky, 500)) {
-            allsky->connected = false;
+            allsky->connected  = false;
+            allsky->ever_ok    = false;   /* the page starts over with "Connecting..." */
+            allsky->fail_count = 0;
             allsky_data_unlock(allsky);
         }
     }
@@ -698,6 +700,8 @@ static void demo_run(nina_client_t *instances, allsky_data_t *allsky, int count)
 
             if (allsky_data_lock(allsky, 500)) {
                 allsky->connected    = true;
+                allsky->ever_ok      = true;   /* page_conn_eval() inputs, as after a real poll */
+                allsky->fail_count   = 0;
                 allsky->last_poll_ms = now_ms;
 
                 float thermal_sub1 = as_thermal - rand_float(0.5f, 1.5f);
@@ -798,4 +802,9 @@ bool demo_data_is_running(void)
     /* True from start until the stop cleanup has completed: s_demo_run covers
      * the window before the task wakes, s_demo_running the run + cleanup. */
     return s_demo_run || s_demo_running;
+}
+
+bool demo_data_owns_allsky(void)
+{
+    return demo_data_is_running() && s_params.allsky != NULL;
 }

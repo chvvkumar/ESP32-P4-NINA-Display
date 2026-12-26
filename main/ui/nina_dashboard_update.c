@@ -29,15 +29,21 @@
 
 /* ── Change-detection helpers ──────────────────────────────────────── */
 static inline void set_label_if_changed(lv_obj_t *label, const char *text) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Landscape labels end in dots when the text is too long, and LVGL writes
+     * the dots into the label's own text. Compare with a copy instead. Every
+     * writer of such a label must come through here. */
+    ui_label_set_text(label, text);
+#else
     const char *cur = lv_label_get_text(label);
     if (strcmp(cur, text) != 0) lv_label_set_text(label, text);
+#endif
 }
 
 #define SET_LABEL_FMT_IF_CHANGED(label, bufsize, fmt, ...) do { \
     char _buf[bufsize]; \
     snprintf(_buf, sizeof(_buf), fmt, __VA_ARGS__); \
-    const char *_cur = lv_label_get_text(label); \
-    if (strcmp(_cur, _buf) != 0) lv_label_set_text(label, _buf); \
+    set_label_if_changed(label, _buf); \
 } while (0)
 
 /* Set text color only if it actually changed (avoids marking objects dirty) */
@@ -81,6 +87,14 @@ static inline void set_shadow_color_if_changed(lv_obj_t *obj, lv_color_t color, 
         lv_obj_set_style_shadow_color(obj, color, sel);
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+static inline void set_series_color_if_changed(lv_obj_t *chart, lv_chart_series_t *ser, lv_color_t color) {
+    if (!chart || !ser) return;
+    if (!lv_color_eq(lv_chart_get_series_color(chart, ser), color))
+        lv_chart_set_series_color(chart, ser, color);
+}
+#endif
+
 /* ── Font-ladder fit ───────────────────────────────────────────────────
  * The ladder and its per-label memo now live in ui_text_fit.c, so the round
  * layouts can fit a name row against a chord width instead of a parent's
@@ -88,18 +102,81 @@ static inline void set_shadow_color_if_changed(lv_obj_t *obj, lv_color_t color, 
  * it was: same ladders, same "available width is the parent's content width"
  * rule, font applied and nothing else touched. */
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Landscape labels have a fixed box: fit the face to the label's own width. */
+static void fit_own_box(lv_obj_t *label, const lv_font_t *const *ladder, int n) {
+    ui_fit_label(label, ladder, n, lv_obj_get_style_width(label, LV_PART_MAIN));
+}
+
+LV_FONT_DECLARE(lv_font_montserrat_56);
+
+/* RMS and HFR readings. */
+static void fit_reading(lv_obj_t *label) {
+    static const lv_font_t *const fonts[] = { &lv_font_montserrat_56, &lv_font_montserrat_40 };
+    fit_own_box(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])));
+}
+
+/* Images done and their total time, inside the exposure ring. */
+static void fit_done(lv_obj_t *label) {
+    static const lv_font_t *const fonts[] = {
+        &lv_font_montserrat_32, &lv_font_montserrat_28, &lv_font_montserrat_24,
+    };
+    fit_own_box(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])));
+}
+
+/* Filter name beside the loop count: the count keeps its size, the name takes
+ * what is left of the ring's width and no more than it needs, so the pair stays
+ * centred. Measures @p filter, not the label, whose text may end in dots. */
+static void fit_filter_row(dashboard_page_t *p, const char *filter) {
+    static const lv_font_t *const fonts[] = {
+        &lv_font_montserrat_28, &lv_font_montserrat_24, &lv_font_montserrat_20,
+        &lv_font_montserrat_16,
+    };
+    const int n = (int)(sizeof(fonts) / sizeof(fonts[0]));
+    lv_point_t size;
+    lv_text_get_size(&size, lv_label_get_text(p->lbl_loop_count),
+                     lv_obj_get_style_text_font(p->lbl_loop_count, LV_PART_MAIN),
+                     0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const int avail = NINA_LAND_FILTER_ROW_W - NINA_LAND_FILTER_ROW_GAP - (int)size.x;
+
+    const lv_font_t *pick = fonts[n - 1];
+    for (int i = 0; i < n; i++) {
+        lv_text_get_size(&size, filter, fonts[i], 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (size.x <= avail) {
+            pick = fonts[i];
+            break;
+        }
+    }
+    ui_fit_label(p->lbl_exposure_total, &pick, 1, size.x < avail ? (int)size.x : avail);
+}
+#endif
+
 /* Pick the largest font that fits the label's parent width */
 static void auto_fit_value_font(lv_obj_t *label) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    static const lv_font_t *const fonts[] = {
+        &lv_font_montserrat_36, &lv_font_montserrat_32, &lv_font_montserrat_28,
+    };
+    fit_own_box(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])));
+#else
     static const lv_font_t *const fonts[] = {
         &lv_font_montserrat_48, &lv_font_montserrat_36,
         &lv_font_montserrat_32, &lv_font_montserrat_28,
     };
     ui_fit_label_font(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])),
                       lv_obj_get_content_width(lv_obj_get_parent(label)));
+#endif
 }
 
 /* Pick the largest font that fits the label's parent width (wider ladder for target names) */
 static void auto_fit_target_name_font(lv_obj_t *label) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    static const lv_font_t *const fonts[] = {
+        &lv_font_montserrat_36, &lv_font_montserrat_32, &lv_font_montserrat_28,
+        &lv_font_montserrat_24, &lv_font_montserrat_20,
+    };
+    fit_own_box(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])));
+#else
     static const lv_font_t *const fonts[] = {
         &lv_font_montserrat_48, &lv_font_montserrat_36,
         &lv_font_montserrat_32, &lv_font_montserrat_28,
@@ -108,6 +185,7 @@ static void auto_fit_target_name_font(lv_obj_t *label) {
     };
     ui_fit_label_font(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])),
                       lv_obj_get_content_width(lv_obj_get_parent(label)));
+#endif
 }
 
 static void arc_start_exposure_anim(dashboard_page_t *p);
@@ -308,6 +386,9 @@ void nina_dashboard_update_status(int instance, int rssi, bool nina_connected, b
         glow_color = app_config_apply_brightness(
             nina_connected ? 0x4ade80 : 0xf87171, gb);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    glow_color = nina_land_tone(nina_connected ? LAND_TONE_OK : LAND_TONE_BAD, gb);
+#endif
 
     if (p->lbl_instance_name) {
         set_text_color_if_changed(p->lbl_instance_name, lv_color_hex(glow_color), 0);
@@ -318,11 +399,21 @@ void nina_dashboard_update_status(int instance, int rssi, bool nina_connected, b
 #define VALUE_ANIM_MS  500
 
 static void arcsec_anim_exec(void *obj, int32_t v) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    SET_LABEL_FMT_IF_CHANGED((lv_obj_t *)obj, 24, "%.2f\"", (double)((float)v / 100.0f));
+    fit_reading((lv_obj_t *)obj);
+#else
     lv_label_set_text_fmt((lv_obj_t *)obj, "%.2f\"", v / 100.0f);
+#endif
 }
 
 static void hfr_anim_exec(void *obj, int32_t v) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    SET_LABEL_FMT_IF_CHANGED((lv_obj_t *)obj, 24, "%.2f", (double)((float)v / 100.0f));
+    fit_reading((lv_obj_t *)obj);
+#else
     lv_label_set_text_fmt((lv_obj_t *)obj, "%.2f", v / 100.0f);
+#endif
 }
 
 static void animate_value(lv_obj_t *label, int32_t from, int32_t to,
@@ -734,6 +825,9 @@ static void update_exposure_arc(dashboard_page_t *p, const nina_client_t *d,
         } else {
             set_label_if_changed(p->lbl_loop_count, "");
         }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        fit_filter_row(p, d->current_filter);
+#endif
 
         if (p->row_filter_total && p->lbl_filter_done_value) {
             if (d->exposure_total_count > 0) {
@@ -742,6 +836,9 @@ static void update_exposure_arc(dashboard_page_t *p, const nina_client_t *d,
                 fmt_duration(dur, sizeof(dur), total_secs, FMT_DUR_HM_COMPACT);
                 SET_LABEL_FMT_IF_CHANGED(p->lbl_filter_done_value, 32, "%d / %s",
                     d->exposure_total_count, dur);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+                fit_done(p->lbl_filter_done_value);
+#endif
                 set_text_color_if_changed(p->lbl_filter_done_value, lv_color_hex(filter_color), 0);
                 lv_obj_clear_flag(p->row_filter_total, LV_OBJ_FLAG_HIDDEN);
             } else {
@@ -830,7 +927,11 @@ static void update_guider_stats(dashboard_page_t *p, const nina_client_t *d,
             animate_value(p->lbl_rms_value, p->anim_rms_total_x100, new_val, arcsec_anim_exec);
         } else {
             lv_anim_delete(p->lbl_rms_value, arcsec_anim_exec);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            arcsec_anim_exec(p->lbl_rms_value, new_val);
+#else
             lv_label_set_text_fmt(p->lbl_rms_value, "%.2f\"", d->guider.rms_total);
+#endif
         }
         p->anim_rms_total_x100 = new_val;
     } else {
@@ -888,7 +989,11 @@ static void update_guider_stats(dashboard_page_t *p, const nina_client_t *d,
             animate_value(p->lbl_hfr_value, p->anim_hfr_x100, new_val, hfr_anim_exec);
         } else {
             lv_anim_delete(p->lbl_hfr_value, hfr_anim_exec);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            hfr_anim_exec(p->lbl_hfr_value, new_val);
+#else
             lv_label_set_text_fmt(p->lbl_hfr_value, "%.2f", d->hfr);
+#endif
         }
         p->anim_hfr_x100 = new_val;
     } else {
@@ -898,9 +1003,22 @@ static void update_guider_stats(dashboard_page_t *p, const nina_client_t *d,
         p->anim_hfr_x100 = 0;
     }
 
-    /* Trend graphs: one point per poll cycle, the value plotted as its ratio
-     * against the configured tolerance (ok_max) x100, clamped at
-     * DR_GRAPH_RANGE (twice the tolerance) so a bad excursion stays on the
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Covers "--" too, so the face goes back up after a long value. */
+    fit_reading(p->lbl_rms_value);
+    fit_reading(p->lbl_hfr_value);
+    /* Each graph is drawn in the colour of its reading. */
+    set_series_color_if_changed(p->rms_chart, p->rms_ser,
+                                lv_obj_get_style_text_color(p->lbl_rms_value, LV_PART_MAIN));
+    set_series_color_if_changed(p->hfr_chart, p->hfr_ser,
+                                lv_obj_get_style_text_color(p->lbl_hfr_value, LV_PART_MAIN));
+#endif
+}
+
+/* One trend point per poll, for any page that has the graphs. */
+static void push_trends(dashboard_page_t *p, const nina_client_t *d, int instance_idx) {
+    /* The value is plotted as its ratio against the configured tolerance
+     * (ok_max) x100, clamped at DR_GRAPH_RANGE so a bad excursion stays on the
      * board. No reading pushes a gap, not a zero. */
     if (p->rms_chart && p->rms_ser) {
         threshold_config_t t;
@@ -924,6 +1042,12 @@ static void update_guider_stats(dashboard_page_t *p, const nina_client_t *d,
         }
         lv_chart_set_next_value(p->hfr_chart, p->hfr_ser, v);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The limits can change while the page is open. */
+    const int gb = app_config_get()->color_brightness;
+    nina_land_spark_limits(&p->alt.spark_rms, instance_idx, LAND_METRIC_RMS, gb);
+    nina_land_spark_limits(&p->alt.spark_hfr, instance_idx, LAND_METRIC_HFR, gb);
+#endif
 }
 
 static void update_mount_and_image_stats(dashboard_page_t *p, const nina_client_t *d) {
@@ -946,6 +1070,9 @@ static void update_mount_and_image_stats(dashboard_page_t *p, const nina_client_
     } else if (p->lbl_flip_value) {
         set_label_if_changed(p->lbl_flip_value, "--");
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (p->lbl_flip_value) auto_fit_value_font(p->lbl_flip_value);
+#endif
 
     /* The rim tick is the same countdown as a shape: twelve o'clock at flip,
      * climbing counter-clockwise over a four hour window. */
@@ -1049,12 +1176,13 @@ static void update_stale_indicator(dashboard_page_t *p, const nina_client_t *d) 
      * ring on round layout 1. Either way, skip formatting and showing a label
      * nobody can see (review C12 M-3, review area 2 I-1). */
     if (stale_ms > STALE_WARN_MS) {
-        if (!p->ring_exposure && !p->subbar.ring) {
+        /* Landscape has room for the badge on every layout, Two rings included. */
+        if (screen_is_landscape() || (!p->ring_exposure && !p->subbar.ring)) {
             int stale_sec = (int)(stale_ms / 1000);
             if (stale_sec >= 120)
-                lv_label_set_text_fmt(p->lbl_stale, "Last update: %dm ago", stale_sec / 60);
+                SET_LABEL_FMT_IF_CHANGED(p->lbl_stale, 40, "Last update: %dm ago", stale_sec / 60);
             else
-                lv_label_set_text_fmt(p->lbl_stale, "Last update: %ds ago", stale_sec);
+                SET_LABEL_FMT_IF_CHANGED(p->lbl_stale, 40, "Last update: %ds ago", stale_sec);
 
             /* Stale color: dim for warning, bright for severe */
             uint32_t stale_color;
@@ -1063,6 +1191,10 @@ static void update_stale_indicator(dashboard_page_t *p, const nina_client_t *d) 
             } else {
                 stale_color = (stale_ms > STALE_DIM_MS) ? 0xf87171 : 0xfbbf24;
             }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            stale_color = nina_land_tone(stale_ms > STALE_DIM_MS ? LAND_TONE_BAD : LAND_TONE_WARN,
+                                         app_config_get()->color_brightness);
+#endif
             set_text_color_if_changed(p->lbl_stale, lv_color_hex(stale_color), 0);
 
             lv_obj_clear_flag(p->lbl_stale, LV_OBJ_FLAG_HIDDEN);
@@ -1133,6 +1265,9 @@ static void update_safety_icon(dashboard_page_t *p, const nina_client_t *data, i
     if (p->safety_icon) lv_obj_clear_flag(p->safety_icon, LV_OBJ_FLAG_HIDDEN);
 
     int gb = app_config_get()->color_brightness;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    nina_land_shield_write(p->safety_icon, data, gb);
+#else
     const char *icon;
     uint32_t color;
     if (data->safety_connected) {
@@ -1158,6 +1293,7 @@ static void update_safety_icon(dashboard_page_t *p, const nina_client_t *data, i
     if (p->ring_crown) {
         set_arc_color_if_changed(p->ring_crown, lv_color_hex(dim), LV_PART_MAIN);
     }
+#endif
 }
 
 /* ── Alternate layouts (nina_layout_alt.h) ──────────────────────────────── */
@@ -1316,6 +1452,7 @@ static void update_alt_layout_page(dashboard_page_t *p, const nina_client_t *d,
         case 9: nina_layout_skywords_update(p, d, inst, gb); break;
         default: break;
     }
+    push_trends(p, d, inst);
 
 #if CONFIG_NINA_FAMILY_ROUND
     /* The shared overlay last, so it repaints over whatever the layout just
@@ -1381,6 +1518,7 @@ void update_nina_dashboard_page(int instance, const nina_client_t *data) {
     /* The round board's sub ring; NULL on the square bento layout. */
     if (p->subbar.cont) nina_subbar_update(&p->subbar, data, inst, gb);
     update_guider_stats(p, data, inst, gb);
+    push_trends(p, data, inst);
     update_mount_and_image_stats(p, data);
     update_power(p, data);
     update_stale_indicator(p, data);

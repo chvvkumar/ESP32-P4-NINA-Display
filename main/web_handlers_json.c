@@ -137,10 +137,19 @@ esp_err_t json_config_post_handler(httpd_req_t *req)
     /* Length guards: reject over-long strings up front so a truncated blob is
      * never silently persisted. sizeof() reads the field width directly. */
     if (!validate_string_len(root, "json_url", sizeof(((app_config_t *)0)->json_url)) ||
-        !validate_string_len(root, "json_auth_header", sizeof(((app_config_t *)0)->json_auth_header)) ||
-        !validate_string_len(root, "json_tiles_config", JSON_TILES_CONFIG_MAX)) {
+        !validate_string_len(root, "json_auth_header", sizeof(((app_config_t *)0)->json_auth_header))) {
         cJSON_Delete(root);
         return send_400(req, "JSON Display field too long");
+    }
+
+    /* Preview: apply live, persist nothing. Absent/false => save as before. */
+    bool preview = cJSON_IsTrue(cJSON_GetObjectItem(root, "preview"));
+
+    /* The flash store takes less than the RAM copy a preview uses. */
+    if (!validate_string_len(root, "json_tiles_config",
+                             preview ? JSON_TILES_CONFIG_MAX : TILES_STORE_MAX)) {
+        cJSON_Delete(root);
+        return send_400(req, TILES_TOO_LARGE_MSG);
     }
     /* A URL, when present, must be an http(s) URL. Empty clears it. */
     cJSON *url_item = cJSON_GetObjectItem(root, "json_url");
@@ -152,9 +161,6 @@ esp_err_t json_config_post_handler(httpd_req_t *req)
             return send_400(req, "json_url must start with http:// or https://");
         }
     }
-
-    /* Preview: apply live, persist nothing. Absent/false => save as before. */
-    bool preview = cJSON_IsTrue(cJSON_GetObjectItem(root, "preview"));
 
     app_config_t *cfg = config_snapshot_for_request(req);
     if (!cfg) {
@@ -181,11 +187,12 @@ esp_err_t json_config_post_handler(httpd_req_t *req)
      * blank existing tiles (mirrors JSON_TO_STRING's key-present semantics). The
      * setter clamps to JSON_TILES_CONFIG_MAX-1 and updates the getter cache so
      * the live-apply refresh below reads the new value. */
+    esp_err_t tiles_err = ESP_OK;
     cJSON *tiles_item = cJSON_GetObjectItem(root, "json_tiles_config");
     if (cJSON_IsString(tiles_item) && tiles_item->valuestring) {
-        esp_err_t te = preview ? app_config_set_json_tiles_ram(tiles_item->valuestring)
-                               : app_config_set_json_tiles(tiles_item->valuestring);
-        if (te != ESP_OK) ESP_LOGW(TAG, "json tiles apply failed: %s", esp_err_to_name(te));
+        tiles_err = preview ? app_config_set_json_tiles_ram(tiles_item->valuestring)
+                            : app_config_set_json_tiles(tiles_item->valuestring);
+        if (tiles_err != ESP_OK) ESP_LOGW(TAG, "json tiles apply failed: %s", esp_err_to_name(tiles_err));
     }
 
     cJSON_Delete(root);
@@ -194,7 +201,7 @@ esp_err_t json_config_post_handler(httpd_req_t *req)
      * validate_config (inside both save and apply) clamps json_update_interval_s
      * to 5..300 and NUL-terminates the char arrays. The _preview variant also
      * leaves the unsaved-changes flag untouched. */
-    if (preview) {
+    if (preview || tiles_err != ESP_OK) {
         app_config_apply_preview(cfg);
     } else {
         app_config_save(cfg);
@@ -206,6 +213,12 @@ esp_err_t json_config_post_handler(httpd_req_t *req)
     heap_caps_free(cfg);
 
     httpd_resp_set_type(req, "application/json");
+    if (tiles_err != ESP_OK) {
+        /* Applied like a preview, nothing is saved; the web page stays unsaved. */
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        httpd_resp_send(req, "{\"error\":\"" TILES_NOT_STORED_MSG "\"}", HTTPD_RESP_USE_STRLEN);
+        return ESP_OK;
+    }
     httpd_resp_send(req, preview ? "{\"success\":true,\"preview\":true}"
                                  : "{\"success\":true}", HTTPD_RESP_USE_STRLEN);
     return ESP_OK;

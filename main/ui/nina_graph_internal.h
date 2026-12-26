@@ -18,6 +18,39 @@
 #define GR_Y_LABEL_W    90
 #define GR_BACK_BTN_W   84     /* 56 * 1.5 */
 
+/* Series buttons (rebuild_legend). OFS is from the parent's top right corner:
+ * the chart, or the chart card on landscape (right edge x 751, y 29). */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define GR_LEGEND_H         64
+#define GR_LEGEND_MIN_W     84
+#define GR_LEGEND_PAD_HOR   20
+#define GR_LEGEND_GAP       10
+#define GR_LEGEND_FONT      (&lv_font_montserrat_22)
+#define GR_LEGEND_TEXT      (current_theme ? current_theme->bg_main : 0x000000)
+#define GR_LEGEND_OFF_OPA   LV_OPA_40
+#define GR_LEGEND_OFS_X     (-16)
+#define GR_LEGEND_OFS_Y     12
+#else
+#define GR_LEGEND_H         36
+#define GR_LEGEND_MIN_W     48
+#define GR_LEGEND_PAD_HOR   14
+#define GR_LEGEND_GAP       12
+#define GR_LEGEND_FONT      (&lv_font_montserrat_16)
+#define GR_LEGEND_TEXT      0x000000
+#define GR_LEGEND_OFF_OPA   LV_OPA_30
+#define GR_LEGEND_OFS_X     (-4)
+#define GR_LEGEND_OFS_Y     4
+#endif
+
+/* Summary line under the plot */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define GR_RMS_SUMMARY_FMT  "RA: %.2f\"   DEC: %.2f\"   Tot: %.2f\""
+#define GR_HFR_SUMMARY_FMT  "Avg: %.2f  (%d imgs)"
+#else
+#define GR_RMS_SUMMARY_FMT  "RA:%.2f\" DEC:%.2f\" Tot:%.2f\""
+#define GR_HFR_SUMMARY_FMT  "Avg:%.2f  (%d imgs)"
+#endif
+
 /* History point options */
 extern const int point_options[];
 #define POINT_OPT_COUNT 5
@@ -101,9 +134,16 @@ void y_scale_cycle_cb(lv_event_t *e);
 /* Round composition (inscribed board 10). Compiled only on the round family. */
 void graph_round_fit(void);
 void graph_round_rebuild_controls(void);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Landscape composition (nina_graph_landscape.c). */
+void graph_landscape_fit(void);
+void graph_landscape_rebuild_controls(void);
+/* Card, label and button colours. apply_chart_theme() calls it last. */
+void graph_landscape_restyle(void);
+#endif
 
 /* Controls-builder hook. NULL on square; graph_round_fit() installs
- * graph_round_rebuild_controls so rebuild_controls() delegates instead of
+ * graph_round_rebuild_controls (graph_landscape_fit() its own builder) so rebuild_controls() delegates instead of
  * carrying a second family conditional (addendum section 6, rule 1; same seam
  * as plan E's clock_round_restyle). */
 typedef void (*graph_controls_builder_t)(void);

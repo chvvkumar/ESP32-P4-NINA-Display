@@ -12,6 +12,7 @@
 #include "themes.h"
 #include "image_red_remap.h"
 #include "jpeg_utils.h"
+#include "screen_geom.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -28,8 +29,14 @@ static const char *TAG = "thumbnail";
 /* Double-tap threshold in milliseconds */
 #define DOUBLE_TAP_MS 350
 
-/* Max scaled buffer: 2x zoom on 720x720 = 1440x1440 RGB565, 128-byte aligned */
+/* Max scaled buffer: 2x zoom of the largest panel in the family, RGB565,
+ * 128-byte aligned. A compile-time size: the landscape family has one panel
+ * (1024x600); square and round are covered by 2x 720x720. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define SCALED_BUF_MAX_SIZE  ((((2 * 1024) * (2 * 600) * 2) + 127) & ~(size_t)127)
+#else
 #define SCALED_BUF_MAX_SIZE  (((1440 * 1440 * 2) + 127) & ~(size_t)127)
+#endif
 
 /* Thumbnail overlay state — shared via nina_dashboard_internal.h */
 lv_obj_t *thumbnail_overlay = NULL;
@@ -54,10 +61,21 @@ static uint32_t orig_w = 0;
 static uint32_t orig_h = 0;
 static uint32_t last_click_time = 0;
 
+/* Picture area. On landscape it ends left of the Back button, so the button
+ * never covers the picture in the fit view. */
+static int thumb_view_w(void) {
+    return screen_is_landscape() ? 908 : screen_w();
+}
+
+static int thumb_view_h(void) {
+    return screen_h();
+}
+
 /* Foreground color for overlay chrome (zoom badge text, back-arrow icon).
- * Under Red Night use a bright red from the theme; otherwise keep white. */
+ * Under Red Night and on landscape use the theme's text color; otherwise keep
+ * white. */
 static uint32_t thumbnail_chrome_fg_color(void) {
-    if (theme_is_red_night(current_theme)) {
+    if (current_theme && (screen_is_landscape() || theme_is_red_night(current_theme))) {
         return current_theme->text_color;
     }
     return 0xFFFFFF;
@@ -111,6 +129,12 @@ static void apply_zoom(void) {
 
     uint32_t disp_w = orig_w * scale / 256;
     uint32_t disp_h = orig_h * scale / 256;
+    if (screen_is_landscape()) {
+        /* Round up: the scaler truncates size / original to a 1/16 step, so a
+         * size rounded down would come out one whole step smaller. */
+        disp_w = (orig_w * scale + 255) / 256;
+        disp_h = (orig_h * scale + 255) / 256;
+    }
     if (scale == 256) {
         /* 1:1 — use original buffer directly, no scaling needed */
         scaled_zoom_level = -1;
@@ -160,13 +184,15 @@ static void apply_zoom(void) {
      * When SW-fallback, LVGL scales orig_w x orig_h by scale factor. */
     lv_obj_set_size(thumbnail_img, (int32_t)disp_w, (int32_t)disp_h);
 
-    if (disp_w > screen_size() || disp_h > screen_size()) {
+    const uint32_t view_w = (uint32_t)thumb_view_w();
+    const uint32_t view_h = (uint32_t)thumb_view_h();
+    if (disp_w > view_w || disp_h > view_h) {
         lv_obj_set_style_align(thumbnail_img, LV_ALIGN_TOP_LEFT, 0);
         lv_obj_add_flag(img_container, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scroll_dir(img_container, LV_DIR_ALL);
         lv_obj_scroll_to(img_container,
-                         (disp_w > screen_size()) ? (int32_t)(disp_w - screen_size()) / 2 : 0,
-                         (disp_h > screen_size()) ? (int32_t)(disp_h - screen_size()) / 2 : 0,
+                         (disp_w > view_w) ? (int32_t)(disp_w - view_w) / 2 : 0,
+                         (disp_h > view_h) ? (int32_t)(disp_h - view_h) / 2 : 0,
                          LV_ANIM_OFF);
     } else {
         lv_obj_clear_flag(img_container, LV_OBJ_FLAG_SCROLLABLE);
@@ -216,7 +242,7 @@ void nina_thumbnail_create(lv_obj_t *parent) {
     /* --- Fullscreen overlay --- */
     thumbnail_overlay = lv_obj_create(parent);
     lv_obj_remove_style_all(thumbnail_overlay);
-    lv_obj_set_size(thumbnail_overlay, screen_size(), screen_size());
+    lv_obj_set_size(thumbnail_overlay, screen_w(), screen_h());
     lv_obj_set_style_bg_color(thumbnail_overlay, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(thumbnail_overlay, LV_OPA_COVER, 0);
     lv_obj_add_flag(thumbnail_overlay, LV_OBJ_FLAG_HIDDEN);
@@ -224,10 +250,10 @@ void nina_thumbnail_create(lv_obj_t *parent) {
     lv_obj_clear_flag(thumbnail_overlay, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(thumbnail_overlay, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    /* --- Image container (child of overlay, fills 720x720) --- */
+    /* --- Image container (child of overlay, the picture area) --- */
     img_container = lv_obj_create(thumbnail_overlay);
     lv_obj_remove_style_all(img_container);
-    lv_obj_set_size(img_container, screen_size(), screen_size());
+    lv_obj_set_size(img_container, thumb_view_w(), thumb_view_h());
     lv_obj_set_style_bg_opa(img_container, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(img_container, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(img_container, LV_OBJ_FLAG_SCROLLABLE);
@@ -341,8 +367,15 @@ void nina_dashboard_set_thumbnail(const uint8_t *rgb565_data, uint32_t w, uint32
     /* Store original dimensions and compute fit scale */
     orig_w = w;
     orig_h = h;
-    if (w > 0) {
-        fit_scale = (uint32_t)screen_size() * 256 / w;
+    if (w > 0 && h > 0) {
+        uint32_t scale_w = (uint32_t)thumb_view_w() * 256 / w;
+        uint32_t scale_h = (uint32_t)thumb_view_h() * 256 / h;
+        fit_scale = (scale_w < scale_h) ? scale_w : scale_h;
+        if (screen_is_landscape()) {
+            /* The picture is requested at this size, so it is never enlarged. A
+             * larger one goes down in whole 1/16 steps, which the scaler needs. */
+            fit_scale = (fit_scale >= 256) ? 256 : (fit_scale & ~(uint32_t)15);
+        }
     } else {
         fit_scale = 256;
     }

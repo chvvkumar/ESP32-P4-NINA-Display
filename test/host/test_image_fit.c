@@ -104,6 +104,31 @@ static void check_map(uint32_t cw, uint32_t ch, uint8_t rot) {
                                  : (w == f.block_w && h == f.block_h), true);
 }
 
+typedef struct {
+    const char *name;
+    uint32_t lw, lh, tw, th, n16, ow, oh, dx, dy;
+} contain_case_t;
+
+/* n16, output size, offset, and the block is the whole source. */
+static void check_contain(const contain_case_t *c, unsigned count) {
+    for (unsigned i = 0; i < count; i++, c++) {
+        char label[96];
+        image_fit_t f;
+        snprintf(label, sizeof(label), "%s %ux%u in %ux%u: picks",
+                 c->name, c->lw, c->lh, c->tw, c->th);
+        bool ok = image_fit_pick_contain(c->lw, c->lh, c->tw, c->th, &f);
+        check_bool(label, ok, true);
+        if (!ok) continue;
+        check_u32("  n16", f.n16, c->n16);
+        check_u32("  out_w", f.out_w, c->ow);
+        check_u32("  out_h", f.out_h, c->oh);
+        check_u32("  dst_x", f.dst_x, c->dx);
+        check_u32("  dst_y", f.dst_y, c->dy);
+        check_bool("  whole source", f.block_x == 0u && f.block_y == 0u &&
+                   f.block_w == c->lw && f.block_h == c->lh, true);
+    }
+}
+
 int main(void) {
     printf("== image_fit_pick: square sources ==\n");
     const uint32_t sizes[] = {500, 600, 720, 900, 1024, 1080};
@@ -249,6 +274,120 @@ int main(void) {
         check_u32 ("600x392 -> 800: block_h = 392 (untrimmed)", f.block_h, 392u);
         check_u32 ("600x392 -> 800: block_y = 0", f.block_y, 0u);
         check_u32 ("600x392 -> 800: out_h = 539", f.out_h, 539u);
+    }
+
+    printf("\n== image_fit_pick: dst_y is 0 ==\n");
+    {
+        image_fit_t f;
+        f.dst_y = 99u;
+        check_bool("600x392 -> 720: picks", image_fit_pick(600, 392, TARGET, &f), true);
+        check_u32 ("600x392 -> 720: dst_y = 0", f.dst_y, 0u);
+    }
+
+    printf("\n== image_fit_pick_contain: whole picture inside a box ==\n");
+    {
+        static const struct {
+            uint32_t lw, lh, tw, th, n16, ow, oh, dx, dy;
+        } c[] = {
+            {  600, 600, 1024, 600, 16,  600, 600, 212,  0 },
+            { 1024, 600, 1024, 600, 16, 1024, 600,   0,  0 },
+            {  900, 540, 1024, 600, 17,  956, 573,  34, 13 },
+            { 1024, 576,  864, 486, 13,  832, 468,  16,  9 },
+            {  300, 300, 1024, 600, 32,  600, 600, 212,  0 },
+        };
+        for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+            char label[96];
+            image_fit_t f;
+            snprintf(label, sizeof(label), "contain %ux%u in %ux%u: picks",
+                     c[i].lw, c[i].lh, c[i].tw, c[i].th);
+            bool ok = image_fit_pick_contain(c[i].lw, c[i].lh, c[i].tw, c[i].th, &f);
+            check_bool(label, ok, true);
+            if (!ok) continue;
+            check_u32("  n16", f.n16, c[i].n16);
+            check_u32("  out_w", f.out_w, c[i].ow);
+            check_u32("  out_h", f.out_h, c[i].oh);
+            check_u32("  dst_x", f.dst_x, c[i].dx);
+            check_u32("  dst_y", f.dst_y, c[i].dy);
+            check_bool("  whole source", f.block_x == 0u && f.block_y == 0u &&
+                       f.block_w == c[i].lw && f.block_h == c[i].lh, true);
+        }
+
+        image_fit_t f = { .n16 = 7u, .out_w = 123u };
+        check_bool("contain 0x600: rejected", image_fit_pick_contain(0, 600, 1024, 600, &f), false);
+        check_bool("contain into 1024x0: rejected", image_fit_pick_contain(600, 600, 1024, 0, &f), false);
+        check_bool("contain 20000x600: under 1/16, rejected",
+                   image_fit_pick_contain(20000, 600, 1024, 600, &f), false);
+        check_bool("contain 16000x8: zero height, rejected",
+                   image_fit_pick_contain(16000, 8, 1024, 600, &f), false);
+        check_bool("contain NULL out: rejected", image_fit_pick_contain(600, 600, 1024, 600, NULL), false);
+        check_bool("contain rejected: out untouched", f.n16 == 7u && f.out_w == 123u, true);
+        check_bool("contain 10x10: picks", image_fit_pick_contain(10, 10, 1024, 600, &f), true);
+        check_u32 ("contain 10x10: n16 capped at 255", f.n16, 255u);
+    }
+
+    printf("\n== contain: image page sources ==\n");
+    {
+        static const contain_case_t c[] = {
+            { "GOES square",               600,  600,  600, 600, 16,  600, 600,   0,  0 },
+            { "GOES small square",         500,  500,  600, 600, 19,  593, 593,   3,  3 },
+            { "GOES square cropped",       528,  528,  600, 600, 18,  594, 594,   3,  3 },
+            { "GOES small square cropped", 440,  440,  600, 600, 21,  577, 577,  11, 11 },
+            { "GOES wide",                 900,  540, 1024, 600, 17,  956, 573,  34, 13 },
+            { "GOES wide cropped",         792,  475, 1024, 600, 20,  990, 593,  17,  3 },
+            { "GOES Canada",               560,  280, 1024, 600, 29, 1015, 507,   4, 46 },
+            { "GOES Canada cropped",       492,  246, 1024, 600, 33, 1014, 507,   5, 46 },
+            { "Sun A whole",              1024, 1024,  576, 576,  9,  576, 576,   0,  0 },
+            { "Sun A AIA cropped",         901,  901,  576, 576, 10,  563, 563,   6,  6 },
+            { "Sun A LASCO cropped",       921,  921,  576, 576, 10,  575, 575,   0,  0 },
+            { "Sun A HMI cropped",         942,  942,  576, 576,  9,  529, 529,  23, 23 },
+            { "Sun A SUVI",                560,  560,  576, 576, 16,  560, 560,   8,  8 },
+            { "Sun B whole",              1024, 1024,  600, 600,  9,  576, 576,  12, 12 },
+            { "Sun B HMI cropped",         942,  942,  600, 600, 10,  588, 588,   6,  6 },
+            { "Sun B SUVI",                560,  560,  600, 600, 17,  595, 595,   2,  2 },
+            { "Custom 16:9",              1024,  576, 1024, 600, 16, 1024, 576,   0, 12 },
+            { "Custom portrait",           540,  900,  600, 600, 10,  337, 562, 131, 19 },
+            { "Radar standard cropped",    502,  502, 1024, 600, 19,  596, 596, 214,  2 },
+            { "Map frame",                1024,  600, 1024, 600, 16, 1024, 600,   0,  0 },
+        };
+        check_contain(c, sizeof(c) / sizeof(c[0]));
+    }
+
+    printf("\n== contain: album covers and webcam pictures ==\n");
+    {
+        static const contain_case_t c[] = {
+            { "cover 640",       640, 640,  600, 600, 15, 600, 600,  0,   0 },
+            { "cover 300",       300, 300,  600, 600, 32, 600, 600,  0,   0 },
+            { "cover 2:1",      1000, 500,  600, 600,  9, 562, 281, 19, 159 },
+            { "webcam 4:3",      640, 480,  800, 600, 20, 800, 600,  0,   0 },
+            { "webcam 4:3 box",  640, 480,  614, 454, 15, 600, 450,  7,   2 },
+            { "webcam 720p",    1280, 720, 1024, 576, 12, 960, 540, 32,  18 },
+        };
+        check_contain(c, sizeof(c) / sizeof(c[0]));
+    }
+
+    printf("\n== request width: NINA honours the width only ==\n");
+    {
+        static const struct { int bw, bh, sw, sh, expect; } c[] = {
+            { 780, 516, 6248, 4176, 772 },
+            { 908, 600, 6248, 4176, 897 },
+            { 242, 166, 6248, 4176, 242 },
+            { 318, 212, 6248, 4176, 317 },
+            { 780, 516, 4000, 3000, 688 },
+            { 908, 600, 4000, 3000, 800 },
+            { 318, 212, 4000, 3000, 282 },
+            { 242, 166, 4000, 3000, 221 },
+            { 780, 516, 3000, 4000, 387 },
+            { 780, 516,    0,    0, 780 },
+            { 780, 516, 6248,    0, 780 },
+            { 242, 166,    1, 4000,   1 },   /* never 0: 0 means panel size */
+        };
+        for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+            char label[96];
+            snprintf(label, sizeof(label), "request %dx%d for %dx%d",
+                     c[i].bw, c[i].bh, c[i].sw, c[i].sh);
+            check_u32(label, (uint32_t)image_fit_request_w(c[i].bw, c[i].bh, c[i].sw, c[i].sh),
+                      (uint32_t)c[i].expect);
+        }
     }
 
     printf("\n%s (%d failures)\n", fails ? "FAILED" : "PASSED", fails);

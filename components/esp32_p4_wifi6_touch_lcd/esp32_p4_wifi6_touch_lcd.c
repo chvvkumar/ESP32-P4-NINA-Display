@@ -17,6 +17,7 @@
 #include "sd_pwr_ctrl_by_on_chip_ldo.h"
 #include "esp_lcd_st7703.h"
 #include "esp_lcd_jd9365.h"
+#include "esp_lcd_ek79007.h"
 #include "bsp/esp32_p4_wifi6_touch_lcd_4b.h"
 #include "bsp/display.h"
 #include "bsp/brightness_curve.h"
@@ -324,46 +325,17 @@ esp_codec_dev_handle_t bsp_audio_codec_microphone_init(void)
     return esp_codec_dev_new(&codec_es7210_dev_cfg);
 }
 
-// Bit number used to represent command and parameter
-#define LCD_LEDC_CH            CONFIG_BSP_DISPLAY_BRIGHTNESS_LEDC_CH
-
-esp_err_t bsp_display_brightness_init(void)
-{
-    const ledc_channel_config_t LCD_backlight_channel = {
-        .gpio_num = BSP_LCD_BACKLIGHT,
-        .speed_mode = LEDC_LOW_SPEED_MODE,
-        .channel = LCD_LEDC_CH,
-        .intr_type = LEDC_INTR_DISABLE,
-        .timer_sel = 1,
-        .duty = 0,
-        .hpoint = 0,
-        .flags = { .output_invert = 1 }
-    };
-    const ledc_timer_config_t LCD_backlight_timer = {
-        .speed_mode = LEDC_LOW_SPEED_MODE,
-        .duty_resolution = LEDC_TIMER_10_BIT,
-        .timer_num = 1,
-        .freq_hz = 5000,
-        .clk_cfg = LEDC_AUTO_CLK
-    };
-
-    BSP_ERROR_CHECK_RETURN_ERR(ledc_timer_config(&LCD_backlight_timer));
-    BSP_ERROR_CHECK_RETURN_ERR(ledc_channel_config(&LCD_backlight_channel));
-
-    return ESP_OK;
-}
-
 /* Panel table
  *
- * Every GPIO, the DSI PHY LDO channel and voltage, the lane count, the LEDC
- * timer/channel/frequency/polarity and the DBI command widths are identical on
- * all three boards and stay constants above. Only what actually differs is a
- * row here.
+ * Every GPIO except backlight and LCD reset, the DSI PHY LDO channel and
+ * voltage, the lane count, the LEDC timer/channel/frequency/polarity and the
+ * DBI command widths are identical on all four boards and stay constants. Only
+ * what actually differs is a row here.
  *
  * The two round rows instantiate ONE init macro with the page-1 register 0x40
- * byte as its parameter, so each row owns an immutable table. The square row
- * passes init_cmds = NULL and the ST7703 driver runs its own default sequence,
- * which is exactly what this BSP did before the table existed. */
+ * byte as its parameter, so each row owns an immutable table. The square and
+ * landscape rows pass init_cmds = NULL and their driver runs its own default
+ * sequence. */
 
 typedef esp_err_t (*bsp_panel_new_fn)(const esp_lcd_panel_io_handle_t io,
                                       const esp_lcd_panel_dev_config_t *dev_cfg,
@@ -372,7 +344,7 @@ typedef esp_err_t (*bsp_panel_new_fn)(const esp_lcd_panel_io_handle_t io,
 typedef struct {
     const char        *name;
     bsp_panel_new_fn   panel_new;
-    const void        *init_cmds;      /* jd9365_lcd_init_cmd_t[], NULL for ST7703 */
+    const void        *init_cmds;      /* jd9365_lcd_init_cmd_t[], NULL = driver default; forwarded to the JD9365 driver only */
     uint16_t           init_cmds_size;
     uint16_t           h_res;
     uint16_t           v_res;
@@ -381,15 +353,23 @@ typedef struct {
     uint16_t           hbp, hpw, hfp;
     uint16_t           vbp, vpw, vfp;
     uint8_t            bright_floor_pct;  /* first point of the brightness curve */
-    /* Base orientation, applied ONCE at init as hardware MADCTL state through
-     * lvgl_port_display_cfg_t.rotation. Never an LVGL rotation and never a
-     * post-start bsp_display_rotate(). 1 means 180 degrees, which both round
-     * panels need. The square row stays 0: the ST7703 driver implements
-     * mirror_y but neither mirror_x nor swap_xy, so a non-zero base
-     * orientation on that panel would silently do the wrong thing.
+    gpio_num_t         pin_backlight;
+    gpio_num_t         pin_lcd_rst;
+    /* Base orientation. The panel pair is applied ONCE at init as hardware
+     * MADCTL state through esp_lcd_panel_mirror(), when either is true. Never
+     * an LVGL rotation and never a post-start bsp_display_rotate(). The square
+     * row stays false: the ST7703 driver implements mirror_y but neither
+     * mirror_x nor swap_xy, so a base orientation on that panel would silently
+     * do the wrong thing.
      * With LVGL rotation pinned at 0 the digitiser must carry the same
-     * transform itself, so this one field drives both. */
-    uint8_t            base_rot_180;
+     * transform itself: the touch pair. It is separate because the two do not
+     * always match. A half turn is mirror(true, true) on the JD9365, whose
+     * neutral MADCTL is 0x00, but mirror(false, true) on the EK79007, whose
+     * driver assumes MADCTL 0x01 at power-on (its X bit is set when the
+     * picture is not mirrored). The panel's real power-on value is not known
+     * from any vendor source. The touch side is a plain X and Y flip on both. */
+    bool               panel_mirror_x, panel_mirror_y;
+    bool               touch_mirror_x, touch_mirror_y;
 } bsp_panel_row_t;
 
 /* JD9365 init sequence. The shared entries live in jd9365_init_table.h, which
@@ -413,7 +393,9 @@ static const bsp_panel_row_t s_panel_rows[] = {
         .hbp = 50, .hpw = 20, .hfp = 50,
         .vbp = 20, .vpw = 4,  .vfp = 20,
         .bright_floor_pct = 47,
-        .base_rot_180 = 0,
+        .pin_backlight = GPIO_NUM_26, .pin_lcd_rst = GPIO_NUM_27,
+        .panel_mirror_x = false, .panel_mirror_y = false,
+        .touch_mirror_x = false, .touch_mirror_y = false,
     },
     [BSP_PANEL_ROUND_3_4] = {
         .name = "3.4C 800x800 JD9365", .panel_new = esp_lcd_new_panel_jd9365,
@@ -427,7 +409,9 @@ static const bsp_panel_row_t s_panel_rows[] = {
          * the slider was a dead band. Floor 20 puts user 0 at the last dark
          * step and spreads 1..100 over the range that actually lights. */
         .bright_floor_pct = 20,
-        .base_rot_180 = 1,
+        .pin_backlight = GPIO_NUM_26, .pin_lcd_rst = GPIO_NUM_27,
+        .panel_mirror_x = true, .panel_mirror_y = true,
+        .touch_mirror_x = true, .touch_mirror_y = true,
     },
     [BSP_PANEL_ROUND_4C] = {
         .name = "4C 720x720 JD9365", .panel_new = esp_lcd_new_panel_jd9365,
@@ -443,7 +427,27 @@ static const bsp_panel_row_t s_panel_rows[] = {
         .vbp = 12, .vpw = 4,  .vfp = 24,
         /* Dark below about 23% duty here, one step higher than the 3.4C. */
         .bright_floor_pct = 22,
-        .base_rot_180 = 1,
+        .pin_backlight = GPIO_NUM_26, .pin_lcd_rst = GPIO_NUM_27,
+        .panel_mirror_x = true, .panel_mirror_y = true,
+        .touch_mirror_x = true, .touch_mirror_y = true,
+    },
+    [BSP_PANEL_LANDSCAPE_7B] = {
+        .name = "7B 1024x600 EK79007", .panel_new = esp_lcd_new_panel_ek79007,
+        /* The driver's default table equals the vendor's. */
+        .init_cmds = NULL, .init_cmds_size = 0,
+        .h_res = 1024, .v_res = 600,
+        /* ESP-IDF divides 240 MHz by the integer 240 / 52 = 4, so the real
+         * pixel clock is 60 MHz and the refresh rate about 70 Hz, the same as
+         * the vendor's firmware on this IDF version. */
+        .lane_rate_mbps = 1000, .dpi_clock_mhz = 52,
+        .hbp = 160, .hpw = 10, .hfp = 160,
+        .vbp = 23, .vpw = 1,  .vfp = 12,
+        /* Linear, as in the vendor BSP. Not yet tuned on the glass. */
+        .bright_floor_pct = 0,
+        .pin_backlight = GPIO_NUM_32, .pin_lcd_rst = GPIO_NUM_33,
+        /* Half turn from the neutral MADCTL 0x01, see bsp_panel_row_t. */
+        .panel_mirror_x = false, .panel_mirror_y = true,
+        .touch_mirror_x = true, .touch_mirror_y = true,
     },
 };
 
@@ -451,6 +455,8 @@ static const bsp_panel_row_t s_panel_rows[] = {
 
 #if CONFIG_NINA_FAMILY_ROUND
 static int s_panel_type = BSP_PANEL_ROUND_3_4;
+#elif CONFIG_NINA_FAMILY_LANDSCAPE
+static int s_panel_type = BSP_PANEL_LANDSCAPE_7B;
 #else
 static int s_panel_type = BSP_PANEL_SQUARE_4B;
 #endif
@@ -480,6 +486,35 @@ esp_err_t bsp_display_set_panel_type(int panel_type)
 
 int bsp_display_get_h_res(void) { return bsp_panel_row()->h_res; }
 int bsp_display_get_v_res(void) { return bsp_panel_row()->v_res; }
+
+// Bit number used to represent command and parameter
+#define LCD_LEDC_CH            CONFIG_BSP_DISPLAY_BRIGHTNESS_LEDC_CH
+
+esp_err_t bsp_display_brightness_init(void)
+{
+    const ledc_channel_config_t LCD_backlight_channel = {
+        .gpio_num = bsp_panel_row()->pin_backlight,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LCD_LEDC_CH,
+        .intr_type = LEDC_INTR_DISABLE,
+        .timer_sel = 1,
+        .duty = 0,
+        .hpoint = 0,
+        .flags = { .output_invert = 1 }
+    };
+    const ledc_timer_config_t LCD_backlight_timer = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .timer_num = 1,
+        .freq_hz = 5000,
+        .clk_cfg = LEDC_AUTO_CLK
+    };
+
+    BSP_ERROR_CHECK_RETURN_ERR(ledc_timer_config(&LCD_backlight_timer));
+    BSP_ERROR_CHECK_RETURN_ERR(ledc_channel_config(&LCD_backlight_channel));
+
+    return ESP_OK;
+}
 
 esp_err_t bsp_display_brightness_set(int brightness_percent)
 {
@@ -540,8 +575,10 @@ esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_hand
     return ret;
 }
 
-/* DCS Read Display ID. Both vendor drivers issue this same read during their
- * own init, so it is a known working transaction on both controllers. */
+/* DCS Read Display ID. The ST7703 and JD9365 drivers issue this same read
+ * during their own init, so it is a known working transaction on those two
+ * controllers. The EK79007 driver never reads an ID: the read is unproven on
+ * that panel. */
 #define BSP_DCS_RDDID              0x04
 #define BSP_DSI_PROBE_LANE_MBPS    480
 
@@ -551,20 +588,22 @@ esp_err_t bsp_display_probe_rddid(uint8_t out[3])
         return ESP_ERR_INVALID_ARG;
     }
 
+    const gpio_num_t lcd_rst = bsp_panel_row()->pin_lcd_rst;
+
     /* Configure the reset pin before pulsing it: the panel constructor does its
      * own reset later through reset_gpio_num, but nothing has configured this
      * pin yet at probe time. */
     const gpio_config_t rst_cfg = {
-        .pin_bit_mask = 1ULL << BSP_LCD_RST,
+        .pin_bit_mask = 1ULL << lcd_rst,
         .mode         = GPIO_MODE_OUTPUT,
         .pull_up_en   = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type    = GPIO_INTR_DISABLE,
     };
     ESP_RETURN_ON_ERROR(gpio_config(&rst_cfg), TAG, "probe: reset pin config failed");
-    gpio_set_level(BSP_LCD_RST, 0);
+    gpio_set_level(lcd_rst, 0);
     vTaskDelay(pdMS_TO_TICKS(20));
-    gpio_set_level(BSP_LCD_RST, 1);
+    gpio_set_level(lcd_rst, 1);
     vTaskDelay(pdMS_TO_TICKS(120));
 
     ESP_RETURN_ON_ERROR(bsp_enable_dsi_phy_power(), TAG, "probe: DSI PHY power failed");
@@ -572,7 +611,7 @@ esp_err_t bsp_display_probe_rddid(uint8_t out[3])
     esp_lcd_dsi_bus_config_t bus_config = {
         .bus_id = 0,
         .num_data_lanes = BSP_LCD_MIPI_DSI_LANE_NUM,
-        .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+        .phy_clk_src = 0,   /* by silicon line, see bsp_display_new_with_handles */
         .lane_bit_rate_mbps = BSP_DSI_PROBE_LANE_MBPS,
     };
     esp_lcd_dsi_bus_handle_t bus = NULL;
@@ -618,14 +657,17 @@ esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_l
     esp_lcd_dsi_bus_config_t bus_config = {
         .bus_id = 0,
         .num_data_lanes = BSP_LCD_MIPI_DSI_LANE_NUM,
-        .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+        /* Zero lets ESP-IDF pick the source by silicon line: PLL_F20M below
+         * revision 3.0 (square and round), XTAL on 3.x. The header's default
+         * macro is an alias of the pre-3.0 source, so it is not used here. */
+        .phy_clk_src = 0,
         .lane_bit_rate_mbps = row->lane_rate_mbps,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus_config, &mipi_dsi_bus), TAG, "New DSI bus init failed");
 
     ESP_LOGI(TAG, "Install MIPI DSI LCD control panel");
     // we use DBI interface to send LCD commands and parameters
-    esp_lcd_panel_io_handle_t io;
+    esp_lcd_panel_io_handle_t io = NULL;
     esp_lcd_dbi_io_config_t dbi_config = {
         .virtual_channel = 0,
         .lcd_cmd_bits = 8,   // according to the LCD ILI9881C spec
@@ -659,8 +701,7 @@ esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_l
         .flags.use_dma2d = true,
     };
 
-    /* lane_num is forwarded ONLY to the JD9365 constructor: the ST7703 vendor
-     * config has no such field. */
+    /* The ST7703 vendor config has no lane_num field. */
     st7703_vendor_config_t st7703_cfg = {
         .flags = { .use_mipi_interface = 1 },
         .mipi_config = { .dsi_bus = mipi_dsi_bus, .dpi_config = &dpi_config },
@@ -671,6 +712,17 @@ esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_l
         .mipi_config = { .dsi_bus = mipi_dsi_bus, .dpi_config = &dpi_config,
                          .lane_num = BSP_LCD_MIPI_DSI_LANE_NUM },
     };
+    ek79007_vendor_config_t ek79007_cfg = {
+        .mipi_config = { .dsi_bus = mipi_dsi_bus, .dpi_config = &dpi_config,
+                         .lane_num = BSP_LCD_MIPI_DSI_LANE_NUM },
+    };
+
+    void *vendor_config = &jd9365_cfg;
+    if (row->panel_new == esp_lcd_new_panel_st7703) {
+        vendor_config = &st7703_cfg;
+    } else if (row->panel_new == esp_lcd_new_panel_ek79007) {
+        vendor_config = &ek79007_cfg;
+    }
 
     esp_lcd_panel_dev_config_t lcd_dev_config = {
 #if CONFIG_BSP_LCD_COLOR_FORMAT_RGB888
@@ -679,24 +731,26 @@ esp_err_t bsp_display_new_with_handles(const bsp_display_config_t *config, bsp_l
         .bits_per_pixel = 16,
 #endif
         .rgb_ele_order = BSP_LCD_COLOR_SPACE,
-        .reset_gpio_num = BSP_LCD_RST,
-        .vendor_config = (row->panel_new == esp_lcd_new_panel_st7703)
-                             ? (void *)&st7703_cfg : (void *)&jd9365_cfg,
+        .reset_gpio_num = row->pin_lcd_rst,
+        .vendor_config = vendor_config,
     };
     ESP_GOTO_ON_ERROR(row->panel_new(io, &lcd_dev_config, &disp_panel), err, TAG,
                       "New LCD panel failed");
     ESP_GOTO_ON_ERROR(esp_lcd_panel_reset(disp_panel), err, TAG, "LCD panel reset failed");
-    /* Base 180 orientation requested before init: the driver's mirror()
-     * sends MADCTL now (panel still in reset, harmless) and keeps the GS/SS
-     * bits in madctl_val, which init() re-sends as its own MADCTL write
-     * before the vendor table and before the video stream starts. So no
-     * MADCTL reaches the glass while it is streaming; the vendor bring-up
-     * never writes one either. This was tried against the 4C scan-line
-     * fault (bench B17) and was not the cause (the pixel clock was), but it
-     * is kept as the vendor's order. The 4B row has base_rot_180 = 0 and is
+    /* Base orientation, requested before init.
+     * JD9365: mirror() sends MADCTL now (panel just out of reset, harmless)
+     * and keeps the GS/SS bits in madctl_val, which init() re-sends as its own
+     * MADCTL write before the vendor table and before the video stream starts.
+     * EK79007: the driver sends MADCTL only from mirror(), never from init(),
+     * so this call is its single write.
+     * Either way no MADCTL reaches the glass while it is streaming; the vendor
+     * bring-up never writes one either. This was tried against the 4C
+     * scan-line fault (bench B17) and was not the cause (the pixel clock was),
+     * but it is kept as the vendor's order. The 4B row mirrors nothing and is
      * untouched. */
-    if (row->base_rot_180) {
-        ESP_GOTO_ON_ERROR(esp_lcd_panel_mirror(disp_panel, true, true), err, TAG,
+    if (row->panel_mirror_x || row->panel_mirror_y) {
+        ESP_GOTO_ON_ERROR(esp_lcd_panel_mirror(disp_panel, row->panel_mirror_x,
+                                               row->panel_mirror_y), err, TAG,
                           "LCD panel mirror failed");
     }
     ESP_GOTO_ON_ERROR(esp_lcd_panel_init(disp_panel), err, TAG, "LCD panel init failed");
@@ -738,7 +792,7 @@ esp_err_t bsp_touch_new(const bsp_touch_config_t *config, esp_lcd_touch_handle_t
      *
      * The transform carries the base orientation. With MADCTL 180 as hardware
      * state and LVGL rotation pinned at 0, the port compensates nothing, so an
-     * uncompensated digitiser puts every touch on a round board at the
+     * uncompensated digitiser puts every touch on those boards at the
      * antipode. That is a first-boot symptom which reads as a broken panel. */
     const esp_lcd_touch_config_t tp_cfg = {
         .x_max = bsp_display_get_h_res(),
@@ -751,8 +805,8 @@ esp_err_t bsp_touch_new(const bsp_touch_config_t *config, esp_lcd_touch_handle_t
         },
         .flags = {
             .swap_xy  = 0,
-            .mirror_x = (row->base_rot_180 != 0),
-            .mirror_y = (row->base_rot_180 != 0),
+            .mirror_x = row->touch_mirror_x,
+            .mirror_y = row->touch_mirror_y,
         },
     };
 
@@ -828,13 +882,15 @@ esp_err_t bsp_touch_new(const bsp_touch_config_t *config, esp_lcd_touch_handle_t
 }
 
 #if (BSP_CONFIG_NO_GRAPHIC_LIB == 0)
-/* Orientation sink for the round rows. esp_lvgl_port applies its rotation at
- * add time and on every lv_display_set_rotation() through
+/* Orientation sink for every row except the ST7703 one. esp_lvgl_port applies
+ * its rotation at add time and on every lv_display_set_rotation() through
  * esp_lcd_panel_swap_xy()/esp_lcd_panel_mirror() on the control handle, and
  * on the JD9365 each of those is a MADCTL write after the video stream is up,
  * which the vendor bring-up never does (bench B17; not the cause of the 4C
  * scan-line fault, that was the pixel clock, but kept as the vendor's order).
- * The base 180 flip is baked into the panel's init MADCTL instead (see
+ * On the EK79007 the port's mirror(false, false) would also write MADCTL 0x00
+ * instead of the neutral 0x01 and undo the base orientation.
+ * The base 180 flip is set once before the stream starts instead (see
  * bsp_display_new_with_handles), and user rotation runs on the PPA, so the
  * port's calls have nothing to do. Returning ESP_OK keeps the boot log quiet;
  * a NULL op would make esp_lcd log "not supported" on every call. */
@@ -865,9 +921,10 @@ static lv_display_t *bsp_display_lcd_init(const bsp_display_cfg_t *cfg)
     const lvgl_port_display_cfg_t disp_cfg = {
         .io_handle = lcd_panels.io,
         .panel_handle = lcd_panels.panel,
-        /* Round rows: the port's orientation writes go to the sink (see
+        /* The port's orientation writes go to the sink (see
          * s_orientation_sink). Square: NULL, the port drives the panel as shipped. */
-        .control_handle = row->base_rot_180 ? &s_orientation_sink : NULL,
+        .control_handle = (row->panel_new == esp_lcd_new_panel_st7703)
+                              ? NULL : &s_orientation_sink,
         .buffer_size = cfg->buffer_size,
         .double_buffer = cfg->double_buffer,
         .hres = bsp_display_get_h_res(),
