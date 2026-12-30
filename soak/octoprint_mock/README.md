@@ -4,12 +4,12 @@ Serves the endpoints the firmware's OctoPrint page polls, backed by fixtures cap
 OctoPrint 1.11.8 instance (see `fixtures/README.md`). Point a physical ESP32-P4 display at it to
 exercise the page without running a real print.
 
-Python 3 standard library only. No pip install step, no dependency on the `tests/` harness.
+Python 3 standard library only. No pip install step, no dependency on the `soak/` harness.
 
 ## Start
 
 ```
-python tests\octoprint_mock\server.py --port 5001
+python soak\octoprint_mock\server.py --port 5001
 ```
 
 Startup prints the accepted API key and the control panel URL. The server binds `0.0.0.0` so the
@@ -175,7 +175,7 @@ Deviations from the real plugin, deliberate:
 ## Self-test
 
 ```
-python tests\octoprint_mock\server.py --self-test
+python soak\octoprint_mock\server.py --self-test
 ```
 
 Starts on an ephemeral port and asserts: probe returns 204, a missing key returns the 140 byte 403,

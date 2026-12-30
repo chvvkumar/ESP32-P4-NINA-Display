@@ -1,0 +1,39 @@
+name: No AI Attribution
+
+# Fails a pull request whose commit messages credit an AI assistant as a
+# co-author. GitHub counts Co-Authored-By trailers as contributors once the
+# commits reach the default branch, so they are stopped here instead.
+# Fix on the contributor side: reword the commits (git rebase -i, or
+# git commit --amend for a single commit) and force push the PR branch.
+
+on:
+  pull_request:
+    branches: [main, dev, snd]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check-commit-messages:
+    # GitHub-hosted on purpose: this runs for fork PRs and needs no checkout.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Scan PR commit messages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # ponytail: the API returns at most 250 commits per PR; a larger PR
+          # needs a checkout plus git log over base..head instead.
+          gh api "repos/$REPO/pulls/$PR/commits" --paginate \
+            --jq '.[] | "\(.sha[0:7])\t\(.commit.message | gsub("\r"; "") | split("\n") | map(select(test("^\\s*co-authored-by:.*(claude|anthropic)|generated with.*claude code"; "i"))) | join(" | "))"' \
+            | awk -F'\t' '$2 != ""' > hits.txt
+
+          if [ -s hits.txt ]; then
+            echo "::error::Commit messages credit an AI assistant. Remove these lines and force push:"
+            cat hits.txt
+            exit 1
+          fi
+          echo "No AI attribution found in PR commit messages."

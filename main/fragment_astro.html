@@ -1,0 +1,89 @@
+      <div class="card">
+        <div class="card-title"><span class="card-title-label">Credits</span></div>
+        <div style="position:relative">
+          <div class="progress-bg"><div id="astro_cr_fill" class="progress-fill" style="width:0%"></div></div>
+          <div id="astro_cr_mark_slow" title="Slow down below" style="position:absolute;top:-4px;bottom:-4px;width:2px;background:#f59e0b;left:0;display:none"></div>
+          <div id="astro_cr_mark_stop" title="Stop below" style="position:absolute;top:-4px;bottom:-4px;width:2px;background:#ef4444;left:0;display:none"></div>
+        </div>
+        <div id="astro_cr_num" class="field-hint">Not known yet. It appears after the first download.</div>
+        <div id="astro_cr_refill" class="field-hint"></div>
+        <div id="astro_cr_month" class="field-hint"></div>
+        <div id="astro_cr_next" class="field-hint"></div>
+        <div id="astro_cr_state" class="field-hint"></div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="card-title-label">Astrospheric</span></div>
+        <div class="toggle-row" style="border-bottom:1px solid rgba(255,255,255,0.06)">
+          <span class="toggle-label">Enable Astrospheric page</span>
+          <label class="toggle"><input type="checkbox" id="astro_enabled"><span class="toggle-track"></span></label>
+        </div>
+        <div class="field-hint">Shows whether tonight looks good for imaging, the best hours, and the cloud, seeing, wind, dew and Moon forecast.</div>
+        <div class="field">
+          <label class="field-label" for="astro_api_key">API Key</label>
+          <input type="password" class="input" id="astro_api_key" maxlength="95" placeholder="Enter API key" autocomplete="off">
+          <div class="field-hint">Needs an Astrospheric Professional membership. Copy the key from My Profile at <a href="https://www.astrospheric.com/" target="_blank" rel="noopener" style="color:#7eb8da">astrospheric.com</a>. Their terms allow personal projects only.</div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="astro_layout">Layout</label>
+          <select class="input" id="astro_layout">
+            <option value="0">Classic</option>
+            <option value="1">Timeline</option>
+          </select>
+          <div class="field-hint">How the Astrospheric page is arranged on the screen.</div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="astro_refresh_h">Forecast Refresh</label>
+          <select class="input" id="astro_refresh_h">
+            <option value="3">Every 3 hours (about 39,000 credits a month)</option>
+            <option value="4">Every 4 hours (about 32,000)</option>
+            <option value="6">Every 6 hours (about 25,000)</option>
+            <option value="8">Every 8 hours (about 22,000)</option>
+            <option value="12">Every 12 hours (about 18,000)</option>
+            <option value="24">Once a day (about 15,000)</option>
+          </select>
+          <div class="field-hint">Astrospheric allows 100,000 credits a month. The figures are for a page that is on screen all the time. One download a day is complete and updates every cloud model; the others are smaller and cheaper. The refresh button on the Astrospheric page always does a complete one, for 465 credits.</div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="astro_slow_below">Slow down below (credits)</label>
+          <input type="number" class="input" id="astro_slow_below" oninput="astroMarks()" min="0" max="100000" step="1000" placeholder="20000">
+        </div>
+        <div class="field">
+          <label class="field-label" for="astro_stop_below">Stop automatic downloads below (credits)</label>
+          <input type="number" class="input" id="astro_stop_below" oninput="astroMarks()" min="0" max="100000" step="1000" placeholder="5000">
+          <div class="field-hint">All displays and tools using your key share the same 100,000 credits. Below the first number this display downloads at most once a day. Below the second it stops until the monthly refill or until you press refresh on the page.</div>
+        </div>
+        <div class="field-hint">The forecast is for the location set on the System tab, and is downloaded only while the page is on screen. Units and time format follow the Clock page.</div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span class="card-title-label">Good and fair limits</span></div>
+        <div class="field-hint">These decide the green, amber and red colours on the <span id="astro_lim_layout_name">Timeline</span> layout. Anything past the fair limit is red.</div>
+        <div class="field">
+          <label class="field-label">Cloud (percent): good up to / fair up to</label>
+          <div style="display:flex;gap:8px">
+            <input type="number" class="input" id="astro_lim_cloud_good" min="0" max="100" step="1" placeholder="30">
+            <input type="number" class="input" id="astro_lim_cloud_fair" min="0" max="100" step="1" placeholder="70">
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Seeing (0 to 5): good from / fair from</label>
+          <div style="display:flex;gap:8px">
+            <input type="number" class="input" id="astro_lim_seeing_good" min="0" max="5" step="0.1" placeholder="3.0">
+            <input type="number" class="input" id="astro_lim_seeing_fair" min="0" max="5" step="0.1" placeholder="1.5">
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Transparency (lower is better): good up to / fair up to</label>
+          <div style="display:flex;gap:8px">
+            <input type="number" class="input" id="astro_lim_transp_good" min="0" max="50" step="1" placeholder="15">
+            <input type="number" class="input" id="astro_lim_transp_fair" min="0" max="50" step="1" placeholder="22">
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Wind (always in mph): good below / fair below</label>
+          <div style="display:flex;gap:8px">
+            <input type="number" class="input" id="astro_lim_wind_good" min="0" max="99" step="1" placeholder="16">
+            <input type="number" class="input" id="astro_lim_wind_fair" min="0" max="99" step="1" placeholder="25">
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline" onclick="astroLimitsDefaults()">Reset to defaults</button>
+      </div>

@@ -317,6 +317,13 @@ static float moon_alt_at(time_t t, double lon, float sin_lat, float cos_lat)
     return asinf(sin_alt);   /* radians */
 }
 
+float moon_altitude_deg(time_t utc, double lat, double lon)
+{
+    const float lat_rad = (float)(lat * (M_PI / 180.0));
+    const float alt = moon_alt_at(utc, lon, sinf(lat_rad), cosf(lat_rad));
+    return alt * (float)(180.0 / M_PI) - 0.95f * cosf(alt);   /* mean parallax */
+}
+
 /* Compute the current/next moon up-period relative to `now`.
  *
  * Semantics (relative to the moment `now` is called):

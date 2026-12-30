@@ -243,7 +243,22 @@
     /* -- Anonymous telemetry (v78) -- */ \
     BOOL      (telemetry_enabled,            "telemetry_enabled",            true)  /* one anonymous daily health report (fw version, uptime, crash counters, memory, feature bitmask; never URLs, names, coordinates or secrets). Fresh installs default ON; the v78 migration tail forces OFF for every upgrader (opt in) */ \
     /* -- NINA notification scope (v80) -- */ \
-    INT_RESET (nina_notify_scope,            "nina_notify_scope",            0,     0,     1)     /* which rigs may raise toasts, border flashes and spoken alerts: 0 = every online rig (default), 1 = only the rig whose page is on screen (Summary counts as every rig, any other page fires none). RESET, not clamp: an unknown value falls back to "every rig" */
+    INT_RESET (nina_notify_scope,            "nina_notify_scope",            0,     0,     1)     /* which rigs may raise toasts, border flashes and spoken alerts: 0 = every online rig (default), 1 = only the rig whose page is on screen (Summary counts as every rig, any other page fires none). RESET, not clamp: an unknown value falls back to "every rig" */ \
+    /* -- Astrospheric page (v83) -- */ \
+    BOOL      (astro_enabled,                "astro_enabled",                false) \
+    STR       (astro_api_key,                "astro_api_key",                "")    /* SECRET: redacted by config_get_handler; is_sensitive in s_backup_fields */ \
+    INT_RESET (astro_refresh_h,              "astro_refresh_h",              6,     3,     24)    /* v83: hours between Astrospheric downloads. RESET: an unset 0 must become the default, not the most expensive bound */ \
+    INT       (astro_slow_below,             "astro_slow_below",             20000, 0,     100000) /* v84: below this many credits left, at most one automatic download a day */ \
+    INT       (astro_stop_below,             "astro_stop_below",             5000,  0,     100000) /* v84: below this many credits left, no automatic downloads; validate_config also caps it at astro_slow_below */ \
+    INT_RESET (astro_layout,                 "astro_layout",                 0,     0,     1)     /* v84: Tonight page layout, 0 = Classic, 1 = Timeline (square) or Dial (round). RESET: layouts are unordered names */ \
+    INT       (astro_lim_cloud_good,         "astro_lim_cloud_good",         30,    0,     100)   /* v84: cloud percent at or below is good */ \
+    INT       (astro_lim_cloud_fair,         "astro_lim_cloud_fair",         70,    0,     100)   /* v84: cloud percent at or below is fair; validate_config keeps it >= cloud_good */ \
+    INT       (astro_lim_seeing_good,        "astro_lim_seeing_good",        30,    0,     50)    /* v84: seeing in tenths at or above is good */ \
+    INT       (astro_lim_seeing_fair,        "astro_lim_seeing_fair",        15,    0,     50)    /* v84: seeing in tenths at or above is fair; validate_config keeps it <= seeing_good */ \
+    INT       (astro_lim_transp_good,        "astro_lim_transp_good",        15,    0,     50)    /* v84: transparency at or below is good */ \
+    INT       (astro_lim_transp_fair,        "astro_lim_transp_fair",        22,    0,     50)    /* v84: transparency at or below is fair; validate_config keeps it >= transp_good */ \
+    INT       (astro_lim_wind_good,          "astro_lim_wind_good",          16,    0,     99)    /* v84: wind mph below is good */ \
+    INT       (astro_lim_wind_fair,          "astro_lim_wind_fair",          25,    0,     99)    /* v84: wind mph below is fair; validate_config keeps it >= wind_good */
 
 /* Apply every row's default value to *cfg. Called from set_defaults()
  * immediately after the memset(). Does not touch excluded/complex fields

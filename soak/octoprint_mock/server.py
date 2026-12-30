@@ -6,8 +6,8 @@ Serves the endpoints the firmware's OctoPrint page polls, backed by fixtures
 captured from a live OctoPrint 1.11.8 instance, driven by a simulated print
 timeline or by manual sliders in the browser control panel at /mock/.
 
-    python tests\\octoprint_mock\\server.py --port 5001
-    python tests\\octoprint_mock\\server.py --self-test
+    python soak\\octoprint_mock\\server.py --port 5001
+    python soak\\octoprint_mock\\server.py --self-test
 
 Python 3 standard library only. No pip dependencies.
 """

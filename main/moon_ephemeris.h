@@ -36,6 +36,10 @@ typedef struct {
  * north-up convention orientation is returned (have_location=false). */
 void moon_compute(time_t utc, double lat, double lon, moon_state_t *out);
 
+/* Altitude of the Moon's centre in degrees, lowered by parallax, without
+ * refraction. lat/lon in degrees. */
+float moon_altitude_deg(time_t utc, double lat, double lon);
+
 /* Compute the current/next moon up-period relative to `now`.
  * lat/lon are observer coordinates in decimal degrees.
  * If lat==0.0 && lon==0.0 (location unset) both events are marked invalid.

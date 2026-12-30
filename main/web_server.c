@@ -446,6 +446,7 @@ void start_web_server(void)
         { { "/api/coredump/info",      HTTP_GET,  coredump_info_get_handler,   NULL }, ROUTE_AUTH_REQUIRED },
         { { "/api/coredump/clear",     HTTP_POST, coredump_clear_post_handler, NULL }, ROUTE_AUTH_REQUIRED },
         { { "/api/pages",              HTTP_GET,  pages_get_handler,     NULL }, ROUTE_AUTH_REQUIRED },
+        { { "/api/astro-status",       HTTP_GET,  astro_status_get_handler, NULL }, ROUTE_AUTH_REQUIRED },
         { { "/api/navigate",           HTTP_GET,  navigate_post_handler, NULL }, ROUTE_AUTH_REQUIRED },
         { { "/api/navigate",           HTTP_POST, navigate_post_handler, NULL }, ROUTE_AUTH_REQUIRED },
         { { "/api/nav/pin",            HTTP_POST, nav_pin_post_handler,  NULL }, ROUTE_AUTH_REQUIRED },

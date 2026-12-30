@@ -1,6 +1,9 @@
 #include "web_server_internal.h"
 #include "ui/page_registry.h"
 #include "ui/nina_nav_arbiter.h"
+#include "ui/nina_tonight.h"
+#include "bsp/esp-bsp.h"
+#include "display_defs.h"
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -59,7 +62,10 @@ esp_err_t pages_get_handler(httpd_req_t *req)
 
 /* GET|POST /api/navigate?ref=<slug>  or  ?id=<page_ref id>
  * Issues a USER-claim navigation to the named page. Query-string based, so the
- * same handler serves both methods. */
+ * same handler serves both methods.
+ * Optional &graph=<0-6>, Astrospheric page only (ignored elsewhere): 0 closes
+ * its graph screen, 1-6 open Cloud, Seeing, Transparency, Wind, Low temperature
+ * or Moon after the navigation. */
 esp_err_t navigate_post_handler(httpd_req_t *req)
 {
     REQUIRE_AUTH(req);
@@ -67,8 +73,11 @@ esp_err_t navigate_post_handler(httpd_req_t *req)
     char qbuf[160] = {0};
     char ref[64] = {0};
     char idbuf[16] = {0};
+    char graphbuf[8] = {0};
     bool have_ref = false;
     bool have_id = false;
+    bool have_graph = false;
+    bool graph_trunc = false;
 
     if (httpd_req_get_url_query_str(req, qbuf, sizeof(qbuf)) == ESP_OK) {
         if (httpd_query_key_value(qbuf, "ref", ref, sizeof(ref)) == ESP_OK &&
@@ -79,6 +88,9 @@ esp_err_t navigate_post_handler(httpd_req_t *req)
             idbuf[0] != '\0') {
             have_id = true;
         }
+        const esp_err_t gerr = httpd_query_key_value(qbuf, "graph", graphbuf, sizeof(graphbuf));
+        have_graph = gerr == ESP_OK || gerr == ESP_ERR_HTTPD_RESULT_TRUNC;
+        graph_trunc = gerr == ESP_ERR_HTTPD_RESULT_TRUNC;
     }
 
     const page_ref_entry_t *entry = NULL;
@@ -103,7 +115,29 @@ esp_err_t navigate_post_handler(httpd_req_t *req)
         return send_400(req, "page is not currently available");
     }
 
+    /* Checked before navigating, so a bad value changes nothing. */
+    long graph = -1;
+    if (have_graph && entry->id == PAGE_REF_ASTRO) {
+        char *end = NULL;
+        graph = strtol(graphbuf, &end, 10);
+        if (graph_trunc || end == graphbuf || *end != '\0' || graph < 0 || graph > 6) {
+            return send_400(req, "invalid graph");
+        }
+    }
+
     page_ref_navigate(entry->id);
+
+    if (graph >= 0) {
+        if (!bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "display busy");
+            return ESP_OK;
+        }
+        const bool ok = nina_tonight_show_graph((int)graph - 1);
+        bsp_display_unlock();
+        if (!ok) {
+            return send_400(req, "graph not available");
+        }
+    }
     httpd_resp_sendstr(req, "OK");
     return ESP_OK;
 }

@@ -1082,7 +1082,7 @@ typedef struct {
  * STBI_NO_THREAD_LOCALS in stb_image.c), which vertically mirrored decodes per
  * task, per build. With that fixed, decode polarity is deterministic. Before
  * changing orientation handling in ANY direction, re-run the mock test-pattern
- * + /api/screenshot procedure on a fullclean build (see tests/octoprint_mock,
+ * + /api/screenshot procedure on a fullclean build (see soak/octoprint_mock,
  * fixture .orig backups).
  */
 static void stage_image(octoprint_data_t *data, octo_staged_t *st)
