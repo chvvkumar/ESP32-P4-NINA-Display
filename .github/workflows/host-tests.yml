@@ -82,6 +82,7 @@ jobs:
             -i main/ui/lv_font_overpass_27.c \
             -i main/ui/lv_font_playfair_228.c \
             -i main/ui/lv_font_playfair_90.c \
+            -i main/ui/lv_font_saira_black_372.c \
             -i main/stb_image.c \
             main main/ui
         # Suppression rationale (kept explicit and narrow; any new finding
