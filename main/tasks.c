@@ -1664,6 +1664,8 @@ void data_update_task(void *arg) {
                 ESP_LOGW(TAG, "Boot firmware update check hit the GitHub rate limit; will retry later");
             } else if (chk == OTA_CHECK_ERROR) {
                 ESP_LOGW(TAG, "Boot firmware update check failed (network/GitHub); will retry next check");
+            } else if (chk == OTA_CHECK_NO_ASSET) {
+                ESP_LOGW(TAG, "Newer build has no update file for this panel; will retry next check");
             } else {
                 ESP_LOGI(TAG, "No firmware update available");
             }
@@ -2245,17 +2247,23 @@ main_loop:
                         ESP_LOGI(TAG, "User skipped firmware update");
                         ota_prompt_close();
                     }
-                } else if (chk == OTA_CHECK_ERROR || chk == OTA_CHECK_RATE_LIMITED) {
+                } else if (chk == OTA_CHECK_ERROR || chk == OTA_CHECK_RATE_LIMITED ||
+                           chk == OTA_CHECK_NO_ASSET) {
                     bool limited = (chk == OTA_CHECK_RATE_LIMITED);
+                    bool no_file = (chk == OTA_CHECK_NO_ASSET);
                     ESP_LOGW(TAG, "Firmware update check %s",
-                             limited ? "hit the GitHub rate limit" : "failed (network/GitHub)");
+                             limited ? "hit the GitHub rate limit"
+                                     : no_file ? "found no update file for this panel"
+                                               : "failed (network/GitHub)");
                     bool shown = false;
                     if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
                         nina_ota_prompt_show("", cur_ver, NULL);
                         nina_ota_prompt_show_status(
-                            limited ? "Update limit reached" : "Update check failed",
+                            limited ? "Update limit reached"
+                                    : no_file ? "No update file yet" : "Update check failed",
                             limited ? "GitHub update limit reached. Try again in about an hour."
-                                    : "Update check failed - try again");
+                                    : no_file ? "The newer test build has no file for this screen yet."
+                                              : "Update check failed - try again");
                         shown = nina_ota_prompt_visible();
                         bsp_display_unlock();
                     }

@@ -607,7 +607,7 @@ ota_check_result_t ota_github_check(int channel, const char *current_version, gi
                 if (!ota_url) {
                     ESP_LOGW(TAG, "Alpha (snd) release has no %s asset", OTA_ASSET_NAME);
                     cJSON_Delete(releases);
-                    return OTA_CHECK_ERROR;   /* not a quota problem: the page arrived */
+                    return OTA_CHECK_NO_ASSET;   /* GitHub answered; the build has no file for this panel */
                 }
 
                 memset(out, 0, sizeof(*out));

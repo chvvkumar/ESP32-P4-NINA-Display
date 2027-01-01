@@ -888,6 +888,9 @@ jobs:
               '| `nina-display-round-factory.bin` | ESP32-P4-WIFI6-Touch-LCD-3.4C (round, 800x800) and ESP32-P4-WIFI6-Touch-LCD-4C (round, 720x720) | Full factory image (flash at 0x0000) |',
               '| `nina-display-round-ota.bin` | ESP32-P4-WIFI6-Touch-LCD-3.4C and ESP32-P4-WIFI6-Touch-LCD-4C | OTA update binary (upload via web UI) |',
               '| `nina-display-round.elf` | ESP32-P4-WIFI6-Touch-LCD-3.4C and ESP32-P4-WIFI6-Touch-LCD-4C | Firmware ELF (for decoding core dumps) |',
+              '| `nina-display-landscape-factory.bin` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | Full factory image (flash at 0x0000) |',
+              '| `nina-display-landscape-ota.bin` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | OTA update binary (upload via web UI) |',
+              '| `nina-display-landscape.elf` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | Firmware ELF (for decoding core dumps) |',
               # Board names are the ha_model strings from main/board_profile.c,
               # so a release row reads the same as the model the device reports
               # over MQTT and on its own system info page. Every row here must
@@ -895,6 +898,8 @@ jobs:
               # file the release does not carry is worse than omitting it.
               '',
               'One round build serves both round boards. The panel size is set on the device (first-run screen, or the Panel setting), so there is no separate 3.4C and 4C binary.',
+              '',
+              'The landscape files are for the 7B only, which uses ESP32-P4 revision 3.x. They do not start on the 4B, 3.4C or 4C, and the square and round files must never be flashed on the 7B. Flashing the 7B over USB needs esptool 5.3 or newer.',
               '',
               '### Flashing',
               '- **Factory:** Use [ESP Web Flasher](https://espressif.github.io/esptool-js/) — flash at address `0x0000`',
@@ -928,13 +933,13 @@ jobs:
           gh release delete "$TAG" --yes 2>/dev/null || true
           # --target pins the release (and a not-yet-existing tag) to the commit
           # actually built, so the tag can never point at the default branch.
-          # All six assets, both families, on every channel this workflow
-          # publishes: main -> stable, dev -> pre-release/beta. A round device
-          # searches a release for `nina-display-round-ota.bin` (OTA_ASSET_NAME
-          # is compiled in per family), so leaving the round files off meant a
-          # round board on Stable or Beta could never update. Alpha
-          # (build-snd.yml) already attaches all six. Keep this list and the
-          # Firmware Files table above in step.
+          # All nine assets, three families, on every channel this workflow
+          # publishes: main -> stable, dev -> pre-release/beta. A device
+          # searches a release for its own family's OTA file (OTA_ASSET_NAME is
+          # compiled in per family), so leaving a family's files off means that
+          # board can never update on Stable or Beta. Alpha (build-snd.yml)
+          # attaches the same nine. Keep this list and the Firmware Files table
+          # above in step.
           gh release create "$TAG" \
             firmware/nina-display-factory.bin \
             firmware/nina-display-ota.bin \
@@ -942,6 +947,9 @@ jobs:
             firmware/nina-display-round-factory.bin \
             firmware/nina-display-round-ota.bin \
             firmware/nina-display-round.elf \
+            firmware/nina-display-landscape-factory.bin \
+            firmware/nina-display-landscape-ota.bin \
+            firmware/nina-display-landscape.elf \
             --target "$GITHUB_SHA" \
             --title "$TAG" \
             --notes-file /tmp/release-notes.md \

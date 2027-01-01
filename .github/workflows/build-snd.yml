@@ -331,8 +331,13 @@ jobs:
           | \`nina-display-round-factory.bin\` | ESP32-P4-WIFI6-Touch-LCD-3.4C (round, 800x800) and ESP32-P4-WIFI6-Touch-LCD-4C (round, 720x720) | Full factory image (flash at 0x0000) |
           | \`nina-display-round-ota.bin\` | ESP32-P4-WIFI6-Touch-LCD-3.4C and ESP32-P4-WIFI6-Touch-LCD-4C | OTA update binary (upload via web UI) |
           | \`nina-display-round.elf\` | ESP32-P4-WIFI6-Touch-LCD-3.4C and ESP32-P4-WIFI6-Touch-LCD-4C | Firmware ELF (for decoding core dumps) |
+          | \`nina-display-landscape-factory.bin\` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | Full factory image (flash at 0x0000) |
+          | \`nina-display-landscape-ota.bin\` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | OTA update binary (upload via web UI) |
+          | \`nina-display-landscape.elf\` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | Firmware ELF (for decoding core dumps) |
 
           One round build serves both round boards. The panel size is set on the device (first-run screen, or the Panel setting), so there is no separate 3.4C and 4C binary.
+
+          The landscape files are for the 7B only, which uses ESP32-P4 revision 3.x. They do not start on the 4B, 3.4C or 4C, and the square and round files must never be flashed on the 7B. Flashing the 7B over USB needs esptool 5.3 or newer.
 
           <!-- nina:channel=alpha -->
           <!-- nina:sha=${GITHUB_SHA} -->
@@ -348,6 +353,9 @@ jobs:
             firmware/nina-display-round-factory.bin \
             firmware/nina-display-round-ota.bin \
             firmware/nina-display-round.elf \
+            firmware/nina-display-landscape-factory.bin \
+            firmware/nina-display-landscape-ota.bin \
+            firmware/nina-display-landscape.elf \
             --target "$GITHUB_SHA" \
             --title "snd-alpha (${SHORT_SHA})" \
             --notes-file /tmp/snd-notes.md \

@@ -956,6 +956,11 @@ static void upd_cache_to_json(cJSON *root)
     } else if (s_upd_result == OTA_CHECK_ERROR) {
         cJSON_AddBoolToObject(root, "update_available", false);
         cJSON_AddStringToObject(root, "error", "Could not reach GitHub. Try again.");
+    } else if (s_upd_result == OTA_CHECK_NO_ASSET) {
+        cJSON_AddBoolToObject(root, "update_available", false);
+        cJSON_AddStringToObject(root, "error",
+                                "A newer test build exists, but it has no update file for this screen yet. "
+                                "Try again later.");
     } else {
         cJSON_AddBoolToObject(root, "update_available", false);
     }
@@ -1013,7 +1018,7 @@ esp_err_t check_update_json_handler(httpd_req_t *req)
 
     /* ── Fresh cached answer: reply immediately ── */
     int64_t ttl = UPD_CACHE_TTL_OK_US;
-    if (s_upd_result == OTA_CHECK_ERROR) {
+    if (s_upd_result == OTA_CHECK_ERROR || s_upd_result == OTA_CHECK_NO_ASSET) {
         ttl = UPD_CACHE_TTL_FAIL_US;
     } else if (s_upd_result == OTA_CHECK_RATE_LIMITED) {
         ttl = UPD_CACHE_TTL_RATELIMIT_US;
