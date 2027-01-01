@@ -46,6 +46,10 @@ CONFIG_LV_USE_CLIB_SPRINTF=y
 CONFIG_LV_DEF_REFR_PERIOD=25
 CONFIG_LV_OS_FREERTOS=y
 CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=2
+# The two "swdraw" render threads. LVGL's default 3 sits below the pollers,
+# data_task, httpd and MQTT (4 to 5), so a fetch or decode preempts a frame
+# mid-render. 4 is the Kconfig ceiling.
+CONFIG_LV_DRAW_THREAD_PRIO=4
 # Radius masks kept between draws. The sky scene uses many radii per frame
 # (line caps, stars, beads, discs); 4 entries were recomputed constantly.
 CONFIG_LV_DRAW_SW_CIRCLE_CACHE_SIZE=16
