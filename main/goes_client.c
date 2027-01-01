@@ -14,7 +14,7 @@ static const char *TAG = "goes_client";
                                               * SUVI Helioviewer 720px renders (0.33-0.82MB).
                                               * Chunked responses (GIBS, Helioviewer) allocate
                                               * this whole cap per frame, so keep it tight. */
-#define GOES_HTTP_BUF_SIZE   4096
+#define GOES_HTTP_BUF_SIZE   8192   /* above 4096 so it lands in PSRAM, not internal RAM */
 #define GOES_HTTP_TIMEOUT_MS 30000
 #define GOES_IMG_MAX_DIM     1024            /* reject images wider/taller than this before decode */
 #define GOES_MAX_REDIRECTS   5               /* follow up to this many 30x Location hops */
