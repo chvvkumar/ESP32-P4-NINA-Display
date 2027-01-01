@@ -10,6 +10,7 @@
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "ui/nina_setup_screen.h"
+#include "ui/nina_toast.h"              /* "Settings saved" on the panel */
 #include "ui/nina_setup_hint.h"         /* nina_setup_hint_destroy — retire hint on first save */
 #include "ui/nina_dashboard.h"          /* nina_dashboard_get_total_page_count() */
 #include "ui/nina_dashboard_internal.h" /* PAGE_IDX_SUMMARY, SETTINGS_PAGE_IDX, SYSINFO_PAGE_IDX page-index macros */
@@ -1801,6 +1802,7 @@ esp_err_t config_post_handler(httpd_req_t *req)
 
     app_config_save(cfg);   /* applies app_config_normalize_nav_exclusivity() internally */
     config_trigger_side_effects(old_cfg, cfg);
+    nina_toast_show_timed(TOAST_SUCCESS, 3000, "Settings saved");
 
     if (retire_setup_hint) {
         nina_setup_hint_destroy();   /* no-op when the overlay is not showing */

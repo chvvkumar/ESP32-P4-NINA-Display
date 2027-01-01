@@ -20,6 +20,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include <string.h>
+#include <stdlib.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -34,6 +35,13 @@ static const char *TAG = "toast";
 /* Bounds for an explicit per-toast lifetime override (nina_toast_show_timed) */
 #define TOAST_OVERRIDE_MIN_MS   1000
 #define TOAST_OVERRIDE_MAX_MS   120000
+
+/* A setting notification carries this mark as its first byte, so the flag
+ * travels with the text through the pending queue, the backlog and the pool.
+ * The text after the mark is "Name: value"; a value of the form "NN%" is drawn
+ * as a slider. */
+#define TOAST_SETTING_MARK  '\x01'
+#define TOAST_SETTING_MS    3000
 
 /* Toast bar dimensions */
 #define TOAST_RADIUS        18
@@ -165,8 +173,11 @@ typedef struct {
     lv_obj_t           *dot;        /* Severity dot */
     lv_obj_t           *lbl_msg;    /* Message label */
     lv_obj_t           *lbl_age;    /* Age counter */
+    lv_obj_t           *slider;     /* Percentage setting: position, display only */
+    lv_obj_t           *lbl_val;    /* Percentage setting: the number */
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     lv_obj_t           *lbl_host;   /* Host line above the message */
+    lv_obj_t           *sl_row;     /* Slider and number, below the host line */
 #endif
     toast_severity_t    sev;
     char                message[128]; /* Original message (without dedup count) */
@@ -213,6 +224,30 @@ static int              s_bl_count = 0;
 /* ── Helpers ────────────────────────────────────────────────────────── */
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
+}
+
+static bool is_setting(const char *msg) {
+    return msg[0] == TOAST_SETTING_MARK;
+}
+
+/** True when both are setting messages about the same setting (same text up
+ *  to and including the colon). */
+static bool same_setting(const char *a, const char *b) {
+    if (!is_setting(a) || !is_setting(b)) return false;
+    const char *colon = strchr(b, ':');
+    size_t key = colon ? (size_t)(colon - b) + 1 : strlen(b) + 1;
+    return strncmp(a, b, key) == 0;
+}
+
+/** 0..100 when the value of a setting message is "NN%", else -1. */
+static int setting_percent(const char *msg) {
+    if (!is_setting(msg)) return -1;
+    const char *colon = strchr(msg, ':');
+    if (!colon) return -1;
+    char *end;
+    long v = strtol(colon + 1, &end, 10);
+    if (end == colon + 1 || end[0] != '%' || end[1] != '\0' || v < 0 || v > 100) return -1;
+    return (int)v;
 }
 
 /** Count how many pool slots are currently active. */
@@ -335,6 +370,17 @@ static void backlog_push_front(toast_severity_t sev, const char *msg, uint32_t l
     s_bl_count++;
 }
 
+/** A waiting notification about the same setting takes the new value. */
+static bool backlog_replace_setting(const char *msg) {
+    for (int n = 0; n < s_bl_count; n++) {
+        backlog_entry_t *e = &s_backlog[(s_bl_head + n) % BACKLOG_SIZE];
+        if (!same_setting(e->message, msg)) continue;
+        snprintf(e->message, sizeof(e->message), "%s", msg);
+        return true;
+    }
+    return false;
+}
+
 static bool backlog_pop(toast_severity_t *sev, char *msg, size_t msg_sz, uint32_t *lifetime_ms) {
     if (s_bl_count <= 0) return false;
     *sev = s_backlog[s_bl_head].sev;
@@ -378,6 +424,17 @@ static void apply_colors(toast_state_t *ts) {
     lv_obj_set_style_text_color(ts->lbl_age,
         lv_color_hex(red_night ? 0x991b1b : sev_age_colors[sev]), 0);
     lv_obj_set_style_text_opa(ts->lbl_age, red_night ? LV_OPA_COVER : 102, 0); /* 40% = 102/255 */
+
+    /* Slider of a percentage setting: track in the border colour, fill in the
+     * dot colour, knob and number in the message colour */
+    lv_obj_set_style_bg_color(ts->slider,
+        lv_color_hex(red_night ? sev_border_red[sev] : sev_border_colors[sev]), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(ts->slider,
+        lv_color_hex(red_night ? sev_dot_red[sev] : sev_dot_colors[sev]), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(ts->slider,
+        lv_color_hex(red_night ? 0xcc0000 : 0xf4f4f5), LV_PART_KNOB);
+    lv_obj_set_style_text_color(ts->lbl_val,
+        lv_color_hex(red_night ? 0xcc0000 : 0xf4f4f5), 0);
 
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     /* Border in the dot colour: thin at 60%, thick and solid for an error */
@@ -447,6 +504,26 @@ static void fit_message(toast_state_t *ts, const char *plain) {
 }
 #endif
 
+/** Show the slider and its number in place of the message text, or back. */
+static void set_slider_mode(toast_state_t *ts, bool on) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_flag(ts->sl_row, LV_OBJ_FLAG_HIDDEN, !on);
+    lv_obj_set_flag(ts->lbl_msg, LV_OBJ_FLAG_HIDDEN, on);
+#else
+    /* The name keeps its own width, the slider takes the rest, and the number
+     * stands where the seconds left stand on every other bar. */
+    lv_obj_set_flag(ts->slider, LV_OBJ_FLAG_HIDDEN, !on);
+    lv_obj_set_flag(ts->lbl_val, LV_OBJ_FLAG_HIDDEN, !on);
+    lv_obj_set_flag(ts->lbl_age, LV_OBJ_FLAG_HIDDEN, on);
+    lv_obj_set_width(ts->lbl_msg, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(ts->lbl_msg, on ? 0 : 1);
+    lv_obj_set_style_pad_right(ts->lbl_msg, on ? 10 : 0, 0);   /* knob at 0% */
+    /* Round bars are narrow: a smaller name leaves the slider some length */
+    lv_obj_set_style_text_font(ts->lbl_msg,
+        (on && screen_safe_inset() > 0) ? &lv_font_montserrat_22 : &lv_font_montserrat_28, 0);
+#endif
+}
+
 /* ── Update displayed message with recolor tags ─────────────────────── */
 static void update_label(toast_state_t *ts) {
     bool red_night = theme_is_red_night(current_theme);
@@ -459,6 +536,24 @@ static void update_label(toast_state_t *ts) {
     const char *msg = ts->message;
     char buf[256];
     int pos = 0;
+
+    if (is_setting(msg)) msg++;
+    int pct = setting_percent(ts->message);
+    set_slider_mode(ts, pct >= 0);
+    if (pct >= 0) {
+        const char *name_end = strchr(msg, ':');   /* setting_percent() found it */
+        lv_slider_set_value(ts->slider, pct, LV_ANIM_OFF);
+        lv_label_set_text_fmt(ts->lbl_val, "%d%%", pct);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        snprintf(buf, sizeof(buf), "%.*s", (int)(name_end - msg), msg);
+        lv_label_set_text(ts->lbl_host, buf);
+        lv_obj_clear_flag(ts->lbl_host, LV_OBJ_FLAG_HIDDEN);
+#else
+        snprintf(buf, sizeof(buf), "#%06x %.*s#", (unsigned)host_clr, (int)(name_end - msg), msg);
+        lv_label_set_text(ts->lbl_msg, buf);
+#endif
+        return;
+    }
 
     /* 1. Find hostname prefix (before first ':') */
     const char *colon = strchr(msg, ':');
@@ -597,7 +692,8 @@ static void show_in_slot(int idx, toast_severity_t sev, const char *msg, int vis
     lv_anim_set_exec_cb(&a_y, anim_y_cb);
     lv_anim_start(&a_y);
 
-    ESP_LOGI(TAG, "Toast shown [slot %d, pos %d]: [%d] %s", idx, visual_pos, sev, msg);
+    ESP_LOGI(TAG, "Toast shown [slot %d, pos %d]: [%d] %s", idx, visual_pos, sev,
+             msg + (is_setting(msg) ? 1 : 0));
 }
 
 /* ── Dismiss a pool slot (fade-out, mark inactive) ──────────────────── */
@@ -714,6 +810,21 @@ static void toast_click_cb(lv_event_t *e) {
 /* On a match the newest request's lifetime wins, so a timed toast that
  * collapses onto an identical visible one re-arms with its own duration. */
 static bool try_dedup(toast_severity_t sev, const char *msg, uint32_t lifetime_ms) {
+    if (is_setting(msg)) {
+        /* One bar per setting: a new value takes over the bar showing the old
+         * one. The next tick writes its countdown. */
+        for (int i = 0; i < TOAST_POOL_SIZE; i++) {
+            toast_state_t *ts = &s_pool[i];
+            if (!ts->active || !same_setting(ts->message, msg)) continue;
+            snprintf(ts->message, sizeof(ts->message), "%s", msg);
+            ts->shown_ms = now_ms();
+            ts->lifetime_ms = resolve_lifetime_ms(sev, lifetime_ms);
+            update_label(ts);
+            return true;
+        }
+        return false;
+    }
+
     for (int i = 0; i < TOAST_POOL_SIZE; i++) {
         toast_state_t *ts = &s_pool[i];
         if (!ts->active) continue;
@@ -774,6 +885,8 @@ static void add_toast(toast_severity_t sev, const char *msg, uint32_t lifetime_m
     }
 
     if (safety && show_safety_now(sev, msg, lifetime_ms)) return;
+
+    if (is_setting(msg) && backlog_replace_setting(msg)) return;
 
     /* All pool slots full — add to backlog (override travels with the entry) */
     backlog_push(sev, msg, lifetime_ms);
@@ -944,6 +1057,54 @@ static void create_bar(int idx) {
     lv_label_set_long_mode(lbl_msg, LV_LABEL_LONG_DOT);
     ts->lbl_msg = lbl_msg;
 
+    /* Slider and number of a percentage setting, hidden on every other toast.
+     * Display only: not clickable, so a tap still reaches the bar. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_t *sl_row = lv_obj_create(col);
+    lv_obj_remove_style_all(sl_row);
+    lv_obj_set_size(sl_row, LV_PCT(100), 28);
+    lv_obj_set_flex_flow(sl_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(sl_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(sl_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(sl_row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(sl_row, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_pad_left(sl_row, 10, 0);           /* knob at 0% */
+    ts->sl_row = sl_row;
+    lv_obj_t *sl_parent = sl_row;
+    const lv_font_t *val_font = &lv_font_montserrat_22;
+#else
+    lv_obj_t *sl_parent = bar;
+    const lv_font_t *val_font = &lv_font_montserrat_28;
+#endif
+    lv_obj_t *slider = lv_slider_create(sl_parent);     /* range 0..100 by default */
+    lv_obj_remove_style_all(slider);
+    lv_obj_set_height(slider, 8);
+    lv_obj_set_flex_grow(slider, 1);
+    lv_obj_set_style_radius(slider, 4, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(slider, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(slider, LV_OPA_COVER, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(slider, 6, LV_PART_KNOB);  /* 8 + 2 * 6 = 20 px knob */
+    lv_obj_clear_flag(slider, LV_OBJ_FLAG_CLICKABLE);
+    ts->slider = slider;
+
+    lv_obj_t *lbl_val = lv_label_create(sl_parent);
+    lv_obj_set_style_text_font(lbl_val, val_font, 0);
+    /* The knob reaches 10 px past each end of the slider. Room for it comes
+     * from padding on the neighbours: a margin on a growing item is not taken
+     * off its length. */
+    lv_obj_set_style_pad_left(lbl_val, 12, 0);
+    lv_obj_set_style_min_width(lbl_val, 76, 0);         /* room for "100%" */
+    lv_obj_set_style_text_align(lbl_val, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_text(lbl_val, "");
+    ts->lbl_val = lbl_val;
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_add_flag(slider, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(lbl_val, LV_OBJ_FLAG_HIDDEN);
+#endif
+
     /* Age label (right-aligned, fixed minimum width) */
     lv_obj_t *lbl_age = lv_label_create(bar);
     lv_obj_set_style_text_font(lbl_age, &lv_font_montserrat_24, 0);
@@ -1041,6 +1202,13 @@ void nina_toast_show_timed(toast_severity_t sev, uint32_t duration_ms, const cha
     va_end(ap);
     /* duration_ms is clamped at resolve time (resolve_lifetime_ms); 0 = default */
     toast_enqueue(sev, buf, duration_ms, false);
+}
+
+void nina_toast_show_setting(const char *name, const char *value) {
+    if (!name || !value) return;
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%c%s: %s", TOAST_SETTING_MARK, name, value);
+    toast_enqueue(TOAST_INFO, buf, TOAST_SETTING_MS, false);
 }
 
 void nina_toast_show_safety(const char *fmt, ...) {

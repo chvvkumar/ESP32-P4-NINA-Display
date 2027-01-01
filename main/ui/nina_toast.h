@@ -54,6 +54,15 @@ void nina_toast_show_timed(toast_severity_t sev, uint32_t duration_ms, const cha
  */
 void nina_toast_show_safety(const char *fmt, ...);
 
+/**
+ * A setting was changed from outside the panel.  Thread-safe.
+ *
+ * Shows "name: value" for 3 seconds.  A value of the form "NN%" (0 to 100) is
+ * drawn as a slider with the number.  One bar per setting: a new value for a
+ * setting already on screen takes over its bar.  @p name must hold no colon.
+ */
+void nina_toast_show_setting(const char *name, const char *value);
+
 /** Re-apply current theme colors to visible toasts (LVGL context only). */
 void nina_toast_apply_theme(void);
 
