@@ -1338,6 +1338,9 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
 
 
 
+/* Compressed face: decode through the lock in ui_landscape.c (re-apply after regenerating). */
+const void *ui_font_get_bitmap_locked(lv_font_glyph_dsc_t *g_dsc, lv_draw_buf_t *draw_buf);
+
 /*-----------------
  *  PUBLIC FONT
  *----------------*/
@@ -1349,7 +1352,7 @@ const lv_font_t lv_font_hanken_black_154 = {
 lv_font_t lv_font_hanken_black_154 = {
 #endif
     .get_glyph_dsc = lv_font_get_glyph_dsc_fmt_txt,    /*Function pointer to get glyph's data*/
-    .get_glyph_bitmap = lv_font_get_bitmap_fmt_txt,    /*Function pointer to get glyph's bitmap*/
+    .get_glyph_bitmap = ui_font_get_bitmap_locked,    /*Function pointer to get glyph's bitmap*/
     .line_height = 112,          /*The maximum line height required by the font*/
     .base_line = 2,             /*Baseline measured from the bottom of the line*/
 #if !(LVGL_VERSION_MAJOR == 6 && LVGL_VERSION_MINOR == 0)

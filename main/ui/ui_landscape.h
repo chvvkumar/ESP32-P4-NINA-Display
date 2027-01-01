@@ -50,3 +50,8 @@ void ui_land_set_selected(lv_obj_t *obj, bool on);
 
 /** @p pct percent of @p accent mixed into the theme background. */
 lv_color_t ui_land_tint(uint32_t accent, int pct);
+
+/** Glyph bitmap getter for compressed faces: lv_font_get_bitmap_fmt_txt under
+ *  a lock, because LVGL's compressed decoder is not safe on two draw threads.
+ *  Named as get_glyph_bitmap by every compressed lv_font_*.c. */
+const void *ui_font_get_bitmap_locked(lv_font_glyph_dsc_t *g_dsc, lv_draw_buf_t *draw_buf);

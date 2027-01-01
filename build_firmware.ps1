@@ -1,5 +1,5 @@
 # build_firmware.ps1
-# Compiles the ESP32-P4 NINA Display project with ESP-IDF 5.5.2
+# Compiles the ESP32-P4 NINA Display project with ESP-IDF 5.5.7
 # and generates factory + OTA firmware binaries in the firmware/ folder.
 #
 # Usage:
@@ -15,7 +15,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Password',
     Justification='Dev tool: password sourced from env var or interactive prompt; not persisted.')]
 param(
-    [string]$IdfPath = "C:\Espressif\frameworks\esp-idf-v5.5.2",
+    [string]$IdfPath = "C:\Espressif\frameworks\esp-idf-v5.5.7",
     [ValidateSet("square", "round", "landscape")]
     [string]$Family = "square",
     [switch]$FullClean,

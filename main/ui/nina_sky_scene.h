@@ -116,6 +116,11 @@ void nina_sky_scene_set_exposure(nina_sky_scene_t *s, float frac, uint32_t color
  *  map and app_config_apply_brightness(@p gb)) and invalidate. */
 void nina_sky_scene_apply_theme(nina_sky_scene_t *s, int gb);
 
+/** Free the sky gradient strips (up to 614 KB of PSRAM) while the page is off
+ *  screen. The next draw allocates and bakes them again. LVGL lock held; call
+ *  only outside a render. NULL is allowed. */
+void nina_sky_scene_release(nina_sky_scene_t *s);
+
 /** Called after every re-projection that moved an anchor (data update or an
  *  animation tick), with the LVGL lock held, so layout 9 can move its labels.
  *  One callback per scene; NULL clears it. */

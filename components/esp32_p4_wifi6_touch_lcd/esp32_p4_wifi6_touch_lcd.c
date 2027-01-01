@@ -445,8 +445,15 @@ static const bsp_panel_row_t s_panel_rows[] = {
         /* Linear, as in the vendor BSP. Not yet tuned on the glass. */
         .bright_floor_pct = 0,
         .pin_backlight = GPIO_NUM_32, .pin_lcd_rst = GPIO_NUM_33,
-        /* Half turn from the neutral MADCTL 0x01, see bsp_panel_row_t. */
-        .panel_mirror_x = false, .panel_mirror_y = true,
+        /* No panel mirror. The panel scans upside down with the board standing
+         * the normal way up, and the half turn is the default screen_rotation 2
+         * of the landscape family (set_defaults() in app_config.c), done by the
+         * PPA. The digitiser is mounted the other way round from the panel
+         * scan, so it is mirrored on both axes here and LVGL then turns the
+         * points with the picture. Same pair as the vendor firmware: turned by
+         * 180 with touch mirror X and Y. Checked on glass 2027-01-01: with the
+         * touch mirrors off, taps landed at the opposite point. */
+        .panel_mirror_x = false, .panel_mirror_y = false,
         .touch_mirror_x = true, .touch_mirror_y = true,
     },
 };

@@ -153,7 +153,8 @@ CONFIG_LV_USE_DEMO_MULTILANG=n
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_COREDUMP_CHECKSUM_SHA256=y
-CONFIG_ESP_COREDUMP_STACK_SIZE=1536
+# 1792 is the Kconfig minimum and default; a lower value is ignored with a warning.
+CONFIG_ESP_COREDUMP_STACK_SIZE=1792
 CONFIG_ESP_COREDUMP_CHECK_BOOT=y
 
 # Heap tracing left off (default). Internal-heap fragmentation was root-caused

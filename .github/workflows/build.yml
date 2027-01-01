@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  IDF_VERSION: v5.5.2
+  IDF_VERSION: v5.5.7
   IDF_TARGET: esp32p4
   CCACHE_DIR: /opt/actions-runner-esp32/.ccache
   CCACHE_MAXSIZE: 1G
@@ -574,6 +574,15 @@ jobs:
           NEW_BL="build_square/bootloader/bootloader.bin"
           PT_SHA=$(sha256sum "$NEW_PT" | cut -d' ' -f1)
           BL_SHA=$(sha256sum "$NEW_BL" | cut -d' ' -f1)
+          # Config keys that force a full erase when they change (see rule 2).
+          WATCH_KEYS='^(CONFIG_SECURE_BOOT=y|CONFIG_SECURE_BOOT_ENABLED=y|CONFIG_SECURE_FLASH_ENC_ENABLED=y|CONFIG_FLASH_ENCRYPTION_ENABLED=y|CONFIG_IDF_TARGET=|CONFIG_MMU_PAGE_SIZE|CONFIG_PARTITION_TABLE_OFFSET=|CONFIG_PARTITION_TABLE_MD5)'
+          CFG_WATCH=$(grep -E "$WATCH_KEYS" build_square/sdkconfig | LC_ALL=C sort)
+          if [ -z "$CFG_WATCH" ]; then
+            echo "::error::No watched config keys found in build_square/sdkconfig."
+            exit 1
+          fi
+          echo "$CFG_WATCH"
+          CFG_SHA=$(echo "$CFG_WATCH" | sha256sum | cut -d' ' -f1)
 
           if [ -z "$PREV_TAG" ]; then
             # First release ever: no baseline to compare. Cannot prove OTA-safe.
@@ -596,18 +605,25 @@ jobs:
                 REQUIRED=true
               fi
 
+              # An OTA never writes the bootloader, and ESP-IDF supports an older
+              # bootloader starting an app built with a newer IDF. A hash change
+              # that comes with an IDF version change is therefore OTA-safe. With
+              # the same IDF (or an unreadable previous version) the change came
+              # from our own config, so keep the safe side and require the flash.
+              # OLD_IDF is read from the "Built with" line of the release body.
+              OLD_IDF=$(echo "$PREV_BODY" | grep -oE 'Built with:\*\* ESP-IDF v[0-9][0-9A-Za-z.-]*' | head -1 | sed 's/.*ESP-IDF //')
               if [ "$BL_SHA" != "$OLD_BL_SHA" ]; then
-                # A bootloader hash change is flagged. Prefer safety: treat as
-                # required and recommend a manual factory flash.
-                REASONS="${REASONS}Bootloader changed since ${PREV_TAG} (manual flash recommended).\n"
-                REQUIRED=true
+                if [ -n "$OLD_IDF" ] && [ "$OLD_IDF" != "$IDF_VERSION" ]; then
+                  echo "::notice::Bootloader changed with the IDF update ${OLD_IDF} -> ${IDF_VERSION}: not a full-erase reason, fielded devices keep their bootloader."
+                else
+                  REASONS="${REASONS}Bootloader changed since ${PREV_TAG} (manual flash recommended).\n"
+                  REQUIRED=true
+                fi
               fi
             fi
           fi
 
-          # --- SECONDARY: source-diff corroboration (resolved sdkconfig) -------
-          # Diff the resolved/generated sdkconfig (build product), not
-          # sdkconfig.defaults, so it reflects what was actually built.
+          # --- SECONDARY: source-diff and resolved-config corroboration --------
           if [ -n "$PREV_TAG" ]; then
             # 1. Partition table CSV changed (offsets, sizes, new/removed parts).
             PARTITION_DIFF=$(git diff "$PREV_TAG" -- partitions.csv 2>/dev/null | grep '^[+-]' | grep -v '^[+-][+-][+-]' | sed 's/^[+-]//' | tr -s ' ,' ' ' || true)
@@ -618,30 +634,20 @@ jobs:
             fi
 
             # 2. Security / target / MMU / partition-offset keys in the RESOLVED
-            #    sdkconfig. Match only ENABLE/value symbols that actually force a
-            #    full erase. Deliberately excludes:
+            #    sdkconfig (build product, not sdkconfig.defaults). sdkconfig is
+            #    not tracked in git, so the baseline is the nina:cfg_sha marker
+            #    of the previous release body. Match only ENABLE/value symbols
+            #    that actually force a full erase. Deliberately excludes:
             #      - CONFIG_BOOTLOADER_* prefix (matches log level etc.)
             #      - *_SUPPORTED capability flags
             #      - FLASHMODE/FLASHFREQ/FLASHSIZE (app header reconfigures flash
             #        at boot; these are OTA-safe)
-            RESOLVED_SDKCONFIG=""
-            if [ -f sdkconfig ]; then
-              RESOLVED_SDKCONFIG="sdkconfig"
-            elif [ -f build_square/config/sdkconfig.json ]; then
-              RESOLVED_SDKCONFIG="build_square/config/sdkconfig.json"
-            fi
-            WATCH_KEYS='^(CONFIG_SECURE_BOOT=y|CONFIG_SECURE_BOOT_ENABLED=y|CONFIG_SECURE_FLASH_ENC_ENABLED=y|CONFIG_FLASH_ENCRYPTION_ENABLED=y|CONFIG_IDF_TARGET=|CONFIG_MMU_PAGE_SIZE|CONFIG_PARTITION_TABLE_OFFSET=|CONFIG_PARTITION_TABLE_MD5)'
-            if [ -n "$RESOLVED_SDKCONFIG" ] && [ "$RESOLVED_SDKCONFIG" = "sdkconfig" ]; then
-              OLD_SDKCONFIG=$(git show "$PREV_TAG":sdkconfig 2>/dev/null || true)
-              if [ -n "$OLD_SDKCONFIG" ]; then
-                OLD_WATCH=$(echo "$OLD_SDKCONFIG" | grep -E "$WATCH_KEYS" | sort || true)
-                NEW_WATCH=$(grep -E "$WATCH_KEYS" sdkconfig | sort || true)
-                if [ "$OLD_WATCH" != "$NEW_WATCH" ]; then
-                  CHANGED_KEYS=$( (echo "$OLD_WATCH"; echo "$NEW_WATCH") | grep -oE 'CONFIG_[A-Z0-9_]+' | sort -u | paste -sd ', ')
-                  REASONS="${REASONS}Security/target/MMU config changed since ${PREV_TAG} (${CHANGED_KEYS}).\n"
-                  REQUIRED=true
-                fi
-              fi
+            OLD_CFG_SHA=$(echo "$PREV_BODY" | grep -oE 'nina:cfg_sha=[0-9a-f]+' | head -1 | sed 's/.*nina:cfg_sha=//')
+            if [ -z "$OLD_CFG_SHA" ]; then
+              echo "::notice::${PREV_TAG} has no nina:cfg_sha marker, security/target/MMU config not compared this time."
+            elif [ "$CFG_SHA" != "$OLD_CFG_SHA" ]; then
+              REASONS="${REASONS}Security/target/MMU config changed since ${PREV_TAG}.\n"
+              REQUIRED=true
             fi
 
             # 3. NVS namespace renamed in app_config.c. Fires only when the string
@@ -662,10 +668,11 @@ jobs:
           fi
 
           # Hashes of the freshly built baseline. The release-notes step emits
-          # these into THIS release's body as nina:pt_sha / nina:bl_sha markers
+          # these into THIS release's body as nina:pt_sha / bl_sha / cfg_sha markers
           # so the next run can read them back (always present, both verdicts).
           echo "pt_sha=$PT_SHA" >> $GITHUB_OUTPUT
           echo "bl_sha=$BL_SHA" >> $GITHUB_OUTPUT
+          echo "cfg_sha=$CFG_SHA" >> $GITHUB_OUTPUT
 
           # --- Full-erase floor (per-channel carry-forward) --------------------
           # The floor is the newest release of THIS channel (stable vs
@@ -751,6 +758,7 @@ jobs:
           ERASE_REASON="${{ steps.erase_check.outputs.reason }}"
           PT_SHA="${{ steps.erase_check.outputs.pt_sha }}"
           BL_SHA="${{ steps.erase_check.outputs.bl_sha }}"
+          CFG_SHA="${{ steps.erase_check.outputs.cfg_sha }}"
           ERASE_FLOOR="${{ steps.erase_check.outputs.erase_floor }}"
 
           if [ -n "$PREV_TAG" ]; then
@@ -760,7 +768,7 @@ jobs:
           fi
 
           AI_AVAILABLE="${{ steps.release_summary.outputs.ai_available }}"
-          export TAG PREV_TAG VERSION BRANCH COMPARE_URL FACTORY_MB OTA_MB AI_AVAILABLE FULL_ERASE ERASE_REASON PT_SHA BL_SHA ERASE_FLOOR
+          export TAG PREV_TAG VERSION BRANCH COMPARE_URL FACTORY_MB OTA_MB AI_AVAILABLE FULL_ERASE ERASE_REASON PT_SHA BL_SHA CFG_SHA ERASE_FLOOR
           python3 << 'PYEOF'
           import os, json, sys
           tag = os.environ['TAG']
@@ -775,6 +783,7 @@ jobs:
           erase_reason = os.environ.get('ERASE_REASON', '').strip()
           pt_sha = os.environ.get('PT_SHA', '').strip()
           bl_sha = os.environ.get('BL_SHA', '').strip()
+          cfg_sha = os.environ.get('CFG_SHA', '').strip()
           # The erase-check step is the only legitimate source of v0.0.0 (a
           # successful scan that found nothing marked). Defaulting here would
           # invent a permissive floor from a step that produced no output at
@@ -817,10 +826,12 @@ jobs:
           # full-erase by comparing freshly built hashes against them.
           pt_marker = f'<!-- nina:pt_sha={pt_sha} -->'
           bl_marker = f'<!-- nina:bl_sha={bl_sha} -->'
+          cfg_marker = f'<!-- nina:cfg_sha={cfg_sha} -->'
           lines = [
               erase_marker,
               pt_marker,
               bl_marker,
+              cfg_marker,
           ]
           # Full-erase floor: newest release that required a full erase.
           # Always emitted so the marker can never be lost from the chain; a
@@ -831,7 +842,8 @@ jobs:
               '',
               f'**Branch:** {branch}',
               f'**Version:** {version}',
-              '**Built with:** ESP-IDF v5.5.2',
+              # The next run's full-erase check parses this line.
+              f'**Built with:** ESP-IDF {os.environ["IDF_VERSION"]}',
               '',
           ]
 

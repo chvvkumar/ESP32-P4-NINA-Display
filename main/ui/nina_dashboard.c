@@ -9,6 +9,7 @@
 #include "nina_dashboard.h"
 #include "nina_dashboard_internal.h"
 #include "nina_layout_alt.h"
+#include "nina_sky_scene.h"
 #if CONFIG_NINA_FAMILY_ROUND
 #include "nina_round_overlay.h"
 #endif
@@ -478,6 +479,10 @@ static void hide_page_at(int idx) {
              * visible. */
             if (nina_layout_uses_capture(pages[inst].layout)) {
                 nina_layout_image_release_capture(inst);
+            }
+            /* The sky scene (layouts 8 and 9) bakes its sky again on the next draw. */
+            if (pages[inst].layout == 8 || pages[inst].layout == 9) {
+                nina_sky_scene_release(pages[inst].alt.sky);
             }
         }
     }

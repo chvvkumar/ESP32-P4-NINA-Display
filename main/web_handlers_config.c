@@ -921,8 +921,11 @@ static void check_restore_field(const backup_field_t *f,
 {
     char msg[256];
 
-    /* 1. Malformed JSON in large (JSON-encoded) string fields -> ERROR */
-    if (f->is_large && cJSON_IsString(backup_value)) {
+    /* 1. Malformed JSON in large (JSON-encoded) string fields -> ERROR.
+     * An empty string is a valid value: it means nothing is stored (a node
+     * that never saw a NINA profile exports "" for its remembered profiles,
+     * and app_config_set_profile_sets() accepts it). */
+    if (f->is_large && cJSON_IsString(backup_value) && backup_value->valuestring[0] != '\0') {
         cJSON *t = cJSON_Parse(backup_value->valuestring);
         if (t == NULL) {
             snprintf(msg, sizeof(msg),

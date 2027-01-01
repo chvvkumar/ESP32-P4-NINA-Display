@@ -472,7 +472,9 @@ struct nina_sky_scene_s {
      * Re-baked only when their key changes. The sky has SCN_SKY_LEVELS strips,
      * one per step of horizontal distance from the Sun's column (the warm glow
      * at twilight); at full night only level 0 is baked and drawn. */
-    uint16_t sky_strips[SCN_SKY_LEVELS][SCN_STRIP_W * SCN_STRIP_MAX];
+    uint16_t *sky_strips;         /* sky_levels strips of SCN_STRIP_W * SCN_STRIP_MAX px; NULL
+                                   * until the first draw and after nina_sky_scene_release() */
+    uint8_t  sky_levels;          /* strips the block holds: 1 at full night, else SCN_SKY_LEVELS */
     lv_image_dsc_t sky_dsc[SCN_SKY_LEVELS];
     uint32_t sky_key[9];
     uint16_t strip_floor[SCN_STRIP_W * SCN_STRIP_MAX];
@@ -580,7 +582,7 @@ static void strip_row_put(uint16_t *buf, int y, uint32_t rgb);
 static void strip_dsc_set(lv_image_dsc_t *dsc, const uint16_t *buf, int rows);
 static void strip_bake(uint16_t *buf, lv_image_dsc_t *dsc, uint32_t *key, int rows, int span,
                        uint32_t c0, uint32_t c1, uint32_t tint, int tint_rows);
-static void sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl);
+static bool sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl);
 static void moon_glow_bake(nina_sky_scene_t *s, int r, int il_q);
 static void draw_strip(lv_layer_t *layer, const lv_image_dsc_t *dsc, const lv_area_t *a);
 static void draw_sky(nina_sky_scene_t *s, lv_layer_t *layer, const lv_area_t *oa);
@@ -938,7 +940,19 @@ static void delete_cb(lv_event_t *e)
         (void)lv_display_remove_event_cb_with_user_data(s->disp, probe_ready_cb, s);
         s->disp = NULL;
     }
+    heap_caps_free(s->sky_strips);
     heap_caps_free(s);
+}
+
+void nina_sky_scene_release(nina_sky_scene_t *s)
+{
+    if (!s) {
+        return;
+    }
+    heap_caps_free(s->sky_strips);
+    s->sky_strips = NULL;
+    s->sky_levels = 0;
+    memset(s->sky_dsc, 0, sizeof(s->sky_dsc));   /* data == NULL makes the next draw bake again */
 }
 
 /* ---- render probe ------------------------------------------------------------- */
@@ -3202,7 +3216,7 @@ static int sun_range(const nina_sky_scene_t *s)
  * Draw pass exception, as for strip_bake(): this is reached from draw_cb()
  * and uses sqrtf, but only when the key changed; it reads the draw list, the
  * raw palette and the scene's brightness and Red Night flag, nothing else. */
-static void sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl)
+static bool sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl)
 {
     if (rows > SCN_STRIP_MAX) {
         rows = SCN_STRIP_MAX;
@@ -3219,7 +3233,21 @@ static void sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl)
         (uint32_t)s->gb, s->red_night ? 1u : 0u, (uint32_t)s->w, (uint32_t)s->h,
     };
     if (memcmp(key, s->sky_key, sizeof(key)) == 0 && s->sky_dsc[0].data != NULL) {
-        return;
+        return true;
+    }
+    const int levels = (dl->sky_tw_q > 0) ? SCN_SKY_LEVELS : 1;
+    const size_t strip_px = (size_t)SCN_STRIP_W * SCN_STRIP_MAX;
+    if (!s->sky_strips || levels > s->sky_levels) {
+        /* About 26 KB at full night, 614 KB with the Sun glow. */
+        heap_caps_free(s->sky_strips);
+        memset(s->sky_dsc, 0, sizeof(s->sky_dsc));
+        s->sky_levels = 0;
+        s->sky_strips = heap_caps_malloc((size_t)levels * strip_px * sizeof(uint16_t),
+                                         MALLOC_CAP_SPIRAM);
+        if (!s->sky_strips) {
+            return false;
+        }
+        s->sky_levels = (uint8_t)levels;
     }
     memcpy(s->sky_key, key, sizeof(key));
 
@@ -3230,14 +3258,13 @@ static void sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl)
                                      PAL_RAW[PAL_SKY_TOP_MOON], PAL_RAW[PAL_SKY_GLOW_MOON],
                                      sky_haze_colour(tw, PAL_RAW[PAL_HAZE], PAL_RAW[PAL_HAZE_DUSK]));
     const float R = (float)sun_range(s);
-    const int levels = (dl->sky_tw_q > 0) ? SCN_SKY_LEVELS : 1;
     int tint = 140 * s->unit / 720;
     if (tint > span) {
         tint = span;
     }
     for (int lv = 0; lv < levels; lv++) {
         const float dx = ((float)lv + 0.5f) * R / (float)SCN_SKY_LEVELS;
-        uint16_t *buf = s->sky_strips[lv];
+        uint16_t *buf = s->sky_strips + (size_t)lv * strip_px;
         uint32_t rgb = 0;
         for (int y = 0; y < rows; y++) {
             if (y <= span) {
@@ -3265,6 +3292,7 @@ static void sky_strips_bake(nina_sky_scene_t *s, int rows, const dl_t *dl)
         }
         strip_dsc_set(&s->sky_dsc[lv], buf, rows);
     }
+    return true;
 }
 
 /* The Moon glow picture: 2r x 2r of alpha, full strength (0.14 of the lit
@@ -3327,7 +3355,9 @@ static void draw_sky(nina_sky_scene_t *s, lv_layer_t *layer, const lv_area_t *oa
     const dl_t *dl = &s->dl;
     const int rows = (int)(oa->y2 - oa->y1 + 1);
     const int w = (int)(oa->x2 - oa->x1 + 1);
-    sky_strips_bake(s, rows, dl);
+    if (!sky_strips_bake(s, rows, dl)) {
+        return;                  /* no memory for the strips: the sky stays undrawn this frame */
+    }
     lv_area_t a = *oa;
     a.y2 = a.y1 + (int32_t)s->sky_dsc[0].header.h - 1;
     if (dl->sky_tw_q == 0) {

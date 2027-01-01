@@ -3,6 +3,12 @@
 # board/panel key. Layered on top of sdkconfig.defaults; family choice only.
 CONFIG_NINA_FAMILY_ROUND=y
 
+# Silicon line: the fielded boards are below revision 3.0. ESP-IDF 5.5.3 and
+# later default to 3.x, which these boards refuse to boot, so both lines must
+# stay explicit. REV_MIN_1 keeps the minimum the 5.5.2 builds shipped with.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_1=y
+
 # Rim text on the round layouts (main/ui/ui_arclabel.c); LVGL default is y, pinned so a menuconfig flip cannot break the round build
 CONFIG_LV_USE_ARCLABEL=y
 

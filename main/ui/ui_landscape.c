@@ -4,6 +4,8 @@
  */
 
 #include "ui_landscape.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #include "app_config.h"
 #include "screen_geom.h"
@@ -145,4 +147,29 @@ void ui_land_set_selected(lv_obj_t *obj, bool on)
     } else {
         lv_obj_remove_state(obj, LV_STATE_CHECKED);
     }
+}
+
+/* ── Compressed glyph decode, one thread at a time ──
+ * LVGL splits a full refresh into one horizontal tile per software draw unit
+ * (two here), each drawn by its own thread. A glyph that crosses the tile
+ * boundary is decoded by both threads at once, and LVGL's compressed-glyph
+ * decoder keeps its run-length state in one shared global. The second decode
+ * then goes wrong partway down and every row below it is noise (seen on the 7B
+ * idle icon, 2027-01-01). Plain glyphs have no shared state.
+ * Every compressed face (bitmap_format = 1) must name this function as its
+ * get_glyph_bitmap, in place of lv_font_get_bitmap_fmt_txt. */
+static SemaphoreHandle_t s_glyph_mux;
+static StaticSemaphore_t s_glyph_mux_buf;
+
+static void __attribute__((constructor)) ui_font_lock_init(void)
+{
+    s_glyph_mux = xSemaphoreCreateMutexStatic(&s_glyph_mux_buf);
+}
+
+const void *ui_font_get_bitmap_locked(lv_font_glyph_dsc_t *g_dsc, lv_draw_buf_t *draw_buf)
+{
+    xSemaphoreTake(s_glyph_mux, portMAX_DELAY);
+    const void *bitmap = lv_font_get_bitmap_fmt_txt(g_dsc, draw_buf);
+    xSemaphoreGive(s_glyph_mux);
+    return bitmap;
 }

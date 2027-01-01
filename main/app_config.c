@@ -1085,6 +1085,11 @@ static void set_defaults(app_config_t *cfg) {
     memset(cfg, 0, sizeof(app_config_t));
     settings_defaults_apply(cfg);   /* every "simple" field's default — see settings_table.h */
     cfg->config_version = APP_CONFIG_VERSION;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The 7B panel scans upside down with the board standing the normal way
+     * up (the vendor firmware also starts turned by 180). */
+    cfg->screen_rotation = 2;
+#endif
     strcpy(cfg->api_url[0], "http://astromele1.lan:1888/v2/api/");
     strcpy(cfg->api_url[1], "http://astromele2.lan:1888/v2/api/");
     for (int i = 0; i < MAX_NINA_INSTANCES; i++) {

@@ -1201,3 +1201,34 @@ void app_main(void)
      * version to installed; a rollback/normal boot discards the stale stamp. */
     ota_github_reconcile_version(ota_github_image_was_pending());
 }
+
+/* ── Cache arbitration guard, ESP32-P4 v3.x ──
+ * Kept at the end of this file on purpose: ESP_ERROR_CHECK embeds __LINE__, so
+ * lines added higher up would change the square and round binaries.
+ *
+ * Any L1 D-cache arbitration mode other than 0 can livelock the two cores. It
+ * shows as a Load/Store access fault while the first tasks are created
+ * (esp-idf issue 19369). ESP-IDF 5.5.7 never writes the field, yet it has been
+ * read as 2 at app start on v3.2. Runs before CPU1 enters its startup spin.
+ * Remove once the ESP-IDF in use sets the field itself. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE && !CONFIG_ESP32P4_SELECTS_REV_LESS_V3
+#include <inttypes.h>
+#include "soc/soc.h"
+#include "soc/cache_reg.h"
+
+/* l1_dcache_undef_op, bits 15:8. Named in the 6.1.1 headers, not in 5.5.7. */
+#define L1_DCACHE_ARB_S  8
+#define L1_DCACHE_ARB_M  (0xFFU << L1_DCACHE_ARB_S)
+
+static void __attribute__((constructor(101))) cache_arbitration_guard(void)
+{
+    const uint32_t found = REG_READ(CACHE_L1_DCACHE_CTRL_REG);
+    REG_WRITE(CACHE_L1_DCACHE_CTRL_REG, found & ~L1_DCACHE_ARB_M);
+    const uint32_t now = REG_READ(CACHE_L1_DCACHE_CTRL_REG);
+
+    /* Early log: no scheduler yet. Serial only, the /api/logs ring starts later. */
+    ESP_EARLY_LOGI(TAG, "L1 D-cache arbitration: found 0x%02" PRIx32 ", now 0x%02" PRIx32,
+                   (found & L1_DCACHE_ARB_M) >> L1_DCACHE_ARB_S,
+                   (now & L1_DCACHE_ARB_M) >> L1_DCACHE_ARB_S);
+}
+#endif
