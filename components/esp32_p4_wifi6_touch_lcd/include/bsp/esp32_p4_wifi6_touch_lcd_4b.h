@@ -43,8 +43,8 @@
 #define BSP_I2S_DSIN          (GPIO_NUM_11)
 #define BSP_POWER_AMP_IO      (GPIO_NUM_53)
 
-#define BSP_LCD_BACKLIGHT     (GPIO_NUM_26)
-#define BSP_LCD_RST           (GPIO_NUM_27)
+/* Backlight and LCD reset differ per board: see pin_backlight and pin_lcd_rst
+ * in the panel table (esp32_p4_wifi6_touch_lcd.c). */
 #define BSP_LCD_TOUCH_RST     (GPIO_NUM_23)
 #define BSP_LCD_TOUCH_INT     (GPIO_NUM_NC)
 

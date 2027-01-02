@@ -4,6 +4,7 @@
 #include <string.h>
 #include "esp_netif.h"
 #include "ui/nina_setup_screen.h"
+#include "wifi_join.h"
 
 #define MAX_SCAN_AP_RECORDS  30
 #define MAX_SCAN_RESULTS     20
@@ -63,7 +64,7 @@ esp_err_t wifi_scan_get_handler(httpd_req_t *req)
         .scan_time.active.max = 300,
     };
 
-    esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
+    esp_err_t err = wifi_join_scan_blocking(&scan_cfg);
     if (err != ESP_OK) {
         cJSON *root = cJSON_CreateObject();
         cJSON_AddStringToObject(root, "error", "WiFi scan failed");

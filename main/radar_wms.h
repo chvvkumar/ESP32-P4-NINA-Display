@@ -60,6 +60,7 @@
 
 #define RADAR_WMS_BASE      "https://opengeo.ncep.noaa.gov/geoserver/"
 #define RADAR_WMS_PX        600   /* long side of every frame */
+#define RADAR_WMS_WORLD_M   20037508.0f   /* +-x edge of EPSG:3857 */
 
 /* Region / mosaic table row: token as the user config stores it (uppercase), the WMS
  * namespace and bare layer name, and the CRS:84 box in degrees. */
@@ -207,9 +208,16 @@ static inline bool radar_wms_time_ok(const char *time)
  *     &format=image/gif&bgcolor=0x000000&transparent=false[&time=<stamp>]
  * The site layer name is "<lower>:<lower>_sr_bref" (token lowercased). Returns false and
  * writes "" when style is 0, token is empty/invalid/too long, the stamp carries a query
- * or tag character, or the result would not fit in @p sz. */
-static inline bool radar_wms_frame_url(char *out, size_t sz, uint8_t style, const char *token,
-                                       float site_lat, float site_lon, const char *time)
+ * or tag character, or the result would not fit in @p sz.
+ *
+ * win_w and win_h both positive: the box takes the window's shape and the picture is
+ * requested at win_w x win_h. A site keeps its half-height and gets a wider half-width;
+ * a region grows evenly from its table box in whichever axis is short. A box that then
+ * passes the world edge in x is shifted back inside without resizing. Otherwise the
+ * 600 px rule above applies. */
+static inline bool radar_wms_frame_url_win(char *out, size_t sz, uint8_t style, const char *token,
+                                           float site_lat, float site_lon, const char *time,
+                                           int win_w, int win_h)
 {
     if (out == NULL || sz == 0) return false;
     out[0] = '\0';
@@ -218,6 +226,8 @@ static inline bool radar_wms_frame_url(char *out, size_t sz, uint8_t style, cons
 
     char layer[48];
     float minx, miny, maxx, maxy;
+    bool wide = (win_w > 0 && win_h > 0);
+    float aspect = wide ? (float)win_w / (float)win_h : 1.0f;
     const radar_wms_region_t *r = radar_wms_region(token);
     if (r != NULL) {
         int n = snprintf(layer, sizeof(layer), "%s:%s", r->ns, r->layer);
@@ -229,10 +239,14 @@ static inline bool radar_wms_frame_url(char *out, size_t sz, uint8_t style, cons
         /* The display path scales every frame to the panel WIDTH, top-anchored, so a
          * portrait frame overflows the bottom of the screen. Pad a taller-than-wide
          * region symmetrically in x so the picture is always 600 x <=600. */
-        float pad = ((maxy - miny) - (maxx - minx)) * 0.5f;
+        float pad = ((maxy - miny) * aspect - (maxx - minx)) * 0.5f;
         if (pad > 0.0f) {
             minx -= pad;
             maxx += pad;
+        } else if (wide) {
+            float pad_y = ((maxx - minx) / aspect - (maxy - miny)) * 0.5f;
+            miny -= pad_y;
+            maxy += pad_y;
         }
     } else {
         char lower[16];
@@ -242,14 +256,22 @@ static inline bool radar_wms_frame_url(char *out, size_t sz, uint8_t style, cons
         float cx = radar_wms_merc_x(site_lon);
         float cy = radar_wms_merc_y(site_lat);
         float half = radar_wms_merc_x(site_lon + 5.0f) - cx;
-        minx = cx - half;
-        maxx = cx + half;
+        minx = cx - half * aspect;
+        maxx = cx + half * aspect;
         miny = cy - half;
         maxy = cy + half;
     }
 
-    int w, h;
-    radar_wms_pixel_size(maxx - minx, maxy - miny, &w, &h);
+    int w = win_w, h = win_h;
+    if (!wide) {
+        radar_wms_pixel_size(maxx - minx, maxy - miny, &w, &h);
+    } else if (minx < -RADAR_WMS_WORLD_M) {
+        maxx += -RADAR_WMS_WORLD_M - minx;
+        minx = -RADAR_WMS_WORLD_M;
+    } else if (maxx > RADAR_WMS_WORLD_M) {
+        minx -= maxx - RADAR_WMS_WORLD_M;
+        maxx = RADAR_WMS_WORLD_M;
+    }
 
     bool has_time = (time != NULL && time[0] != '\0');
     int n = snprintf(out, sz,
@@ -271,6 +293,13 @@ static inline bool radar_wms_frame_url(char *out, size_t sz, uint8_t style, cons
         return false;
     }
     return true;
+}
+
+/* The 600 px frame: radar_wms_frame_url_win() with no window. */
+static inline bool radar_wms_frame_url(char *out, size_t sz, uint8_t style, const char *token,
+                                       float site_lat, float site_lon, const char *time)
+{
+    return radar_wms_frame_url_win(out, sz, style, token, site_lat, site_lon, time, 0, 0);
 }
 
 /* Namespace-scoped GetCapabilities URL:

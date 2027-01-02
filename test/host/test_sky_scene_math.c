@@ -8,6 +8,7 @@
  * asserted with tolerances wide enough for the float-only implementation.
  */
 #include "sky_scene_math.h"
+#include "nina_plan_segments.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -565,6 +566,13 @@ static void test_camera(void)
     const float f_max = 336.0f / tanf(15.0f * SKY_DEG2RAD);
     check_near("frame_half rect", sky_frame_half(&fr), 336.0f, 1e-4f);
     check_near("frame_half disc", sky_frame_half(&disc), 340.0f, 1e-4f);
+    {
+        /* The wide panel: 24..1000 x 24..576, with and without the zoom limit. */
+        sky_frame_t wide = rect_frame(24, 24, 1000, 576, 512, 300);
+        check_near("frame_half wide, zoom_half 0", sky_frame_half(&wide), 276.0f, 1e-4f);
+        wide.zoom_half = 435.2f;
+        check_near("frame_half wide, zoom_half 435.2", sky_frame_half(&wide), 435.2f, 1e-4f);
+    }
     check_near("f_min rect", f_min, 235.27f, 0.05f);
     check_near("f_max rect", f_max, 1253.97f, 0.5f);
 
@@ -736,6 +744,35 @@ static void test_words(void)
     plan.n_items = 0;
     sky_plan_counts(&plan, 7, 20, &done, &total);
     check_true("n_items 0: fallback 7 of 20", done == 7 && total == 20);
+
+    /* Same counts as nina_plan_image_totals(), whichever item is running. */
+    {
+        int td = -1, tt = -1;
+        plan.n_items = 2;
+        plan.rounds = 3;
+        plan.round_done = 1;
+        plan.total_images = 45;
+        plan.items[0].completed = 3;
+        plan.items[1].completed = 5;    /* left over from the previous round */
+        plan.running_idx = 0;
+        sky_plan_counts(&plan, 0, 0, &done, &total);
+        nina_plan_image_totals(&plan, &td, &tt);
+        check_true("left over count after the running item ignored: 18 of 45", done == 18 && total == 45);
+        check_true("item 0 running: same as the plan totals", done == td && total == tt);
+
+        plan.items[1].completed = 2;
+        plan.running_idx = 1;
+        sky_plan_counts(&plan, 0, 0, &done, &total);
+        nina_plan_image_totals(&plan, &td, &tt);
+        check_true("item before the running one counts in full: 27 of 45", done == 27 && total == 45);
+        check_true("item 1 running: same as the plan totals", done == td && total == tt);
+
+        plan.running_idx = -1;
+        sky_plan_counts(&plan, 0, 0, &done, &total);
+        nina_plan_image_totals(&plan, &td, &tt);
+        check_true("nothing running: 20 of 45, same as the plan totals",
+                   done == 20 && total == 45 && done == td && total == tt);
+    }
 
     check_true("act flipping+exposing -> FLIPPING",
                sky_activity(true, true, false, false, false, false, false, 0, 0) == SKY_ACT_FLIPPING);

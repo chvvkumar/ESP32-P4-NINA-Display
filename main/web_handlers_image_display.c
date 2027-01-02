@@ -96,6 +96,10 @@ esp_err_t image_display_config_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "moon_lat", cfg->moon_lat);
     cJSON_AddNumberToObject(root, "moon_lon", cfg->moon_lon);
     cJSON_AddNumberToObject(root, "solar_band", cfg->solar_band);
+    /* 0 = Layout A, 1 = Layout B. Landscape panels only; others ignore it. */
+    cJSON_AddNumberToObject(root, "goes_layout", cfg->goes_layout);
+    cJSON_AddNumberToObject(root, "moon_layout", cfg->moon_layout);
+    cJSON_AddNumberToObject(root, "solar_layout", cfg->solar_layout);
     cJSON_AddNumberToObject(root, "goes_orientation", cfg->goes_orientation);
     cJSON_AddNumberToObject(root, "goes_vflip", cfg->goes_vflip);
     cJSON_AddNumberToObject(root, "goes_hflip", cfg->goes_hflip);
@@ -369,6 +373,14 @@ esp_err_t image_display_config_post_handler(httpd_req_t *req)
     if (cJSON_IsNumber(mlon)) cur->moon_lon = (float)mlon->valuedouble;
     cJSON *sb = cJSON_GetObjectItem(root, "solar_band");
     if (cJSON_IsNumber(sb)) { int v = sb->valueint; cur->solar_band = (v >= 0 && v <= 23) ? (uint8_t)v : 0; }
+    /* Page layouts: anything but Layout B (1) is Layout A, same reset rule as
+     * validate_config(). */
+    cJSON *gl = cJSON_GetObjectItem(root, "goes_layout");
+    if (cJSON_IsNumber(gl)) { cur->goes_layout = (gl->valueint == 1) ? 1 : 0; }
+    cJSON *ml = cJSON_GetObjectItem(root, "moon_layout");
+    if (cJSON_IsNumber(ml)) { cur->moon_layout = (ml->valueint == 1) ? 1 : 0; }
+    cJSON *sl = cJSON_GetObjectItem(root, "solar_layout");
+    if (cJSON_IsNumber(sl)) { cur->solar_layout = (sl->valueint == 1) ? 1 : 0; }
     cJSON *go = cJSON_GetObjectItem(root, "goes_orientation");
     if (cJSON_IsNumber(go)) { int v = go->valueint; cur->goes_orientation = (v >= 0 && v <= 3) ? (uint8_t)v : 0; }
     cJSON *gvf = cJSON_GetObjectItem(root, "goes_vflip");
@@ -515,7 +527,7 @@ esp_err_t image_display_refresh_post_handler(httpd_req_t *req)
             src = src_item->valueint;
             if (src < 0 || src >= IMG_SRC_COUNT) {
                 cJSON_Delete(root);
-                return send_400(req, "source must be 0 (GOES), 1 (Moon), 2 (Solar), 3 (Custom), 4 (Radar) or 5 (Cloud Cover)");
+                return send_400(req, "source must be 0 (GOES), 1 (Moon), 2 (Sun), 3 (Custom), 4 (Radar) or 5 (Cloud Cover)");
             }
         }
         cJSON_Delete(root);

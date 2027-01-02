@@ -5,26 +5,32 @@
  * @brief Alternate NINA page layouts (the ones that draw over a capture).
  *
  * Selected per instance by app_config_t::nina_layout[i]:
- *   0 = arc dashboard (nina_dashboard.c, unchanged)
- *   1 = Image-forward (nina_layout_image.c / nina_layout_image_round.c)
+ *   0 = Dashboard     (square: nina_dashboard.c, round:
+ *                      nina_layout_dashboard_round.c, landscape:
+ *                      nina_layout_dashboard_landscape.c)
+ *   1 = Image-forward (square and landscape: nina_layout_image.c /
+ *                      nina_layout_image_landscape.c; nina_layout_image_round.c
+ *                      is linked on round but never reached)
  *   2 = Halo        (round family only, nina_layout_halo_round.c)
  *   4 = Orbit       (round family only, nina_layout_orbit_round.c)
- *   5 = Night rail  (both families: nina_layout_rail.c / nina_layout_rail_round.c)
- *   7 = Two rings   (both families: nina_layout_rings.c / nina_layout_rings_round.c)
- *   8 = Horizon           (both families, ONE body: nina_layout_ground.c)
- *   9 = Horizon (Minimal) (both families, ONE body: nina_layout_skywords.c)
+ *   5 = Night rail  (every family: nina_layout_rail.c, _round.c, _landscape.c)
+ *   7 = Two rings   (every family: nina_layout_rings.c, _round.c, _landscape.c)
+ *   8 = Horizon     (every family: nina_layout_ground.c on square and round,
+ *                    nina_layout_ground_landscape.c on landscape)
+ *   9 = Horizon (Minimal) (every family, ONE body: nina_layout_skywords.c)
  *
- * Ids 8 and 9 are NOT picture layouts on either family: no capture, no shared
+ * Ids 8 and 9 are NOT picture layouts on any family: no capture, no shared
  * round overlay, no view cycle (see the section for them below).
  *
- * Ids 5 and 7 draw no picture on the square family (a pure readings page)
- * and draw the same shared round overlay (crown, rim arc, plate) as Halo and
+ * Ids 5 and 7 draw no picture on the square family (a pure readings page). On
+ * landscape 5 has a small picture box and 7 has none. On the round family both
+ * draw the same shared round overlay (crown, rim arc, plate) as Halo and
  * Orbit on the round family. Ids 3 and 6 are RETIRED (3 was Meridian, 6 was
- * Two columns) and are never reused. Ids are global across the families;
- * layout_for_family() in nina_dashboard.c resolves an id this binary cannot
- * draw to 0 without
- * rewriting the stored value, so moving a board between a round and a square
- * panel gives the user their choice back.
+ * Two columns) and are never reused. Ids are global across the families:
+ * round draws 0, 2, 4, 5, 7, 8 and 9, square and landscape draw 0, 1, 5, 7, 8
+ * and 9. layout_for_family() in nina_dashboard.c resolves an id this binary
+ * cannot draw to 0 without rewriting the stored value, so moving a board
+ * between panel shapes gives the user their choice back.
  *
  * The spine (nina_dashboard.c / nina_dashboard_update.c) owns the dispatch, the
  * page root object, the stale indicator, the stale overlay, the disconnected
@@ -100,7 +106,7 @@ typedef enum {
 
 /** @brief True for every layout that draws the retained capture: 1, 2 and 4,
  *  plus 0, 5 and 7 on the round family, where the Dashboard, Night rail
- *  and Two rings are picture layouts too. */
+ *  and Two rings are picture layouts too. On landscape: 0, 1 and 5. */
 bool nina_layout_uses_capture(uint8_t layout);
 
 /** @brief True while that instance holds a decoded capture. */
@@ -116,18 +122,35 @@ bool nina_layout_image_has_capture(int instance);
  */
 nina_capture_fit_t nina_layout_capture_fit(uint8_t layout);
 
+/**
+ * @brief True when both layouts can show the same prepared buffer, so a layout
+ *        change may keep the picture.
+ *
+ * Square and round: both draw the capture with the same fit. Landscape: only
+ * the same layout, because every landscape layout has its own picture box.
+ */
+bool nina_layout_capture_same(uint8_t a, uint8_t b);
+
+/**
+ * @brief Size to ask NINA for: the layout's picture box on landscape, or the
+ *        full-screen picture area when @p full_view; the panel on square and
+ *        round.
+ */
+void nina_layout_capture_request_size(uint8_t layout, bool full_view, int *w, int *h);
+
 /* ── Layout 1 — Image-forward ─────────────────────────────────────────────── */
 
 /**
  * @brief Build the Image-forward widget tree.
  *
- * This entry point and the two below it are DEFINED PER FAMILY: the square
- * bodies live in nina_layout_image.c behind #if !CONFIG_NINA_FAMILY_ROUND, the
- * round ones (radial board 2) in nina_layout_image_round.c, which only the
- * round build compiles (nina_round_srcs). There is no runtime dispatch; the
- * linker takes the family's definitions. The retained-capture store and the
- * three hooks at the end of this section stay in nina_layout_image.c, which is
- * compiled on both families.
+ * This entry point and the update, apply_theme and set_view ones below are
+ * DEFINED PER FAMILY: the square bodies live in nina_layout_image.c behind
+ * #if CONFIG_NINA_FAMILY_SQUARE, the round ones (radial board 2) in
+ * nina_layout_image_round.c (nina_round_srcs), the landscape ones in
+ * nina_layout_image_landscape.c (nina_landscape_srcs). There is no runtime
+ * dispatch; the linker takes the family's definitions. The retained-capture
+ * store and its hooks in this section stay in nina_layout_image.c, which is
+ * compiled on every family.
  *
  * @param p           Page state; store widget pointers in p->alt
  * @param parent      The page root created by the spine (p->page)
@@ -157,6 +180,10 @@ void nina_layout_image_set_view(dashboard_page_t *p, nina_view_mode_t mode);
  * is centred over the result; a refused PPA job keeps the original frame and
  * degrades that buffer to CONTAIN. The fit each buffer was prepared for is
  * recorded with it, so a later re-attach restores the same placement.
+ *
+ * On landscape a picture larger than the layout's box is scaled down once, the
+ * same way, and any other picture is centred at 1:1. A picture that cannot be
+ * scaled is dropped and the page keeps what it showed.
  *
  * LVGL lock held by caller.
  */
@@ -190,8 +217,9 @@ void nina_layout_image_note_capture_request(int instance, bool asked);
 /**
  * @brief Drop a retained capture that was remapped for the other Red Night state.
  *
- * Both family builders call this from their apply_theme; the capture store and
- * the remap rule stay in nina_layout_image.c, which is compiled in both.
+ * Every builder that draws a capture calls this from its apply_theme; the
+ * capture store and the remap rule stay in nina_layout_image.c, which every
+ * family compiles.
  * LVGL lock held by caller.
  */
 void nina_layout_image_note_theme_switch(int instance);
@@ -242,6 +270,24 @@ void nina_layout_dashboard_round_create(dashboard_page_t *p, lv_obj_t *parent,
  */
 void nina_layout_dashboard_round_set_view(dashboard_page_t *p, nina_view_mode_t mode);
 
+/* -- Layout 0 -- Dashboard, landscape family only ------------------------- */
+
+/**
+ * @brief Build the 1024x600 Dashboard (nina_layout_dashboard_landscape.c).
+ *
+ * Fills the handles the square grid fills, plus p->alt.cap_img for the small
+ * picture and the two trend graphs. The spine creates the shared overlays and
+ * reattaches a kept picture afterwards.
+ */
+void nina_layout_dashboard_landscape_create(dashboard_page_t *p, lv_obj_t *parent,
+                                            int page_index);
+
+/** @brief Show the placeholder text in the picture box for NINA_VIEW_NUMBERS. */
+void nina_layout_dashboard_landscape_set_view(dashboard_page_t *p, nina_view_mode_t mode);
+
+/** @brief Re-theme the landscape Dashboard in place. */
+void nina_layout_dashboard_landscape_apply_theme(dashboard_page_t *p);
+
 /* -- Layouts 2 and 4 -- Halo and Orbit, round family only ------------------ */
 
 /**
@@ -254,7 +300,7 @@ void nina_layout_dashboard_round_set_view(dashboard_page_t *p, nina_view_mode_t 
  *
  * These files are in nina_round_srcs, so they exist only in the round binary;
  * the spine's dispatch for layouts 2 and 4 is inside CONFIG_NINA_FAMILY_ROUND
- * and the square build can never reach a stored value above 1 anyway
+ * and the square and landscape builds never reach a stored 2 or 4 anyway
  * (layout_for_family() resolves it to the Dashboard at page-build time without
  * rewriting what is stored, so a panel swap restores the user's choice).
  *
@@ -284,18 +330,18 @@ void nina_layout_orbit_update(dashboard_page_t *p, const nina_client_t *d,
 void nina_layout_orbit_apply_theme(dashboard_page_t *p);
 void nina_layout_orbit_set_view(dashboard_page_t *p, nina_view_mode_t mode);
 
-/* -- Layouts 5 and 7 -- Night rail, Two rings, both families (id 6 retired) */
+/* -- Layouts 5 and 7 -- Night rail, Two rings, every family (id 6 retired) - */
 
 /**
  * @brief The four entry points every one of these two layouts defines, once
  * per family.
  *
- * Each name below has TWO definitions, never one: a square body in
- * nina_layout_rail.c / nina_layout_rings.c, guarded #if !CONFIG_NINA_FAMILY_ROUND,
- * and a round body in nina_layout_rail_round.c / nina_layout_rings_round.c,
- * compiled only into the round build through nina_round_srcs. There is no
- * runtime dispatch inside a pair; the linker takes the family's definitions,
- * exactly like layout 1's nina_layout_image.c / nina_layout_image_round.c split.
+ * Each name below has THREE definitions: a square body in nina_layout_rail.c /
+ * nina_layout_rings.c, guarded #if CONFIG_NINA_FAMILY_SQUARE, a round body in
+ * nina_layout_rail_round.c / nina_layout_rings_round.c (nina_round_srcs) and a
+ * landscape body in nina_layout_rail_landscape.c /
+ * nina_layout_rings_landscape.c (nina_landscape_srcs). There is no runtime
+ * dispatch; the linker takes the family's definitions, exactly like layout 1.
  *
  * SQUARE bodies draw NO picture: nina_layout_uses_capture() stays false for
  * 5 and 7 on the square family, so no capture is ever fetched or attached,
@@ -314,6 +360,11 @@ void nina_layout_orbit_set_view(dashboard_page_t *p, nina_view_mode_t mode);
  * exposure indicator goes in p->alt.bar_progress (Night rail) or
  * p->alt.arc_progress_num (Two rings, which also makes the overlay hide its
  * own rim arc in NUMBERS, the same way Orbit's inner ring does).
+ *
+ * LANDSCAPE bodies take exposure progress and elapsed seconds the way the
+ * square ones do. Night rail also creates p->alt.cap_img for its picture box,
+ * and its set_view() shows the "No image data" box in NUMBERS; Two rings has no
+ * picture and an empty set_view(). There is no view cycle.
  */
 void nina_layout_rail_create(dashboard_page_t *p, lv_obj_t *parent, int page_index);
 void nina_layout_rail_update(dashboard_page_t *p, const nina_client_t *d,
@@ -327,19 +378,21 @@ void nina_layout_rings_update(dashboard_page_t *p, const nina_client_t *d,
 void nina_layout_rings_apply_theme(dashboard_page_t *p);
 void nina_layout_rings_set_view(dashboard_page_t *p, nina_view_mode_t mode);
 
-/* -- Layouts 8 and 9 -- the sky scene, both families, one body each -------- */
+/* -- Layouts 8 and 9 -- the sky scene, every family ------------------------ */
 
 /**
  * @brief The three entry points of each sky scene layout.
  *
- * ONE definition per name, compiled into BOTH binaries from nina_srcs (no
- * _round twin): geometry is taken at runtime from screen_size(),
- * screen_safe_radius() and SCREEN_ROUND. Both draw the shared scene
- * (nina_sky_scene.h) as their first child of the page root and place their
- * own words over it: 8 in a readout on the ground band, 9 next to the objects.
+ * Layout 9 is one body on every family (nina_layout_skywords.c). Layout 8 is
+ * one body on square and round (nina_layout_ground.c, compiled out on
+ * landscape) and another on landscape (nina_layout_ground_landscape.c). There
+ * is no _round twin: the shared bodies take their geometry at runtime. All draw
+ * the shared scene (nina_sky_scene.h) as their first child of the page root and
+ * place their own words over it: 8 in a readout on the ground band (landscape:
+ * in the four corners of a panorama), 9 next to the objects.
  *
  * NOT picture layouts: nina_layout_uses_capture() and the spine's
- * layout_uses_round_overlay() stay false for 8 and 9 on both families, so
+ * layout_uses_round_overlay() stay false for 8 and 9 on every family, so
  * the spine never creates p->alt.cap_img, never fetches a capture, never
  * builds the round overlay, and nina_dashboard_refresh_view() returns early.
  * There is therefore no set_view entry point: the spine's set_view switch

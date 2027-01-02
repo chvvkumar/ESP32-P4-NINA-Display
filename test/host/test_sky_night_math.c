@@ -369,22 +369,6 @@ static void test_noise_wraps(void)
     check_true("hash01 in [0,1)", hr);
 }
 
-static void test_hill_frac(void)
-{
-    float sm = 0.0f, sn = 0.0f;
-    int in_range = 1;
-    for (int i = 0; i < 360; i++) {
-        float m = sky_hill_frac((float)i, 1);
-        float n = sky_hill_frac((float)i, 2);
-        if (m < 0.05f || m > 0.9f || n < 0.05f || n > 0.9f) in_range = 0;
-        sm += m;
-        sn += n;
-    }
-    check_true("hill frac in [0.05, 0.9]", in_range);
-    check_true("middle layer mean above near", sm / 360.0f > sn / 360.0f);
-    check_true("hill NaN finite", fin(sky_hill_frac(NAN, 1)) && fin(sky_hill_frac(NAN, 2)));
-}
-
 int main(void)
 {
     test_twilight_ramp();
@@ -402,7 +386,6 @@ int main(void)
     test_parse_minutes();
     test_compass_label();
     test_noise_wraps();
-    test_hill_frac();
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

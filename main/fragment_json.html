@@ -136,9 +136,9 @@
     #jd-root .legend .l-item:last-child { border-bottom:none; }
     #jd-root .legend .l-desc { color:var(--text-muted,#94a3b8); }
 
-    /* live preview: square 720x720 canvas scaled to fit */
+    /* live preview: canvas in the screen's proportions, scaled to fit */
     #jd-root .jd-device {
-      position:relative; width:100%; max-width:720px; margin:0 auto; aspect-ratio:1/1;
+      position:relative; width:100%; max-width:720px; margin:0 auto; aspect-ratio:var(--dev-aspect,1/1);
       container-type:size; background:var(--jd-bg); border-radius:12px; overflow:hidden;
       display:flex; flex-direction:column; padding:2.2cqmin; gap:1.6cqmin; border:1px solid var(--jd-border);
     }
@@ -240,7 +240,7 @@
   <!-- LAYOUT BUILDER -->
   <div class="card nocollapse">
     <div class="card-title"><span class="card-title-label">Layout</span><span class="jd-count" id="jd_tileCount">0 / 15 tiles</span></div>
-    <div class="field-hint" style="margin-bottom:14px">Build the page as rows of tiles. Up to <strong>6 rows</strong>, <strong>4 tiles</strong> per row, <strong>15 tiles</strong> total.</div>
+    <div class="field-hint" style="margin-bottom:14px">Build the page as rows of tiles. Up to <strong>6 rows</strong>, <strong>4 tiles</strong> per row, <strong>15 tiles</strong> total. On a wide screen a page holds up to 3 rows of 5 tiles. Extra rows are joined together.</div>
     <details class="jd-defaults" open>
       <summary class="mini-label">Default colors</summary>
       <div class="field-hint" style="margin:8px 0 10px">Used by every tile that has no color of its own.</div>
@@ -263,7 +263,7 @@
       <!-- PREVIEW -->
       <div class="card">
         <div class="card-title"><span class="card-title-label">Preview</span></div>
-        <div class="field-hint" style="margin-bottom:12px">720x720 layout. Each row splits the height evenly; tiles in a row grow to fill the width. Values recolor by threshold, value map, or true/false state. Fetch JSON to preview with live values.</div>
+        <div class="field-hint" style="margin-bottom:12px">Each row splits the height evenly; tiles in a row grow to fill the width. Values recolor by threshold, value map, or true/false state. Fetch JSON to preview with live values.</div>
         <div class="jd-device">
           <div class="jd-dev-page" id="jd_devPage"></div>
           <div class="jd-device-empty" id="jd_devEmpty" style="display:none">No tiles yet</div>
@@ -302,7 +302,12 @@
 
     /* threshold color defaults taken from the on-device Default theme */
     const JD_C_NORMAL="#a3a3a3", JD_C_WARN="#d97706", JD_C_CRIT="#be123c", JD_C_OK="#059669";
-    const JD_MAX_ROWS=6, JD_MAX_PER_ROW=4, JD_MAX_TILES=15;
+    /* Limits when reading saved rows: the same on every panel, so opening and
+       saving a page made on another panel shape never deletes tiles. */
+    const JD_LOAD_ROWS=6, JD_LOAD_PER_ROW=5, JD_MAX_TILES=15;
+    /* Limits when adding tiles: jdLoadLimits() raises them on a wide panel,
+       and also gives the preview that panel's proportions. */
+    let jdMaxRows=6, jdMaxPerRow=4;
     /* stock fallback per color slot, and the slot labels shown in the UI */
     const JD_STOCK={cLow:JD_C_NORMAL,cNorm:JD_C_NORMAL,cHigh:JD_C_WARN,tColor:JD_C_OK,fColor:JD_C_CRIT};
     const JD_DEF_KEYS=[["cLow","Below low"],["cNorm","In range"],["cHigh","Above high"],["tColor","True"],["fColor","False"]];
@@ -330,6 +335,17 @@
     /* effective color: tile override -> page default -> stock constant */
     function jdColorOf(t,key){ return t[key]||jdDefColor(key); }
     function jdClearColors(t){ JD_DEF_KEYS.forEach(([k])=>{ delete t[k]; }); }
+
+    /* Runs beside the tab load: whichever answer comes last draws the editor. */
+    function jdLoadLimits(){
+      fetchJsonMemo('/api/version').then(v=>{
+        if(!v || v.shape!=='landscape') return;
+        $('jd-root').style.setProperty('--dev-aspect','1024/600');
+        if(jdMaxPerRow===5) return;
+        jdMaxRows=3; jdMaxPerRow=5;
+        jdRenderBuilder();
+      }).catch(()=>{});
+    }
 
     function jdTileCount(){ return jdRows.reduce((n,r)=>n+r.length,0); }
     function jdNum(v){ var n=parseFloat(v); return isFinite(n)?n:0; }
@@ -505,7 +521,7 @@
         const head=document.createElement("summary"); head.className="rb-row-head";
         head.innerHTML=
           '<span class="rb-name">Row '+(ri+1)+'</span>'+
-          '<span class="rb-fill">'+row.length+' / '+JD_MAX_PER_ROW+' tiles</span>';
+          '<span class="rb-fill">'+row.length+' / '+jdMaxPerRow+' tiles</span>';
         const del=document.createElement("button");
         del.className="btn btn-danger sm"; del.textContent="Remove Row";
         del.onclick=(e)=>{ e.stopPropagation(); jdRows.splice(ri,1); jdSyncAll(); };
@@ -516,13 +532,13 @@
         rEl.appendChild(tilesEl);
         const addTile=document.createElement("button");
         addTile.className="btn btn-outline sm"; addTile.style.marginTop="10px"; addTile.textContent="+ Add Tile";
-        const canAdd=row.length<JD_MAX_PER_ROW && total<JD_MAX_TILES;
+        const canAdd=row.length<jdMaxPerRow && total<JD_MAX_TILES;
         addTile.disabled=!canAdd;
         addTile.onclick=()=>{ row.push(jdNumberTile("","New Tile","",1,0,100)); jdSyncAll(); };
         rEl.appendChild(addTile);
         host.appendChild(rEl);
       });
-      var addRowBtn=$('jd_addRowBtn'); if(addRowBtn) addRowBtn.disabled=jdRows.length>=JD_MAX_ROWS || total>=JD_MAX_TILES;
+      var addRowBtn=$('jd_addRowBtn'); if(addRowBtn) addRowBtn.disabled=jdRows.length>=jdMaxRows || total>=JD_MAX_TILES;
       var cnt=$('jd_tileCount');
       if(cnt){ cnt.textContent=total+' / '+JD_MAX_TILES+' tiles'; cnt.classList.toggle("full",total>=JD_MAX_TILES); }
     }
@@ -741,8 +757,8 @@
     function jdAddTileFromPath(path,rawVal){
       if(jdTileCount()>=JD_MAX_TILES){ jdFlashCount(); return; }
       let target=null;
-      for(let i=jdRows.length-1;i>=0;i--){ if(jdRows[i].length<JD_MAX_PER_ROW){ target=jdRows[i]; break; } }
-      if(!target){ if(jdRows.length>=JD_MAX_ROWS) return; target=[]; jdRows.push(target); }
+      for(let i=jdRows.length-1;i>=0;i--){ if(jdRows[i].length<jdMaxPerRow){ target=jdRows[i]; break; } }
+      if(!target){ if(jdRows.length>=jdMaxRows) return; target=[]; jdRows.push(target); }
       const label=jdLastSeg(path);
       const tokens=jdTokenizePath(path);
       const isStateLeaf=tokens.length && tokens[tokens.length-1].kind==="key" && tokens[tokens.length-1].value==="state";
@@ -762,7 +778,7 @@
     }
 
     function jdAddRow(){
-      if(jdRows.length>=JD_MAX_ROWS || jdTileCount()>=JD_MAX_TILES) return;
+      if(jdRows.length>=jdMaxRows || jdTileCount()>=JD_MAX_TILES) return;
       jdRows.push([ jdNumberTile("","New Tile","",1,0,100) ]);
       jdSyncAll();
     }
@@ -810,10 +826,10 @@
       const defs=hasDefs?cfg.defaults:{};
       JD_DEF_KEYS.forEach(([k])=>{ if(typeof defs[k]==="string" && defs[k]) jdDefaults[k]=defs[k]; });
       const rows=(cfg && Array.isArray(cfg.rows))?cfg.rows:[];
-      rows.slice(0,JD_MAX_ROWS).forEach(row=>{
+      rows.slice(0,JD_LOAD_ROWS).forEach(row=>{
         if(!Array.isArray(row)) return;
         const outRow=[];
-        row.slice(0,JD_MAX_PER_ROW).forEach(t=>{
+        row.slice(0,JD_LOAD_PER_ROW).forEach(t=>{
           if(!t||typeof t!=="object") return;
           if(t.type==="text") outRow.push(jdTextTile(t.path||"",t.label||"",(t.maps||[]).slice(0,4).map(m=>({val:m.val||"",color:m.color||JD_C_NORMAL}))));
           else if(t.type==="bool") outRow.push(jdAdoptColors(jdBoolTile(t.path||"",t.label||"",t.tText||"TRUE",t.fText||"FALSE"),t,["tColor","fColor"]));
@@ -847,13 +863,18 @@
       if(preview) body.preview=true;
       return body;
     }
+    /* Pass a good reply on; turn a refused one into the reason the device gave. */
+    function jdCheckReply(r){
+      if(r.ok) return r;
+      return r.json().catch(()=>({})).then(b=>{ throw new Error(b.error||('HTTP '+r.status)); });
+    }
     /* An immediate preview supersedes any pending debounced one. previewSent is
        only set once the device has actually accepted the preview, so a failed
        POST does not arm the unload restore. */
     function jdPreviewNow(okMsg){
       clearTimeout(jdPrevTimer); jdPrevTimer=null;
       return postJson('/api/json-config',jdPayload(true))
-        .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.text(); })
+        .then(jdCheckReply).then(r=>r.text())
         .then(()=>{ jdPreviewSent=true; if(okMsg) showToast(okMsg,'success'); })
         .catch(e=>{ showToast('Preview failed: '+e.message,'error'); });
     }
@@ -906,15 +927,15 @@
       const body=jdPayload(false);
       const json=JSON.stringify(body);
       if(json===jdStored) return null;
-      return postJson('/api/json-config',body).then(r=>{
-        if(!r.ok) throw new Error('JSON Display: HTTP '+r.status);
+      return postJson('/api/json-config',body).then(jdCheckReply).then(()=>{
         jdStored=json; jdPreviewSent=false;
-      });
+      }).catch(e=>{ throw new Error('JSON Display: '+e.message); });
     }
 
     function populateTab_json(data){
       /* Ignore the main-config blob; load JSON Display from its own endpoint. */
       if(!$('jd_rowsHost')) return;  /* fragment not injected yet */
+      jdLoadLimits();
       fetch('/api/json-config').then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
         .then(d=>{
           if($('jd_enabled')) $('jd_enabled').checked=!!d.json_enabled;

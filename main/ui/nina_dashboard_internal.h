@@ -14,6 +14,10 @@
 #include "themes.h"
 #include "ui_helpers.h"
 #include "nina_subbar.h"
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "nina_land_math.h"
+#include "nina_layout_common_landscape.h"
+#endif
 
 /* ── Page index constants ──
  *
@@ -85,11 +89,21 @@
 #define ARC_TRANSITION_MS   300
 #define ARC_GAP_GRACE_S     60
 
-/* Round dashboard miniature trend graphs: value plotted as its ratio against
+/* Miniature trend graphs: value plotted as its ratio against
  * the configured tolerance (ok_max), x100, clamped at DR_GRAPH_RANGE. Shared
- * by the builder (nina_layout_dashboard_round.c) and the update path
+ * by the builder (nina_layout_dashboard_round.c, or the trend graph in
+ * nina_layout_common_landscape.c) and the update path
  * (nina_dashboard_update.c). */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define DR_GRAPH_RANGE      NINA_LAND_TREND_TOP
+
+/* Landscape Dashboard: the row inside the exposure ring that holds the filter
+ * name and the loop count. */
+#define NINA_LAND_FILTER_ROW_W    236
+#define NINA_LAND_FILTER_ROW_GAP  6
+#else
 #define DR_GRAPH_RANGE      200
+#endif
 
 void arc_interp_timer_cb(lv_timer_t *timer);
 
@@ -244,6 +258,15 @@ typedef struct dashboard_page_s {
             lv_obj_t *lbl_filter;
             lv_obj_t *lbl_count;
         } ov;
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* Trend graphs of a landscape layout. The spine keeps their limit lines
+         * current once per poll. The layout also stores chart and series in
+         * rms_chart, rms_ser, hfr_chart and hfr_ser below, which is where the
+         * spine adds the points. */
+        nina_land_spark_t spark_rms;
+        nina_land_spark_t spark_hfr;
+#endif
         /* end layout-specific block */
     } alt;
 
@@ -280,7 +303,8 @@ typedef struct dashboard_page_s {
     lv_obj_t *lbl_flip_title;
     lv_obj_t *lbl_flip_value;
 
-    /* Round shape handles (radial board 1). NULL on the square family and on
+    /* Round shape handles (radial board 1); landscape layouts use the four
+     * trend graph handles too. NULL on the square family and on
      * any layout that draws a number instead of a shape; every consumer in
      * nina_dashboard_update.c null-checks them. ring_exposure aliases
      * arc_exposure when the exposure arc IS the rim ring, which is how the

@@ -150,6 +150,10 @@ typedef struct {
     lv_obj_t *finish_cell;      /* hidden wholesale when !dlp_available     */
     lv_obj_t *lbl_finish;       /* "20:46" (DLP estimatedEndTime)           */
 
+    /* file name (landscape layouts) ------------------------------------ */
+    lv_obj_t *file_cell;        /* hidden wholesale when no job is loaded   */
+    lv_obj_t *lbl_file;
+
     /* identity / state ------------------------------------------------- */
     lv_obj_t *lbl_state;        /* "PRINTING"                               */
     lv_obj_t *state_dot;        /* accent dot beside the state line         */
@@ -165,6 +169,8 @@ typedef struct {
     lv_obj_t *error_strip;      /* fault chip/strip; hidden when no fault   */
     lv_obj_t *error_dot;
     lv_obj_t *lbl_error;        /* fault text; hidden when no fault         */
+    bool      strip_shows_stale; /* a layout with no connection chip: the
+                                  * fault strip also says "RECONNECTING"   */
 
     /* image ------------------------------------------------------------ */
     lv_obj_t *img_hero;         /* lv_image bound to the UI-owned RGB565 copy */
@@ -218,6 +224,11 @@ extern const octoprint_layout_ops_t octoprint_layout_bento;
 extern const octoprint_layout_ops_t octoprint_layout_glass;
 extern const octoprint_layout_ops_t octoprint_layout_overlay;
 extern const octoprint_layout_ops_t octoprint_layout_letterbox;
+
+/* Landscape builders, ui/octoprint_layout_*_landscape.c (nina_landscape_srcs). */
+extern const octoprint_layout_ops_t octoprint_layout_grid_landscape;
+extern const octoprint_layout_ops_t octoprint_layout_overlay_landscape;
+extern const octoprint_layout_ops_t octoprint_layout_letterbox_landscape;
 
 /* Round-family builders. Defined in ui/octoprint_layout_bento_round.c and
  * ui/octoprint_layout_glass_round.c, which are compiled into nina_round_srcs

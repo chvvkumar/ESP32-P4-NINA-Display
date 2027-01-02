@@ -115,6 +115,18 @@ static inline int radar_play_next(int cur, int count)
     return cur - 1;
 }
 
+/** Extra memory one decode needs, measured at 720x720, for a @p w x @p h frame. */
+static inline size_t anim_transient_scaled(size_t base_720, int w, int h)
+{
+    return (size_t)((uint64_t)base_720 * (uint64_t)w * (uint64_t)h / (720u * 720u));
+}
+
+/** Place of ring index @p idx in the loop, 0-based, oldest frame first. */
+static inline int anim_loop_pos(int idx, int count)
+{
+    return count - 1 - idx;
+}
+
 /** Dwell in ms for the frame at ring index @p idx. */
 static inline uint32_t radar_play_period_ms(int idx)
 {

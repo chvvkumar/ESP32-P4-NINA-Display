@@ -64,6 +64,13 @@ const session_stats_t *nina_session_stats_get(int instance);
  */
 bool nina_session_stats_get_copy(int instance, session_stats_t *out);
 
+/**
+ * Copy the newest RMS (or HFR) samples into @p out, oldest first and newest
+ * last. Zero values are skipped. @p max is capped at 64. Returns the number of
+ * values written, 0 on bad instance or arguments. Thread-safe.
+ */
+int nina_session_stats_copy_series(int instance, bool want_hfr, float *out, int max);
+
 /** Add exposure time.  Thread-safe. */
 void nina_session_stats_add_exposure(int instance, float exposure_time_s);
 

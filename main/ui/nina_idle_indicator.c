@@ -3,6 +3,7 @@
  * @brief Minimal pill-shaped connection status indicator for idle pages.
  */
 
+#include "sdkconfig.h"
 #include "nina_idle_indicator.h"
 #include "app_config.h"
 #include "display_defs.h"
@@ -15,9 +16,14 @@
 #define MAX_INDICATORS  4
 
 /* Container dimensions (used on non-clock pages) */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define PILL_SIZE       22      /* circle container */
+#define DOT_SIZE        9
+#else
 #define PILL_SIZE       18      /* circle container */
-#define PILL_RADIUS     LV_RADIUS_CIRCLE
 #define DOT_SIZE        6
+#endif
+#define PILL_RADIUS     LV_RADIUS_CIRCLE
 
 /* Clock-only: bare dot, no container */
 #define CLOCK_DOT_SIZE  10

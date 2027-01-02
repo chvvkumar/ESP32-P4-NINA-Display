@@ -66,6 +66,7 @@ int main(void)
 
     printf("\n== names ==\n");
     check_bool("ST7703 name", strcmp(board_detect_controller_name(BOARD_CTRL_ST7703), "ST7703") == 0, true);
+    check_bool("EK79007 name", strcmp(board_detect_controller_name(BOARD_CTRL_EK79007), "EK79007") == 0, true);
     check_bool("JD9365 name", strcmp(board_detect_controller_name(BOARD_CTRL_JD9365), "JD9365") == 0, true);
     check_bool("unknown name", strcmp(board_detect_controller_name(BOARD_CTRL_UNKNOWN), "unknown") == 0, true);
 

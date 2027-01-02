@@ -125,6 +125,29 @@ bool nina_session_stats_get_copy(int instance, session_stats_t *out) {
     return true;
 }
 
+int nina_session_stats_copy_series(int instance, bool want_hfr, float *out, int max) {
+    if (instance < 0 || instance >= MAX_NINA_INSTANCES || !out || max <= 0) return 0;
+    if (max > 64) max = 64;     /* keeps the critical section short */
+
+    int n = 0;
+    portENTER_CRITICAL(&s_lock);
+    const session_stats_t *st = &s_stats[instance];
+    int idx = st->write_index;
+    for (int k = 0; k < st->count && n < max; k++) {    /* newest first */
+        idx = (idx + st->capacity - 1) % st->capacity;
+        float v = want_hfr ? st->points[idx].hfr : st->points[idx].rms_total;
+        if (v > 0.0f) out[n++] = v;
+    }
+    portEXIT_CRITICAL(&s_lock);
+
+    for (int i = 0; i < n / 2; i++) {
+        float t = out[i];
+        out[i] = out[n - 1 - i];
+        out[n - 1 - i] = t;
+    }
+    return n;
+}
+
 void nina_session_stats_add_exposure(int instance, float exposure_time_s) {
     if (instance < 0 || instance >= MAX_NINA_INSTANCES) return;
 

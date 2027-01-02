@@ -48,7 +48,7 @@ static const page_ref_entry_t s_pages[] = {
     /* id 7  */ { PAGE_REF_CLOCK,            "clock",                  "Clock",            PAGE_REF_KIND_PAGE,         PAGE_REF_CLOCK,        true,  "Dashboards", PAGE_IDX_CLOCK                         },
     /* id 8  */ { PAGE_REF_IMG_GOES,   "image.goes",   "GOES Satellite", PAGE_REF_KIND_IMAGE_SOURCE, PAGE_REF_IMG_GOES,   true, "Image", PAGE_IDX_IMG_GOES   },
     /* id 9  */ { PAGE_REF_IMG_MOON,   "image.moon",   "Moon",           PAGE_REF_KIND_IMAGE_SOURCE, PAGE_REF_IMG_MOON,   true, "Image", PAGE_IDX_IMG_MOON   },
-    /* id 10 */ { PAGE_REF_IMG_SOLAR,  "image.solar",  "Solar",          PAGE_REF_KIND_IMAGE_SOURCE, PAGE_REF_IMG_SOLAR,  true, "Image", PAGE_IDX_IMG_SOLAR  },
+    /* id 10 */ { PAGE_REF_IMG_SOLAR,  "image.solar",  "Sun",            PAGE_REF_KIND_IMAGE_SOURCE, PAGE_REF_IMG_SOLAR,  true, "Image", PAGE_IDX_IMG_SOLAR  },
     /* id 11 */ { PAGE_REF_IMG_CUSTOM, "image.custom", "Custom Image",   PAGE_REF_KIND_IMAGE_SOURCE, PAGE_REF_IMG_CUSTOM, true, "Image", PAGE_IDX_IMG_CUSTOM },
     /* id 12: RETIRED (image.default). Reserved, never reused; no table row. */
     /* id 13 */ { PAGE_REF_SETTINGS,         "settings",               "Settings",         PAGE_REF_KIND_PAGE,         PAGE_REF_SETTINGS,     false, "System",  SETTINGS_PAGE_IDX(MAX_NINA_INSTANCES)  },

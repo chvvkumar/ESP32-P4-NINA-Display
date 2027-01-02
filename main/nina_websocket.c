@@ -220,18 +220,38 @@ static void agg_timer_cb(void *arg) {
             nina_client_unlock(data);
         }
 
-        for (int i = 0; i < EQ_COUNT; i++) {
-            if (!(disc_final & (1 << i))) continue;
+        /* One toast per rig for the burst, as for connects. The event log
+         * already has one line per device from record_disconnect_event(). */
+        bool notify = toast_allowed(index, 1);
 
-            toast_severity_t sev = TOAST_WARNING;
-            if (i == EQ_SAFETY) sev = TOAST_ERROR;
-            else if (seq_running) sev = TOAST_ERROR;
+        /* Safety keeps its own toast so it is never buried in a list. */
+        if (notify && (disc_final & (1 << EQ_SAFETY))) {
+            ws_toast(index, TOAST_ERROR, "Safety disconnected");
+        }
 
-            if (toast_allowed(index, 1)) {
-                ws_toast_fmt(index, sev, "%s disconnected", equipment_names[i]);
+        uint16_t disc_rest = disc_final & (uint16_t)~(1 << EQ_SAFETY);
+        if (notify && disc_rest) {
+            int disc_count = 0;
+            for (int i = 0; i < EQ_COUNT; i++) {
+                if (disc_rest & (1 << i)) disc_count++;
             }
-            nina_event_log_add_fmt(sev == TOAST_ERROR ? EVENT_SEV_ERROR : EVENT_SEV_WARNING,
-                                   index, "%s disconnected", equipment_names[i]);
+
+            char msg[96];
+            if (disc_count > 4) {
+                /* Many devices: show the count to keep the message short */
+                snprintf(msg, sizeof(msg), "%d devices disconnected", disc_count);
+            } else {
+                int mpos = 0;
+                for (int i = 0; i < EQ_COUNT && mpos < (int)sizeof(msg) - 2; i++) {
+                    if (!(disc_rest & (1 << i))) continue;
+                    mpos += snprintf(msg + mpos, sizeof(msg) - mpos, "%s%s",
+                                     mpos ? ", " : "", equipment_names[i]);
+                }
+                if (mpos < (int)sizeof(msg)) {
+                    snprintf(msg + mpos, sizeof(msg) - mpos, " disconnected");
+                }
+            }
+            ws_toast(index, seq_running ? TOAST_ERROR : TOAST_WARNING, msg);
         }
         audio_alert_speak_equipment_group(1, index, disc_final);
     }
@@ -681,8 +701,11 @@ static void handle_websocket_message(int index, const char *payload, int len) {
             audio_alert_speak_event_id(VOICE_EV_CONDITIONS_SAFE, index);
             nina_event_log_add(EVENT_SEV_SUCCESS, index, "Observatory is safe");
         } else {
-            if (toast_allowed(index, 7))
-                ws_toast(index, TOAST_ERROR, "UNSAFE");
+            if (toast_allowed(index, 7)) {
+                char host[48];
+                get_instance_hostname(index, host, sizeof(host));
+                nina_toast_show_safety("%s%sUNSAFE", host, host[0] ? ": " : "");
+            }
             nina_event_log_add(EVENT_SEV_ERROR, index, "Observatory UNSAFE!");
         }
         /* Only the SAFE edge speaks from here.  The UNSAFE edge is announced by

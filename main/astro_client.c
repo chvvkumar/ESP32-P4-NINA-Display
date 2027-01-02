@@ -65,6 +65,39 @@ static uint32_t s_spent_month_id;
 static uint32_t s_demo_day;
 static bool     s_was_demo;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Moon and Sun samples for the 20 hour axis. The page asks for a start and a
+ * place; the poll task computes them, because the Moon position is slow. */
+static tonight_axis_t *s_axis;          /* PSRAM, guarded by s_mutex; lanes unused */
+static tonight_axis_t *s_axis_scratch;  /* PSRAM, poll task only */
+/* The latest wish, guarded by s_mutex. s_axis answers it once it is not open. */
+static uint32_t s_axis_start;           /* 0 = nothing asked for yet */
+static float    s_axis_lat, s_axis_lon;
+static bool     s_axis_open;
+
+/* Compute the samples the page asked for. Poll task, s_mutex not held. */
+static void serve_axis_wish(void)
+{
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const bool open = s_axis_open;
+    const uint32_t start = s_axis_start;
+    const float lat = s_axis_lat, lon = s_axis_lon;
+    xSemaphoreGive(s_mutex);
+    if (!open) {
+        return;
+    }
+    tonight_axis_sky(start, lat, lon, s_axis_scratch);
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    /* A newer wish stays open: its notify is pending and brings the next poll. */
+    if (s_axis_start == start && s_axis_lat == lat && s_axis_lon == lon) {
+        memcpy(s_axis, s_axis_scratch, sizeof(*s_axis));
+        s_axis_open = false;
+        s_status.generation++;
+    }
+    xSemaphoreGive(s_mutex);
+}
+#endif
+
 /* What the balance does to automatic downloads, from the last balance we know. */
 static astro_guard_t guard_now(uint32_t now_utc)
 {
@@ -489,6 +522,9 @@ static bool poll_body(void)
 static bool astro_poll_once(void *arg)
 {
     (void)arg;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    serve_axis_wish();                  /* first: a download can take 20 s */
+#endif
     const bool ok = poll_body();
     update_schedule();
     return ok;
@@ -542,6 +578,18 @@ void astro_client_ensure_running(void)
         ESP_LOGE(TAG, "Out of memory");
         return;
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (!s_axis) {
+        s_axis = heap_caps_calloc(1, sizeof(*s_axis), MALLOC_CAP_SPIRAM);
+    }
+    if (!s_axis_scratch) {
+        s_axis_scratch = heap_caps_calloc(1, sizeof(*s_axis_scratch), MALLOC_CAP_SPIRAM);
+    }
+    if (!s_axis || !s_axis_scratch) {
+        ESP_LOGE(TAG, "Out of memory");
+        return;
+    }
+#endif
     StackType_t *stack = heap_caps_calloc(1, ASTRO_TASK_STACK, MALLOC_CAP_SPIRAM);
     StaticTask_t *tcb = heap_caps_calloc(1, sizeof(StaticTask_t), MALLOC_CAP_INTERNAL);
     if (stack && tcb) {
@@ -572,6 +620,35 @@ bool astro_client_get(astro_status_t *st, astro_forecast_t *fc)
     xSemaphoreGive(s_mutex);
     return true;
 }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+bool astro_client_axis_sky(uint32_t start_utc, float lat, float lon, tonight_axis_t *out)
+{
+    if (!s_task || start_utc == 0) {
+        return false;
+    }
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(20)) != pdTRUE) {
+        return false;
+    }
+    const bool asked = s_axis_start == start_utc && s_axis_lat == lat && s_axis_lon == lon;
+    const bool ready = asked && !s_axis_open;
+    if (ready) {
+        out->start_utc = s_axis->start_utc;
+        memcpy(out->moon_alt, s_axis->moon_alt, sizeof(out->moon_alt));
+        memcpy(out->sun_alt, s_axis->sun_alt, sizeof(out->sun_alt));
+    } else if (!asked) {
+        s_axis_start = start_utc;
+        s_axis_lat   = lat;
+        s_axis_lon   = lon;
+        s_axis_open  = true;
+    }
+    xSemaphoreGive(s_mutex);
+    if (!asked) {
+        xTaskNotifyGive(s_task);        /* once per new wish */
+    }
+    return ready;
+}
+#endif
 
 void astro_client_note_config_change(void)
 {

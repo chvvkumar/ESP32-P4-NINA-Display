@@ -14,6 +14,7 @@
  * convention.
  */
 
+#include "sdkconfig.h"
 #include "lvgl.h"
 #include "themes.h"
 #include <stdbool.h>
@@ -53,6 +54,9 @@
  * fade it in.  Position: optically centered at ~42% of parent height
  * (TOP_MID aligned, y-offset = screen_size() * 42 / 100 minus half the
  * container's rendered height so the visual midpoint lands at 42%).
+ * On landscape the midpoint sits at panel y 280 instead, re-applied on every
+ * show, title change and progress change. A consumer that stretches the
+ * container over its parent keeps that size: only the content is shifted.
  *
  * The container does NOT have LV_OBJ_FLAG_CLICKABLE -- it must not
  * consume tap events intended for bento-grid overlays beneath it.
@@ -120,7 +124,8 @@ void nina_empty_state_apply_theme(lv_obj_t *cont,
  * ~1.2 s infinite animation.  When busy is false the animation stops and
  * the icon returns to full opacity.  Busy also hides the remedy subtitle
  * (it describes a failure, not a wait); clearing busy shows it again.  No-op
- * on the remedy when the container was created without one.  Idempotent:
+ * on the remedy when the container was created without one.  On landscape the
+ * remedy stays hidden while the title is "Waiting for WiFi".  Idempotent:
  * calling it repeatedly with the same value does not restart the pulse or
  * re-touch the labels (safe to call every poll cycle).  The pulse only runs
  * while the container is visible; hide() stops it and show() re-arms it when
@@ -138,12 +143,27 @@ void nina_empty_state_set_busy(lv_obj_t *cont, bool busy);
  * @brief Update the title label text without recreating the widget.
  *
  * Used by the disconnected-NINA consumer to refresh the hostname after
- * a URL change.  No-op when cont or title is NULL.
+ * a URL change.  No-op when cont or title is NULL.  On landscape the remedy
+ * is hidden while the title is "Waiting for WiFi" and returns with any other
+ * title, unless the container is busy.
  *
  * @param cont   Container returned by nina_empty_state_create.
  * @param title  New title text.
  */
 void nina_empty_state_set_title(lv_obj_t *cont, const char *title);
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/**
+ * @brief Switch one container to the icon-beside-text composition (Summary).
+ *
+ * Call once after create and after any size, flag or align call of your own:
+ * it sets the container's size and position. Repeat calls do nothing. No-op
+ * when cont is NULL or was created without an icon.
+ *
+ * @param cont  Container returned by nina_empty_state_create.
+ */
+void nina_empty_state_set_side_icon(lv_obj_t *cont);
+#endif
 
 /**
  * @brief Show a done-of-total segmented progress bar under the title.

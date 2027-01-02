@@ -24,6 +24,8 @@
 #include "ui_round.h"
 #include "ui_styles.h"
 #include "ui_helpers.h"
+#include "ui_text_subset.h"
+#include "tile_layout.h"
 #include "display_defs.h"
 #include "cJSON.h"
 
@@ -39,13 +41,32 @@ static const char *TAG = "tile_grid";
 /* Extended value-font ladder fonts (generated, compressed bpp4). The built-in
  * montserrat 14/16/22/28/36/48 are enabled via sdkconfig. */
 LV_FONT_DECLARE(lv_font_montserrat_64);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+LV_FONT_DECLARE(lv_font_montserrat_56);
+LV_FONT_DECLARE(lv_font_montserrat_96);
+#endif
 
 /* ── Layout caps (match the mockup / tiles_config schema) ─────────────── */
 /* Tile-area opacity while the shown values are no longer fresh. */
 #define STALE_OPA               LV_OPA_60
 
 #define TILE_GRID_MAX_ROWS      6
-#define TILE_GRID_MAX_PER_ROW   4
+/* Rows on screen; more are joined together by tile_reflow(). */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define TILE_GRID_DRAWN_ROWS    TILE_LANDSCAPE_ROWS
+#else
+#define TILE_GRID_DRAWN_ROWS    TILE_GRID_MAX_ROWS
+#endif
+/* Every full row that overflows into an extra one holds TILE_ROW_CAP tiles. */
+#define TILE_GRID_PARSED_ROWS   (TILE_GRID_MAX_ROWS + JSON_MAX_TILES / TILE_ROW_CAP)
+
+#define TILE_PAD                12
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define TILE_BIG_GAP            16   /* label/value/unit gap on a one-row page */
+#define TILE_LABEL_MAX_LINES    3
+#define TILE_NARROW_VALUE_MAX   56   /* largest value in a tile with a small label */
+#define STALE_ROWS_PAD          32   /* strip kept free for "Reconnecting..." */
+#endif
 
 /* Threshold color defaults taken from the on-device Default theme.
  * Used only as parse fallbacks; live colors come from the per-tile config. */
@@ -112,10 +133,17 @@ typedef struct {
     const lv_font_t *cached_label_font;
     /* Last value string measured for the fit; skip re-measuring when unchanged. */
     char      cached_fit_str[48];
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    int       label_px;   /* label size, set once per page build */
+#endif
 } tile_grid_w_t;
 
 /* Ascending font ladders with nominal point sizes for the proportional caps. */
-typedef struct { const lv_font_t *font; int size; } tile_font_rung_t;
+typedef struct {
+    const lv_font_t *font;
+    int              size;
+    const char      *subset;   /* characters the face holds; NULL = full face */
+} tile_font_rung_t;
 
 /* ── Opaque handle (all former file-static state lives here) ──────────── */
 
@@ -130,7 +158,7 @@ struct nina_tile_grid {
     tile_grid_w_t        tile_w[JSON_MAX_TILES];
     int                  tile_count;                     /* flattened tile count */
     int                  row_count;                      /* number of rows */
-    int                  row_tile_counts[TILE_GRID_MAX_ROWS]; /* tiles per row */
+    int                  row_tile_counts[TILE_GRID_PARSED_ROWS]; /* tiles per row */
 };
 
 /* ── Forward declarations of static helpers ───────────────────────────── */
@@ -262,23 +290,38 @@ static const lv_font_t *label_font_for_rows(int rows) {
 
 /* Ascending value ladder — the fit picks the largest rung that fits the tile. */
 static const tile_font_rung_t VALUE_LADDER[] = {
-    { &lv_font_montserrat_16, 16 },
-    { &lv_font_montserrat_22, 22 },
-    { &lv_font_montserrat_28, 28 },
-    { &lv_font_montserrat_36, 36 },
-    { &lv_font_montserrat_48, 48 },
-    { &lv_font_montserrat_64, 64 },
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    { &lv_font_montserrat_16, 16, NULL },
+    { &lv_font_montserrat_22, 22, NULL },
+    { &lv_font_montserrat_24, 24, NULL },
+    { &lv_font_montserrat_28, 28, NULL },
+    { &lv_font_montserrat_32, 32, NULL },
+    { &lv_font_montserrat_44, 44, NULL },
+    { &lv_font_montserrat_48, 48, NULL },
+    { &lv_font_montserrat_56, 56, NULL },
+    { &lv_font_montserrat_64, 64, NULL },
+    { &lv_font_montserrat_96, 96, UI_NUM96_SUBSET },
+#else
+    { &lv_font_montserrat_16, 16, NULL },
+    { &lv_font_montserrat_22, 22, NULL },
+    { &lv_font_montserrat_28, 28, NULL },
+    { &lv_font_montserrat_36, 36, NULL },
+    { &lv_font_montserrat_48, 48, NULL },
+    { &lv_font_montserrat_64, 64, NULL },
+#endif
 };
 #define VALUE_LADDER_N ((int)(sizeof(VALUE_LADDER) / sizeof(VALUE_LADDER[0])))
 
-/* Ascending label ladder — kept smaller so labels never dominate the value. */
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
+/* Ascending label ladder, kept smaller so labels never dominate the value. */
 static const tile_font_rung_t LABEL_LADDER[] = {
-    { &lv_font_montserrat_14, 14 },
-    { &lv_font_montserrat_16, 16 },
-    { &lv_font_montserrat_22, 22 },
-    { &lv_font_montserrat_28, 28 },
+    { &lv_font_montserrat_14, 14, NULL },
+    { &lv_font_montserrat_16, 16, NULL },
+    { &lv_font_montserrat_22, 22, NULL },
+    { &lv_font_montserrat_28, 28, NULL },
 };
 #define LABEL_LADDER_N ((int)(sizeof(LABEL_LADDER) / sizeof(LABEL_LADDER[0])))
+#endif
 
 /* Width headroom: leave ~8% slack so glyphs never touch the tile edge. */
 #define FIT_WIDTH_PCT 92
@@ -322,11 +365,40 @@ static const lv_font_t *unit_font_for_value_size(int value_size) {
     if (value_size >= 64) {
         return &unit_font_28_super;
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    return &unit_font_22_super;
+#else
     if (value_size >= 48) {
         return &unit_font_22_super;
     }
     return &unit_font_16_super;
+#endif
 }
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Labels keep one size per page build and wrap; they never follow the value. */
+static const lv_font_t *label_font_for_px(int px) {
+    if (px >= 28) {
+        return &lv_font_montserrat_28;
+    }
+    if (px >= 22) {
+        return &lv_font_montserrat_22;
+    }
+    return (px >= 18) ? &lv_font_montserrat_18 : &lv_font_montserrat_16;
+}
+
+static int label_letter_space(int px) {
+    return (px >= 22) ? 2 : 1;
+}
+
+/* Lines a label takes when wrapped to the given width. */
+static int label_line_count(const char *text, int px, int width) {
+    const lv_font_t *font = label_font_for_px(px);
+    lv_point_t sz;
+    lv_text_get_size(&sz, text, font, label_letter_space(px), 0, width, LV_TEXT_FLAG_NONE);
+    return (int)sz.y / (int)lv_font_get_line_height(font);
+}
+#endif
 
 /* Measure width of a string in a given font (letter_space matches the label
  * style so the fit is accurate). Returns pixel width. */
@@ -353,8 +425,10 @@ static void fit_tile_fonts(tile_grid_w_t *tw, const tile_grid_tile_cfg_t *tc,
     if (cw <= 0 || ch <= 0) {
         set_font_if_changed(tw->lbl_value, &tw->cached_value_font,
                             value_font_for_rows(tw->rows));
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
         set_font_if_changed(tw->lbl_label, &tw->cached_label_font,
                             label_font_for_rows(tw->rows));
+#endif
         set_font_if_changed(tw->lbl_unit, &tw->cached_unit_font,
                             unit_font_for_value_size(0));
         tw->cached_fit_str[0] = '\0';
@@ -367,8 +441,19 @@ static void fit_tile_fonts(tile_grid_w_t *tw, const tile_grid_tile_cfg_t *tc,
     }
 
     int avail_w = (cw * FIT_WIDTH_PCT) / 100;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    (void)unit_str;
+    const bool has_unit = true;   /* an empty unit label still takes its line */
+    int stack_gap = (tw->rows == 1) ? 2 * TILE_BIG_GAP : FIT_STACK_GAP;
+    int lines = label_line_count(tc->label, tw->label_px, cw);
+    if (lines > TILE_LABEL_MAX_LINES) {
+        lines = TILE_LABEL_MAX_LINES;
+    }
+    int label_lh = lines * (int)lv_font_get_line_height(label_font_for_px(tw->label_px));
+#else
     bool has_unit = (unit_str && unit_str[0] != '\0');
     bool has_label = (tc->label[0] != '\0');
+    int stack_gap = FIT_STACK_GAP;
 
     /* Base label line-height for the height budget: widest label rung that fits
      * the width. Capped again below once the value size is known. */
@@ -380,11 +465,23 @@ static void fit_tile_fonts(tile_grid_w_t *tw, const tile_grid_tile_cfg_t *tc,
         }
     }
     int label_lh = has_label ? (int)lv_font_get_line_height(lbl_base->font) : 0;
+#endif
 
     /* Largest value rung whose width fits AND whose stacked height fits. */
     const tile_font_rung_t *val = &VALUE_LADDER[0];   /* montserrat_16 floor */
     for (int i = VALUE_LADDER_N - 1; i >= 0; i--) {
         const lv_font_t *vf = VALUE_LADDER[i].font;
+        /* Only a rung with a character subset is tested: an empty value must
+         * still take the largest rung that fits, as it did before. */
+        if (VALUE_LADDER[i].subset &&
+            !ui_text_in_subset(value_str, VALUE_LADDER[i].subset)) {
+            continue;
+        }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        if (tw->label_px < 22 && VALUE_LADDER[i].size > TILE_NARROW_VALUE_MAX) {
+            continue;
+        }
+#endif
         int w = fit_text_width(value_str, vf, 0);
         if (w > avail_w) {
             continue;
@@ -394,7 +491,7 @@ static void fit_tile_fonts(tile_grid_w_t *tw, const tile_grid_tile_cfg_t *tc,
                         ? (int)lv_font_get_line_height(
                               unit_font_for_value_size(VALUE_LADDER[i].size))
                         : 0;
-        int total_h = value_lh + label_lh + unit_lh + FIT_STACK_GAP;
+        int total_h = value_lh + label_lh + unit_lh + stack_gap;
         if (total_h <= ch) {
             val = &VALUE_LADDER[i];
             break;
@@ -404,6 +501,7 @@ static void fit_tile_fonts(tile_grid_w_t *tw, const tile_grid_tile_cfg_t *tc,
     const lv_font_t *value_font = val->font;
     const lv_font_t *unit_font  = unit_font_for_value_size(val->size);
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
     /* Label capped at ~40% of value size, then width-fit within that cap. */
     int label_cap = (val->size * 40) / 100;
     const tile_font_rung_t *lbl = &LABEL_LADDER[0];   /* montserrat_14 floor */
@@ -417,9 +515,11 @@ static void fit_tile_fonts(tile_grid_w_t *tw, const tile_grid_tile_cfg_t *tc,
         }
     }
 
+    set_font_if_changed(tw->lbl_label, &tw->cached_label_font, lbl->font);
+#endif
+
     set_font_if_changed(tw->lbl_value, &tw->cached_value_font, value_font);
     set_font_if_changed(tw->lbl_unit,  &tw->cached_unit_font,  unit_font);
-    set_font_if_changed(tw->lbl_label, &tw->cached_label_font, lbl->font);
 
     snprintf(tw->cached_fit_str, sizeof(tw->cached_fit_str), "%s", value_str);
 }
@@ -465,6 +565,7 @@ static void parse_one_tile(const cJSON *t, const tile_grid_defaults_t *d,
         const char *unit = obj_str(t, "unit");
         if (unit) {
             snprintf(tc->unit, sizeof(tc->unit), "%s", unit);
+            tile_unit_replace_micro(tc->unit);
         }
         cJSON *j_dec = cJSON_GetObjectItem(t, "decimals");
         if (cJSON_IsNumber(j_dec)) {
@@ -516,8 +617,10 @@ static void parse_one_tile(const cJSON *t, const tile_grid_defaults_t *d,
     }
 }
 
-/* Walk rows[][] row-major (identical order to the client's value list) into
- * tile_cfg[], recording per-row counts. Caps: 6 rows, 4/row, JSON_MAX_TILES total. */
+/* Walk rows[][] row-major into tile_cfg[], recording per-row counts. The clients
+ * number their values the same way and never skip an entry of a row, so neither
+ * does this walk: a row longer than TILE_ROW_CAP goes on in an extra row, and an
+ * entry that is not a tile object takes a blank tile. */
 static void parse_tiles_config(nina_tile_grid_t *g, const char *tiles_config_json) {
     memset(g->tile_cfg, 0, sizeof(g->tile_cfg));
     memset(g->row_tile_counts, 0, sizeof(g->row_tile_counts));
@@ -554,23 +657,26 @@ static void parse_tiles_config(nina_tile_grid_t *g, const char *tiles_config_jso
         .f_color = parse_hex_color(defs ? obj_str(defs, "fColor") : NULL, C_CRIT),
     };
 
-    int ri = 0;
+    int ri = 0;          /* rows recorded, extra rows included */
+    int saved_rows = 0;  /* rows read from the config */
     cJSON *row;
     cJSON_ArrayForEach(row, rows) {
-        if (ri >= TILE_GRID_MAX_ROWS) {
+        if (saved_rows >= TILE_GRID_MAX_ROWS) {
             break;
         }
         if (!cJSON_IsArray(row)) {
             continue;
         }
+        saved_rows++;
         int in_row = 0;
         cJSON *tile;
         cJSON_ArrayForEach(tile, row) {
-            if (g->tile_count >= JSON_MAX_TILES || in_row >= TILE_GRID_MAX_PER_ROW) {
+            if (g->tile_count >= JSON_MAX_TILES) {
                 break;
             }
-            if (!cJSON_IsObject(tile)) {
-                continue;
+            if (in_row >= TILE_ROW_CAP) {
+                g->row_tile_counts[ri++] = in_row;
+                in_row = 0;
             }
             parse_one_tile(tile, &d, &g->tile_cfg[g->tile_count]);
             g->tile_count++;
@@ -579,7 +685,9 @@ static void parse_tiles_config(nina_tile_grid_t *g, const char *tiles_config_jso
         g->row_tile_counts[ri] = in_row;
         ri++;
     }
-    g->row_count = ri;
+    /* Keeps the flat order; leaves the rows alone while they all fit. */
+    g->row_count = tile_reflow(g->row_tile_counts, ri, TILE_GRID_DRAWN_ROWS,
+                               TILE_ROW_CAP, g->row_tile_counts);
 
     cJSON_Delete(root);
 }
@@ -600,7 +708,7 @@ static void build_tile(tile_grid_w_t *tw, lv_obj_t *parent,
      * bottom, letting the value occupy (and define) the middle of the tile. */
     lv_obj_set_flex_align(tw->tile, LV_FLEX_ALIGN_SPACE_BETWEEN,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_all(tw->tile, 12, 0);
+    lv_obj_set_style_pad_all(tw->tile, TILE_PAD, 0);
     lv_obj_set_style_pad_row(tw->tile, 4, 0);
 
     /* Label (uppercase-styled via letter spacing; config text used verbatim). */
@@ -642,6 +750,66 @@ static void build_tile(tile_grid_w_t *tw, lv_obj_t *parent,
     }
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Second pass over the built tiles: label sizes depend on the whole page. */
+static void style_landscape_tiles(nina_tile_grid_t *g) {
+    bool small_labels = false;
+    int flat = 0;
+
+    for (int r = 0; r < g->row_count; r++) {
+        int n = g->row_tile_counts[r];
+        if (n <= 0) {
+            continue;
+        }
+        int tile_w = (ui_page_root_w() - (n - 1) * GRID_GAP) / n;
+        for (int c = 0; c < n; c++, flat++) {
+            tile_grid_w_t *tw = &g->tile_w[flat];
+            tw->label_px = tile_label_px(g->row_count, tile_w);
+            int inner = tile_w - 2 * (TILE_PAD +
+                        (int)lv_obj_get_style_border_width(tw->tile, LV_PART_MAIN));
+            if (tw->label_px == 18 &&
+                label_line_count(g->tile_cfg[flat].label, 18, inner) > 2) {
+                small_labels = true;
+            }
+        }
+    }
+
+    for (int i = 0; i < flat; i++) {
+        tile_grid_w_t *tw = &g->tile_w[i];
+        if (small_labels && tw->label_px == 18) {
+            tw->label_px = 16;
+        }
+        const lv_font_t *font = label_font_for_px(tw->label_px);
+        set_font_if_changed(tw->lbl_label, &tw->cached_label_font, font);
+        lv_obj_set_style_text_letter_space(tw->lbl_label, label_letter_space(tw->label_px), 0);
+        lv_label_set_long_mode(tw->lbl_label, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_max_height(tw->lbl_label,
+                                    TILE_LABEL_MAX_LINES * lv_font_get_line_height(font), 0);
+        if (g->row_count == 1) {
+            lv_obj_set_flex_align(tw->tile, LV_FLEX_ALIGN_CENTER,
+                                  LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_row(tw->tile, TILE_BIG_GAP, 0);
+        }
+    }
+}
+#endif
+
+/* Dim the rows while the values are not fresh. Landscape also shortens them, so
+ * the cue gets its own strip. (Padding, because a flex-grow item ignores its
+ * own margin when LVGL shares out the space.) */
+static void apply_stale_to_rows(nina_tile_grid_t *g) {
+    if (!g->rows_host) {
+        return;
+    }
+    lv_obj_set_style_opa(g->rows_host, g->stale ? STALE_OPA : LV_OPA_COVER, 0);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_style_pad_bottom(g->rows_host, g->stale ? STALE_ROWS_PAD : 0, 0);
+    for (int i = 0; i < g->tile_count; i++) {
+        g->tile_w[i].cached_fit_str[0] = '\0';   /* the tile height changed: fit again */
+    }
+#endif
+}
+
 static void build_rows(nina_tile_grid_t *g) {
     int gb = app_config_get()->color_brightness;
 
@@ -677,6 +845,9 @@ static void build_rows(nina_tile_grid_t *g) {
             flat++;
         }
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    style_landscape_tiles(g);
+#endif
 }
 
 /* ── Per-tile render ──────────────────────────────────────────────────── */
@@ -775,7 +946,11 @@ nina_tile_grid_t *nina_tile_grid_create(lv_obj_t *parent,
     /* 688 on square, 510 at 720 round, 564 at 800 round. Rows and tiles are
      * flex_grow plus LV_PCT (:594-595, :664-665) and the per-row font already
      * adapts through label_font_for_rows() (:607), so the shrink is absorbed. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_size(g->root, ui_page_root_w(), ui_page_root_h());
+#else
     lv_obj_set_size(g->root, ui_page_root_size(), ui_page_root_size());
+#endif
     lv_obj_center(g->root);
     lv_obj_clear_flag(g->root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(g->root, LV_FLEX_FLOW_COLUMN);
@@ -855,14 +1030,16 @@ void nina_tile_grid_set_stale(nina_tile_grid_t *g, bool stale) {
     }
     g->stale = stale;
 
-    if (g->rows_host) {
-        lv_obj_set_style_opa(g->rows_host, stale ? STALE_OPA : LV_OPA_COVER, 0);
-    }
+    apply_stale_to_rows(g);
 
     if (stale && !g->stale_lbl) {
         g->stale_lbl = lv_label_create(g->root);
         lv_label_set_text(g->stale_lbl, "Reconnecting...");
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        lv_obj_set_style_text_font(g->stale_lbl, &lv_font_montserrat_20, 0);
+#else
         lv_obj_set_style_text_font(g->stale_lbl, &lv_font_montserrat_16, 0);
+#endif
         lv_obj_add_flag(g->stale_lbl, LV_OBJ_FLAG_FLOATING);
         lv_obj_align(g->stale_lbl, LV_ALIGN_BOTTOM_MID, 0, 0);
         if (current_theme) {
@@ -935,8 +1112,8 @@ void nina_tile_grid_refresh_config(nina_tile_grid_t *g, const char *tiles_config
     build_rows(g);
 
     /* The rebuilt rows_host is fresh: re-apply the stale dim if still set. */
-    if (g->stale && g->rows_host) {
-        lv_obj_set_style_opa(g->rows_host, STALE_OPA, 0);
+    if (g->stale) {
+        apply_stale_to_rows(g);
     }
 
     /* Keep the overlay and the stale cue above the freshly rebuilt rows. */

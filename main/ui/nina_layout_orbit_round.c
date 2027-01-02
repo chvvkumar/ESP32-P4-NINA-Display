@@ -525,14 +525,15 @@ void nina_layout_orbit_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t rms_c;
         if (d->guider.rms_total > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f\"", (double)d->guider.rms_total);
-            rms_c = red ? current_theme->rms_color
+            /* app_config_get_rms_color() has the brightness applied already. */
+            rms_c = red ? orb_dim(current_theme->rms_color, gb)
                         : app_config_get_rms_color(d->guider.rms_total, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            rms_c = current_theme->label_color;
+            rms_c = orb_dim(current_theme->label_color, gb);
         }
         orb_set_text(p->alt.lbl_rms, buf);
-        orb_set_color(p->alt.lbl_rms, orb_dim(rms_c, gb));
+        orb_set_color(p->alt.lbl_rms, rms_c);
     }
 
     /* HFR, threshold tone. */
@@ -541,14 +542,15 @@ void nina_layout_orbit_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t hfr_c;
         if (d->hfr > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f", (double)d->hfr);
-            hfr_c = red ? current_theme->hfr_color
+            /* app_config_get_hfr_color() has the brightness applied already. */
+            hfr_c = red ? orb_dim(current_theme->hfr_color, gb)
                         : app_config_get_hfr_color(d->hfr, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            hfr_c = current_theme->label_color;
+            hfr_c = orb_dim(current_theme->label_color, gb);
         }
         orb_set_text(p->alt.lbl_hfr, buf);
-        orb_set_color(p->alt.lbl_hfr, orb_dim(hfr_c, gb));
+        orb_set_color(p->alt.lbl_hfr, hfr_c);
     }
 
     /* Meridian flip. The value is free text from NINA: a countdown ("3h 58m"),

@@ -41,6 +41,7 @@ typedef struct {
     uint32_t out_w;      /* = block_w * n16 / 16, always <= target             */
     uint32_t out_h;      /* = block_h * n16 / 16, always <= target             */
     uint32_t dst_x;      /* = (target - out_w) / 2: centres the bands          */
+    uint32_t dst_y;      /* image_fit_pick_contain() only, else 0              */
 } image_fit_t;
 
 /**
@@ -60,9 +61,10 @@ typedef struct {
  *   block_x = (lw - block_w) / 2, block_y = (lh - block_h) / 2   (centred)
  *   dst_x   = (target - out_w) / 2
  *
- * dst_y is deliberately NOT produced: the destination picture is
- * target x out_h and the CALLER positions that object vertically (the existing
- * center_image_y() at scale 256), exactly as it did before.
+ * dst_y is always 0 here: the destination picture is target x out_h and the
+ * CALLER positions that object vertically (the existing center_image_y() at
+ * scale 256). image_fit_pick_contain() below is the rule that centres on both
+ * axes.
  *
  * @return false if any input is 0 or the result would be degenerate (out_w or
  *         out_h == 0); @p out is then untouched.
@@ -102,7 +104,63 @@ static inline bool image_fit_pick(uint32_t lw, uint32_t lh, uint32_t target,
     out->out_w   = ow;
     out->out_h   = oh;
     out->dst_x   = (target > ow) ? (target - ow) / 2u : 0u;
+    out->dst_y   = 0u;
     return true;
+}
+
+/**
+ * @brief Fit the WHOLE @p lw x @p lh picture inside a @p target_w x @p target_h
+ *        box, centred on both axes. Never crops; enlarges a smaller picture.
+ *
+ * n16 is the largest 1/16 step at which both sides stay inside the box, capped
+ * at 255.
+ *
+ * @return false if any input is 0, if the picture cannot fit whole even at
+ *         1/16, or if an output side would be 0; @p out is then untouched.
+ */
+static inline bool image_fit_pick_contain(uint32_t lw, uint32_t lh,
+                                          uint32_t target_w, uint32_t target_h,
+                                          image_fit_t *out)
+{
+    if (!out || lw == 0 || lh == 0 || target_w == 0 || target_h == 0) return false;
+
+    const uint32_t nw = target_w * 16u / lw;
+    const uint32_t nh = target_h * 16u / lh;
+    uint32_t n16 = (nw < nh) ? nw : nh;
+    if (n16 > 255u) n16 = 255u;
+
+    const uint32_t ow = lw * n16 / 16u;
+    const uint32_t oh = lh * n16 / 16u;
+    if (ow == 0 || oh == 0) return false;   /* covers n16 == 0 */
+
+    out->n16     = (uint8_t)n16;
+    out->block_x = 0u;
+    out->block_y = 0u;
+    out->block_w = lw;
+    out->block_h = lh;
+    out->out_w   = ow;
+    out->out_h   = oh;
+    out->dst_x   = (target_w - ow) / 2u;
+    out->dst_y   = (target_h - oh) / 2u;
+    return true;
+}
+
+/**
+ * @brief Width to ask NINA for, so that the whole answer fits a @p box_w x
+ *        @p box_h box.
+ *
+ * NINA honours only the width of size=WxH and keeps the shape of the camera
+ * frame, @p src_w x @p src_h. Rounds DOWN: a width rounded up can bring an
+ * answer one row too tall for the box, and that costs a whole 1/16 scale step.
+ *
+ * @return 1..box_w; box_w when the frame size is unknown (either side 0).
+ */
+static inline int image_fit_request_w(int box_w, int box_h, int src_w, int src_h)
+{
+    if (src_w <= 0 || src_h <= 0) return box_w;
+    const int64_t w = (int64_t)box_h * src_w / src_h;
+    if (w >= box_w) return box_w;
+    return (w > 0) ? (int)w : 1;
 }
 
 /**

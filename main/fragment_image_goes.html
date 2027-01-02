@@ -1,13 +1,22 @@
 
         <div class="card">
           <div class="card-title"><span class="card-title-label">GOES Satellite <button type="button" class="help-btn" aria-label="About this section" onclick="toggleHelp(event,this)"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg></button></span></div>
-          <div class="help-popover"><div class="help-popover-title">GOES satellite page</div><p>Adds a full-screen page showing the latest GOES-19 GEOCOLOR image for one sector. Pick the sector under Region; the picture refreshes at the update interval you choose.</p><p>Fill (crop borders) zooms the disc to fill the 720x720 panel and hides the timestamp and label baked into the image border. Rotation and the two flips correct a picture that appears sideways or mirrored on your panel.</p></div>
+          <div class="help-popover"><div class="help-popover-title">GOES satellite page</div><p>Adds a full-screen page showing the latest GOES-19 GEOCOLOR image for one sector. Pick the sector under Region; the picture refreshes at the update interval you choose.</p><p>Fill (crop borders) enlarges the picture and hides the timestamp and label printed along its edge. Rotation and the two flips correct a picture that appears sideways or mirrored on your panel.</p></div>
           <div class="toggle-row" style="border-bottom:1px solid rgba(255,255,255,0.06)">
             <span class="toggle-label">Enable GOES page</span>
             <label class="toggle"><input type="checkbox" id="goes_enabled" onchange="updateImagePageEnabledUI('image-goes');applyImagePage('image-goes');checkDirty()"><span class="toggle-track"></span></label>
           </div>
           <div class="field-hint">Adds the GOES satellite page and starts fetching the selected sector.</div>
           <div id="goesFields">
+            <!-- Shown by config_ui.html on the landscape screen only. -->
+            <div class="field" id="goesLayoutField" style="display:none">
+              <label class="field-label" for="goesLayout">Layout</label>
+              <select class="input" id="goesLayout" onchange="applyImagePage('image-goes');checkDirty()">
+                <option value="0" selected>Layout A: picture on the right, details on the left</option>
+                <option value="1">Layout B: picture in the middle, text in the corners</option>
+              </select>
+              <div class="field-hint">Wide regions fill the screen in both layouts.</div>
+            </div>
             <div class="toggle-row" style="margin-top:16px">
               <span class="toggle-label">Show Overlay</span>
               <label class="toggle"><input type="checkbox" id="goes_show_overlay" onchange="applyImagePage('image-goes');checkDirty()" checked><span class="toggle-track"></span></label>
@@ -17,7 +26,7 @@
               <span class="toggle-label">Fill (crop borders)</span>
               <label class="toggle"><input type="checkbox" id="goes_crop" onchange="applyImagePage('image-goes');checkDirty()"><span class="toggle-track"></span></label>
             </div>
-            <div class="field-hint">Zoom the disc to fill the screen and hide the image's timestamp/label.</div>
+            <div class="field-hint">Enlarge the picture and hide the image's timestamp and label.</div>
             <div class="field" style="margin-top:16px">
               <label class="field-label">Update Interval</label>
               <select class="input" id="goesInterval" onchange="applyImagePage('image-goes');checkDirty()">

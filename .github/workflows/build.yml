@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  IDF_VERSION: v5.5.2
+  IDF_VERSION: v5.5.7
   IDF_TARGET: esp32p4
   CCACHE_DIR: /opt/actions-runner-esp32/.ccache
   CCACHE_MAXSIZE: 1G
@@ -208,7 +208,7 @@ jobs:
           NEEDS_DEPS_CLEAN=false
           if [ -f build_square/.build_config_hash ]; then
             OLD_HASH=$(cat build_square/.build_config_hash)
-            NEW_HASH=$(cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1)
+            NEW_HASH=$(cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round sdkconfig.defaults.landscape main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1)
             if [ "$OLD_HASH" != "$NEW_HASH" ]; then
               echo "Build config changed, will also purge managed_components"
               NEEDS_DEPS_CLEAN=true
@@ -223,8 +223,8 @@ jobs:
           # stale build_square/ or build_round/ keeps a stale build_version.h and
           # object files. ccache (separate CCACHE_DIR) is untouched, so recompiles
           # stay fast.
-          rm -rf build build_square build_round sdkconfig
-          echo "Removed build_square, build_round and any legacy build/sdkconfig"
+          rm -rf build build_square build_round build_landscape sdkconfig
+          echo "Removed build_square, build_round, build_landscape and any legacy build/sdkconfig"
 
           # Only re-download managed_components when the dependency/config hash
           # changed: it is pinned by dependencies.lock, and re-fetching from the
@@ -242,10 +242,10 @@ jobs:
           IDF_CCACHE_ENABLE: 1
         run: |
           . $IDF_PATH/export.sh
-          # Both families are built in ONE job on purpose. A strategy.matrix
+          # All families are built in ONE job on purpose. A strategy.matrix
           # would fork every later step in this job, including the tag push and
           # the release create, which would produce two releases per commit.
-          for FAMILY in square round; do
+          for FAMILY in square round landscape; do
             echo "=== building family: $FAMILY ==="
             idf.py -B "build_${FAMILY}" \
               -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.${FAMILY}" \
@@ -256,7 +256,7 @@ jobs:
       - name: Save build config hash
         if: steps.check_skip.outputs.skip != 'true'
         run: |
-          cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1 > build_square/.build_config_hash
+          cat sdkconfig.defaults sdkconfig.defaults.square sdkconfig.defaults.round sdkconfig.defaults.landscape main/idf_component.yml main/CMakeLists.txt CMakeLists.txt dependencies.lock 2>/dev/null | sha256sum | cut -d' ' -f1 > build_square/.build_config_hash
 
       - name: Show ccache stats
         if: steps.check_skip.outputs.skip != 'true'
@@ -269,9 +269,9 @@ jobs:
           . $IDF_PATH/export.sh
           mkdir -p firmware
 
-          for FAMILY in square round; do
+          for FAMILY in square round landscape; do
             BDIR="build_${FAMILY}"
-            if [ "$FAMILY" = "round" ]; then PREFIX="nina-display-round"; else PREFIX="nina-display"; fi
+            if [ "$FAMILY" = "square" ]; then PREFIX="nina-display"; else PREFIX="nina-display-${FAMILY}"; fi
 
             APP_BIN=$(python3 -c "
           import json
@@ -302,9 +302,18 @@ jobs:
             echo "${FAMILY} OTA:     $(du -h firmware/${PREFIX}-ota.bin | cut -f1)"
           done
 
+          # Each app slot (ota_0, ota_1) is 0x800000 bytes.
+          for BIN in firmware/*-ota.bin; do
+            SIZE=$(stat -c%s "$BIN")
+            if [ "$SIZE" -ge $((0x800000)) ]; then
+              echo "::error::${BIN} is ${SIZE} bytes, it must be smaller than 8388608 bytes to fit the app slot"
+              exit 1
+            fi
+          done
+
           # Bootloader + partition table of the SQUARE build only: they are what
-          # the full-erase check hashes against the previous release, and both
-          # families share sdkconfig.defaults so the bootloader is identical.
+          # the full-erase check hashes against the previous release, and square
+          # and round share sdkconfig.defaults so their bootloader is identical.
           cp build_square/bootloader/bootloader.bin firmware/bootloader.bin
           cp build_square/partition_table/partition-table.bin firmware/partition-table.bin
 
@@ -565,6 +574,15 @@ jobs:
           NEW_BL="build_square/bootloader/bootloader.bin"
           PT_SHA=$(sha256sum "$NEW_PT" | cut -d' ' -f1)
           BL_SHA=$(sha256sum "$NEW_BL" | cut -d' ' -f1)
+          # Config keys that force a full erase when they change (see rule 2).
+          WATCH_KEYS='^(CONFIG_SECURE_BOOT=y|CONFIG_SECURE_BOOT_ENABLED=y|CONFIG_SECURE_FLASH_ENC_ENABLED=y|CONFIG_FLASH_ENCRYPTION_ENABLED=y|CONFIG_IDF_TARGET=|CONFIG_MMU_PAGE_SIZE|CONFIG_PARTITION_TABLE_OFFSET=|CONFIG_PARTITION_TABLE_MD5)'
+          CFG_WATCH=$(grep -E "$WATCH_KEYS" build_square/sdkconfig | LC_ALL=C sort)
+          if [ -z "$CFG_WATCH" ]; then
+            echo "::error::No watched config keys found in build_square/sdkconfig."
+            exit 1
+          fi
+          echo "$CFG_WATCH"
+          CFG_SHA=$(echo "$CFG_WATCH" | sha256sum | cut -d' ' -f1)
 
           if [ -z "$PREV_TAG" ]; then
             # First release ever: no baseline to compare. Cannot prove OTA-safe.
@@ -587,18 +605,25 @@ jobs:
                 REQUIRED=true
               fi
 
+              # An OTA never writes the bootloader, and ESP-IDF supports an older
+              # bootloader starting an app built with a newer IDF. A hash change
+              # that comes with an IDF version change is therefore OTA-safe. With
+              # the same IDF (or an unreadable previous version) the change came
+              # from our own config, so keep the safe side and require the flash.
+              # OLD_IDF is read from the "Built with" line of the release body.
+              OLD_IDF=$(echo "$PREV_BODY" | grep -oE 'Built with:\*\* ESP-IDF v[0-9][0-9A-Za-z.-]*' | head -1 | sed 's/.*ESP-IDF //')
               if [ "$BL_SHA" != "$OLD_BL_SHA" ]; then
-                # A bootloader hash change is flagged. Prefer safety: treat as
-                # required and recommend a manual factory flash.
-                REASONS="${REASONS}Bootloader changed since ${PREV_TAG} (manual flash recommended).\n"
-                REQUIRED=true
+                if [ -n "$OLD_IDF" ] && [ "$OLD_IDF" != "$IDF_VERSION" ]; then
+                  echo "::notice::Bootloader changed with the IDF update ${OLD_IDF} -> ${IDF_VERSION}: not a full-erase reason, fielded devices keep their bootloader."
+                else
+                  REASONS="${REASONS}Bootloader changed since ${PREV_TAG} (manual flash recommended).\n"
+                  REQUIRED=true
+                fi
               fi
             fi
           fi
 
-          # --- SECONDARY: source-diff corroboration (resolved sdkconfig) -------
-          # Diff the resolved/generated sdkconfig (build product), not
-          # sdkconfig.defaults, so it reflects what was actually built.
+          # --- SECONDARY: source-diff and resolved-config corroboration --------
           if [ -n "$PREV_TAG" ]; then
             # 1. Partition table CSV changed (offsets, sizes, new/removed parts).
             PARTITION_DIFF=$(git diff "$PREV_TAG" -- partitions.csv 2>/dev/null | grep '^[+-]' | grep -v '^[+-][+-][+-]' | sed 's/^[+-]//' | tr -s ' ,' ' ' || true)
@@ -609,30 +634,20 @@ jobs:
             fi
 
             # 2. Security / target / MMU / partition-offset keys in the RESOLVED
-            #    sdkconfig. Match only ENABLE/value symbols that actually force a
-            #    full erase. Deliberately excludes:
+            #    sdkconfig (build product, not sdkconfig.defaults). sdkconfig is
+            #    not tracked in git, so the baseline is the nina:cfg_sha marker
+            #    of the previous release body. Match only ENABLE/value symbols
+            #    that actually force a full erase. Deliberately excludes:
             #      - CONFIG_BOOTLOADER_* prefix (matches log level etc.)
             #      - *_SUPPORTED capability flags
             #      - FLASHMODE/FLASHFREQ/FLASHSIZE (app header reconfigures flash
             #        at boot; these are OTA-safe)
-            RESOLVED_SDKCONFIG=""
-            if [ -f sdkconfig ]; then
-              RESOLVED_SDKCONFIG="sdkconfig"
-            elif [ -f build_square/config/sdkconfig.json ]; then
-              RESOLVED_SDKCONFIG="build_square/config/sdkconfig.json"
-            fi
-            WATCH_KEYS='^(CONFIG_SECURE_BOOT=y|CONFIG_SECURE_BOOT_ENABLED=y|CONFIG_SECURE_FLASH_ENC_ENABLED=y|CONFIG_FLASH_ENCRYPTION_ENABLED=y|CONFIG_IDF_TARGET=|CONFIG_MMU_PAGE_SIZE|CONFIG_PARTITION_TABLE_OFFSET=|CONFIG_PARTITION_TABLE_MD5)'
-            if [ -n "$RESOLVED_SDKCONFIG" ] && [ "$RESOLVED_SDKCONFIG" = "sdkconfig" ]; then
-              OLD_SDKCONFIG=$(git show "$PREV_TAG":sdkconfig 2>/dev/null || true)
-              if [ -n "$OLD_SDKCONFIG" ]; then
-                OLD_WATCH=$(echo "$OLD_SDKCONFIG" | grep -E "$WATCH_KEYS" | sort || true)
-                NEW_WATCH=$(grep -E "$WATCH_KEYS" sdkconfig | sort || true)
-                if [ "$OLD_WATCH" != "$NEW_WATCH" ]; then
-                  CHANGED_KEYS=$( (echo "$OLD_WATCH"; echo "$NEW_WATCH") | grep -oE 'CONFIG_[A-Z0-9_]+' | sort -u | paste -sd ', ')
-                  REASONS="${REASONS}Security/target/MMU config changed since ${PREV_TAG} (${CHANGED_KEYS}).\n"
-                  REQUIRED=true
-                fi
-              fi
+            OLD_CFG_SHA=$(echo "$PREV_BODY" | grep -oE 'nina:cfg_sha=[0-9a-f]+' | head -1 | sed 's/.*nina:cfg_sha=//')
+            if [ -z "$OLD_CFG_SHA" ]; then
+              echo "::notice::${PREV_TAG} has no nina:cfg_sha marker, security/target/MMU config not compared this time."
+            elif [ "$CFG_SHA" != "$OLD_CFG_SHA" ]; then
+              REASONS="${REASONS}Security/target/MMU config changed since ${PREV_TAG}.\n"
+              REQUIRED=true
             fi
 
             # 3. NVS namespace renamed in app_config.c. Fires only when the string
@@ -653,10 +668,11 @@ jobs:
           fi
 
           # Hashes of the freshly built baseline. The release-notes step emits
-          # these into THIS release's body as nina:pt_sha / nina:bl_sha markers
+          # these into THIS release's body as nina:pt_sha / bl_sha / cfg_sha markers
           # so the next run can read them back (always present, both verdicts).
           echo "pt_sha=$PT_SHA" >> $GITHUB_OUTPUT
           echo "bl_sha=$BL_SHA" >> $GITHUB_OUTPUT
+          echo "cfg_sha=$CFG_SHA" >> $GITHUB_OUTPUT
 
           # --- Full-erase floor (per-channel carry-forward) --------------------
           # The floor is the newest release of THIS channel (stable vs
@@ -742,6 +758,7 @@ jobs:
           ERASE_REASON="${{ steps.erase_check.outputs.reason }}"
           PT_SHA="${{ steps.erase_check.outputs.pt_sha }}"
           BL_SHA="${{ steps.erase_check.outputs.bl_sha }}"
+          CFG_SHA="${{ steps.erase_check.outputs.cfg_sha }}"
           ERASE_FLOOR="${{ steps.erase_check.outputs.erase_floor }}"
 
           if [ -n "$PREV_TAG" ]; then
@@ -751,7 +768,7 @@ jobs:
           fi
 
           AI_AVAILABLE="${{ steps.release_summary.outputs.ai_available }}"
-          export TAG PREV_TAG VERSION BRANCH COMPARE_URL FACTORY_MB OTA_MB AI_AVAILABLE FULL_ERASE ERASE_REASON PT_SHA BL_SHA ERASE_FLOOR
+          export TAG PREV_TAG VERSION BRANCH COMPARE_URL FACTORY_MB OTA_MB AI_AVAILABLE FULL_ERASE ERASE_REASON PT_SHA BL_SHA CFG_SHA ERASE_FLOOR
           python3 << 'PYEOF'
           import os, json, sys
           tag = os.environ['TAG']
@@ -766,6 +783,7 @@ jobs:
           erase_reason = os.environ.get('ERASE_REASON', '').strip()
           pt_sha = os.environ.get('PT_SHA', '').strip()
           bl_sha = os.environ.get('BL_SHA', '').strip()
+          cfg_sha = os.environ.get('CFG_SHA', '').strip()
           # The erase-check step is the only legitimate source of v0.0.0 (a
           # successful scan that found nothing marked). Defaulting here would
           # invent a permissive floor from a step that produced no output at
@@ -808,10 +826,12 @@ jobs:
           # full-erase by comparing freshly built hashes against them.
           pt_marker = f'<!-- nina:pt_sha={pt_sha} -->'
           bl_marker = f'<!-- nina:bl_sha={bl_sha} -->'
+          cfg_marker = f'<!-- nina:cfg_sha={cfg_sha} -->'
           lines = [
               erase_marker,
               pt_marker,
               bl_marker,
+              cfg_marker,
           ]
           # Full-erase floor: newest release that required a full erase.
           # Always emitted so the marker can never be lost from the chain; a
@@ -822,7 +842,8 @@ jobs:
               '',
               f'**Branch:** {branch}',
               f'**Version:** {version}',
-              '**Built with:** ESP-IDF v5.5.2',
+              # The next run's full-erase check parses this line.
+              f'**Built with:** ESP-IDF {os.environ["IDF_VERSION"]}',
               '',
           ]
 
@@ -867,6 +888,9 @@ jobs:
               '| `nina-display-round-factory.bin` | ESP32-P4-WIFI6-Touch-LCD-3.4C (round, 800x800) and ESP32-P4-WIFI6-Touch-LCD-4C (round, 720x720) | Full factory image (flash at 0x0000) |',
               '| `nina-display-round-ota.bin` | ESP32-P4-WIFI6-Touch-LCD-3.4C and ESP32-P4-WIFI6-Touch-LCD-4C | OTA update binary (upload via web UI) |',
               '| `nina-display-round.elf` | ESP32-P4-WIFI6-Touch-LCD-3.4C and ESP32-P4-WIFI6-Touch-LCD-4C | Firmware ELF (for decoding core dumps) |',
+              '| `nina-display-landscape-factory.bin` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | Full factory image (flash at 0x0000) |',
+              '| `nina-display-landscape-ota.bin` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | OTA update binary (upload via web UI) |',
+              '| `nina-display-landscape.elf` | ESP32-P4-WIFI6-Touch-LCD-7B (landscape, 1024x600) | Firmware ELF (for decoding core dumps) |',
               # Board names are the ha_model strings from main/board_profile.c,
               # so a release row reads the same as the model the device reports
               # over MQTT and on its own system info page. Every row here must
@@ -874,6 +898,8 @@ jobs:
               # file the release does not carry is worse than omitting it.
               '',
               'One round build serves both round boards. The panel size is set on the device (first-run screen, or the Panel setting), so there is no separate 3.4C and 4C binary.',
+              '',
+              'The landscape files are for the 7B only, which uses ESP32-P4 revision 3.x. They do not start on the 4B, 3.4C or 4C, and the square and round files must never be flashed on the 7B. Flashing the 7B over USB needs esptool 5.3 or newer.',
               '',
               '### Flashing',
               '- **Factory:** Use [ESP Web Flasher](https://espressif.github.io/esptool-js/) — flash at address `0x0000`',
@@ -907,13 +933,13 @@ jobs:
           gh release delete "$TAG" --yes 2>/dev/null || true
           # --target pins the release (and a not-yet-existing tag) to the commit
           # actually built, so the tag can never point at the default branch.
-          # All six assets, both families, on every channel this workflow
-          # publishes: main -> stable, dev -> pre-release/beta. A round device
-          # searches a release for `nina-display-round-ota.bin` (OTA_ASSET_NAME
-          # is compiled in per family), so leaving the round files off meant a
-          # round board on Stable or Beta could never update. Alpha
-          # (build-snd.yml) already attaches all six. Keep this list and the
-          # Firmware Files table above in step.
+          # All nine assets, three families, on every channel this workflow
+          # publishes: main -> stable, dev -> pre-release/beta. A device
+          # searches a release for its own family's OTA file (OTA_ASSET_NAME is
+          # compiled in per family), so leaving a family's files off means that
+          # board can never update on Stable or Beta. Alpha (build-snd.yml)
+          # attaches the same nine. Keep this list and the Firmware Files table
+          # above in step.
           gh release create "$TAG" \
             firmware/nina-display-factory.bin \
             firmware/nina-display-ota.bin \
@@ -921,6 +947,9 @@ jobs:
             firmware/nina-display-round-factory.bin \
             firmware/nina-display-round-ota.bin \
             firmware/nina-display-round.elf \
+            firmware/nina-display-landscape-factory.bin \
+            firmware/nina-display-landscape-ota.bin \
+            firmware/nina-display-landscape.elf \
             --target "$GITHUB_SHA" \
             --title "$TAG" \
             --notes-file /tmp/release-notes.md \

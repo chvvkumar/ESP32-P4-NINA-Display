@@ -120,9 +120,9 @@
     #ha-root .legend .l-item:last-child { border-bottom:none; }
     #ha-root .legend .l-desc { color:var(--text-muted,#94a3b8); }
 
-    /* live preview: square 720x720 canvas scaled to fit */
+    /* live preview: canvas in the screen's proportions, scaled to fit */
     #ha-root .ha-device {
-      position:relative; width:100%; max-width:720px; margin:0 auto; aspect-ratio:1/1;
+      position:relative; width:100%; max-width:720px; margin:0 auto; aspect-ratio:var(--dev-aspect,1/1);
       container-type:size; background:var(--ha-bg); border-radius:12px; overflow:hidden;
       display:flex; flex-direction:column; padding:2.2cqmin; gap:1.6cqmin; border:1px solid var(--ha-border);
     }
@@ -231,7 +231,7 @@
   <!-- LAYOUT BUILDER -->
   <div class="card nocollapse">
     <div class="card-title"><span class="card-title-label">Layout</span><span class="ha-count" id="ha_tileCount">0 / 15 tiles</span></div>
-    <div class="field-hint" style="margin-bottom:14px">Build the page as rows of tiles. Each tile shows one entity attribute. Up to <strong>6 rows</strong>, <strong>4 tiles</strong> per row, <strong>15 tiles</strong> total. Use the row <strong>&#9650;/&#9660;</strong> and tile <strong>&#9664;/&#9654;</strong> buttons to reorder.</div>
+    <div class="field-hint" style="margin-bottom:14px">Build the page as rows of tiles. Each tile shows one entity attribute. Up to <strong>6 rows</strong>, <strong>4 tiles</strong> per row, <strong>15 tiles</strong> total. On a wide screen a page holds up to 3 rows of 5 tiles. Extra rows are joined together. Use the row <strong>&#9650;/&#9660;</strong> and tile <strong>&#9664;/&#9654;</strong> buttons to reorder.</div>
     <details class="ha-defaults" open>
       <summary class="mini-label">Default colors</summary>
       <div class="field-hint" style="margin:8px 0 10px">Used by every tile that has no color of its own.</div>
@@ -254,7 +254,7 @@
       <!-- PREVIEW -->
       <div class="card">
         <div class="card-title"><span class="card-title-label">Preview</span></div>
-        <div class="field-hint" style="margin-bottom:12px">720x720 layout. Each row splits the height evenly; tiles in a row grow to fill the width. Values recolor by threshold, value map, or true/false state. Probe an entity to preview with live values.</div>
+        <div class="field-hint" style="margin-bottom:12px">Each row splits the height evenly; tiles in a row grow to fill the width. Values recolor by threshold, value map, or true/false state. Probe an entity to preview with live values.</div>
         <div class="ha-device">
           <div class="ha-dev-page" id="ha_devPage"></div>
           <div class="ha-device-empty" id="ha_devEmpty" style="display:none">No tiles yet</div>
@@ -296,7 +296,12 @@
 
     /* threshold color defaults taken from the on-device Default theme */
     const HA_C_NORMAL="#a3a3a3", HA_C_WARN="#d97706", HA_C_CRIT="#be123c", HA_C_OK="#059669";
-    const HA_MAX_ROWS=6, HA_MAX_PER_ROW=4, HA_MAX_TILES=15;
+    /* Limits when reading saved rows: the same on every panel, so opening and
+       saving a page made on another panel shape never deletes tiles. */
+    const HA_LOAD_ROWS=6, HA_LOAD_PER_ROW=5, HA_MAX_TILES=15;
+    /* Limits when adding tiles: haLoadLimits() raises them on a wide panel,
+       and also gives the preview that panel's proportions. */
+    let haMaxRows=6, haMaxPerRow=4;
     const HA_BOOLISH=new Set(["on","off","open","closed","home","not_home","true","false"]);
     /* stock fallback per color slot, and the slot labels shown in the UI */
     const HA_STOCK={cLow:HA_C_NORMAL,cNorm:HA_C_NORMAL,cHigh:HA_C_WARN,tColor:HA_C_OK,fColor:HA_C_CRIT};
@@ -329,6 +334,17 @@
     /* effective color: tile override -> page default -> stock constant */
     function haColorOf(t,key){ return t[key]||haDefColor(key); }
     function haClearColors(t){ HA_DEF_KEYS.forEach(([k])=>{ delete t[k]; }); }
+
+    /* Runs beside the tab load: whichever answer comes last draws the editor. */
+    function haLoadLimits(){
+      fetchJsonMemo('/api/version').then(v=>{
+        if(!v || v.shape!=='landscape') return;
+        $('ha-root').style.setProperty('--dev-aspect','1024/600');
+        if(haMaxPerRow===5) return;
+        haMaxRows=3; haMaxPerRow=5;
+        haRenderBuilder();
+      }).catch(()=>{});
+    }
 
     function haTileCount(){ return haRows.reduce((n,r)=>n+r.length,0); }
     function haNum(v){ var n=parseFloat(v); return isFinite(n)?n:0; }
@@ -481,7 +497,7 @@
         const head=document.createElement("summary"); head.className="rb-row-head";
         head.innerHTML=
           '<span class="rb-name">Row '+(ri+1)+'</span>'+
-          '<span class="rb-fill">'+row.length+' / '+HA_MAX_PER_ROW+' tiles</span>';
+          '<span class="rb-fill">'+row.length+' / '+haMaxPerRow+' tiles</span>';
         const upBtn=document.createElement("button");
         upBtn.className="rb-move"; upBtn.setAttribute("aria-label","Move row "+(ri+1)+" up");
         upBtn.innerHTML="&#9650;"; upBtn.disabled=ri===0;
@@ -501,13 +517,13 @@
         rEl.appendChild(tilesEl);
         const addTile=document.createElement("button");
         addTile.className="btn btn-outline sm"; addTile.style.marginTop="10px"; addTile.textContent="+ Add Tile";
-        const canAdd=row.length<HA_MAX_PER_ROW && total<HA_MAX_TILES;
+        const canAdd=row.length<haMaxPerRow && total<HA_MAX_TILES;
         addTile.disabled=!canAdd;
         addTile.onclick=()=>{ const t=haNumberTile("","state","New Tile","",1,0,100); row.push(t); haSyncAll(); };
         rEl.appendChild(addTile);
         host.appendChild(rEl);
       });
-      var addRowBtn=$('ha_addRowBtn'); if(addRowBtn) addRowBtn.disabled=haRows.length>=HA_MAX_ROWS || total>=HA_MAX_TILES;
+      var addRowBtn=$('ha_addRowBtn'); if(addRowBtn) addRowBtn.disabled=haRows.length>=haMaxRows || total>=HA_MAX_TILES;
       var cnt=$('ha_tileCount');
       if(cnt){ cnt.textContent=total+' / '+HA_MAX_TILES+' tiles'; cnt.classList.toggle("full",total>=HA_MAX_TILES); }
     }
@@ -736,7 +752,7 @@
     }
 
     function haAddRow(){
-      if(haRows.length>=HA_MAX_ROWS || haTileCount()>=HA_MAX_TILES) return;
+      if(haRows.length>=haMaxRows || haTileCount()>=HA_MAX_TILES) return;
       haRows.push([ haNumberTile("","state","New Tile","",1,0,100) ]);
       haSyncAll();
     }
@@ -801,10 +817,10 @@
       const defs=hasDefs?cfg.defaults:{};
       HA_DEF_KEYS.forEach(([k])=>{ if(typeof defs[k]==="string" && defs[k]) haDefaults[k]=defs[k]; });
       const rows=(cfg && Array.isArray(cfg.rows))?cfg.rows:[];
-      rows.slice(0,HA_MAX_ROWS).forEach(row=>{
+      rows.slice(0,HA_LOAD_ROWS).forEach(row=>{
         if(!Array.isArray(row)) return;
         const outRow=[];
-        row.slice(0,HA_MAX_PER_ROW).forEach(t=>{
+        row.slice(0,HA_LOAD_PER_ROW).forEach(t=>{
           if(!t||typeof t!=="object") return;
           let tile;
           if(t.type==="text") tile=haTextTile(t.entity_id||"",t.attr||"state",t.label||"",(t.maps||[]).slice(0,4).map(m=>({val:m.val||"",color:m.color||HA_C_NORMAL})));
@@ -835,6 +851,7 @@
     function populateTab_ha(data){
       /* Ignore the main-config blob; load Home Assistant from its own endpoint. */
       if(!$('ha_rowsHost')) return;  /* fragment not injected yet */
+      haLoadLimits();
       haEntities={};
       fetch('/api/ha-config').then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
         .then(d=>{
@@ -861,13 +878,18 @@
       if(preview) body.preview=true;
       return body;
     }
+    /* Pass a good reply on; turn a refused one into the reason the device gave. */
+    function haCheckReply(r){
+      if(r.ok) return r;
+      return r.json().catch(()=>({})).then(b=>{ throw new Error(b.error||('HTTP '+r.status)); });
+    }
     /* An immediate preview supersedes any pending debounced one. previewSent is
        only set once the device has actually accepted the preview, so a failed
        POST does not arm the unload restore. */
     function haPreviewNow(okMsg){
       clearTimeout(haPrevTimer); haPrevTimer=null;
       return postJson('/api/ha-config',haPayload(true))
-        .then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.text(); })
+        .then(haCheckReply).then(r=>r.text())
         .then(()=>{ haPreviewSent=true; if(okMsg) showToast(okMsg,'success'); })
         .catch(e=>{ showToast('Preview failed: '+e.message,'error'); });
     }
@@ -920,10 +942,9 @@
       const body=haPayload(false);
       const json=JSON.stringify(body);
       if(json===haStored) return null;
-      return postJson('/api/ha-config',body).then(r=>{
-        if(!r.ok) throw new Error('Home Assistant: HTTP '+r.status);
+      return postJson('/api/ha-config',body).then(haCheckReply).then(()=>{
         haStored=json; haPreviewSent=false;
-      });
+      }).catch(e=>{ throw new Error('Home Assistant: '+e.message); });
     }
 
     /* Enable-toggle: shows or hides the page on the device right away as a

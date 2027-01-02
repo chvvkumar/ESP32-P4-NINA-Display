@@ -35,7 +35,11 @@ static const char *TAG = "octoprint";
 #define OCTO_HTTP_TIMEOUT_MS   8000
 #define OCTO_JSON_MAX          65536          /* /api/job and friends are tiny */
 #define OCTO_IMAGE_MAX         (512 * 1024)   /* thumbnail ~45KB, webcam ~34KB */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define OCTO_IMG_MAX_DIM       1280           /* a 1280x720 webcam must pass   */
+#else
 #define OCTO_IMG_MAX_DIM       1024           /* reject anything larger        */
+#endif
 #define OCTO_CONN_TIER_MS      30000          /* /api/connection slow tier     */
 #define OCTO_MAX_BASE_LEN      128            /* octoprint_url[128]            */
 #define OCTO_MAX_GCODE_PATH    128            /* longest job path we will encode */
@@ -728,6 +732,11 @@ void octoprint_client_poll(const char *base_url, const char *api_key,
         snprintf(origin, sizeof(origin), "local");
     }
 
+    /* Display name: the last path component. A long name is cut short. */
+    const char *slash = strrchr(file_path, '/');
+    snprintf(local.file_name, sizeof(local.file_name), "%.*s",
+             (int)sizeof(local.file_name) - 1, slash ? slash + 1 : file_path);
+
     /* progress.completion is a PERCENTAGE 0..100 on a live server (the sample
      * in docs/octoprint api/job.rst shows a 0..1 fraction, which the running
      * API does not match -- verified against OctoPrint 1.11.x). Stored as sent;
@@ -895,8 +904,9 @@ void octoprint_client_poll(const char *base_url, const char *api_key,
         /* Carry the image ownership across the wholesale copy: the new buffer
          * (retiring the old one), nothing at all (source switch), or the
          * existing one untouched. The carried buffer may legitimately be NULL
-         * for the webcam source: the UI consumes (frees+NULLs) the original
-         * under the lock once it has scaled it (see octoprint_client.h). */
+         * for the webcam source: on square and round the UI consumes
+         * (frees+NULLs) the original under the lock once it has scaled it; on
+         * landscape it leaves it here (see octoprint_client.h). */
         local.mutex = data->mutex;
         if (src_stale || new_img || drop_img) {
             /* local came from reset_defaults(), so its image fields are already
@@ -924,8 +934,9 @@ void octoprint_client_poll(const char *base_url, const char *api_key,
         /* Why the slot looks the way it does. A pass that ran with the page
          * inactive fetched nothing, so it carries the previous verdict --
          * local came from reset_defaults() and would otherwise reset it to
-         * PENDING. Webcam has no "held" case for a fresh fetch: the UI frees
-         * the original after scaling, so a NULL image_buf there is normal. */
+         * PENDING. Webcam has no "held" case for a fresh fetch: on square and
+         * round the UI frees the original after scaling, so a NULL image_buf
+         * there is normal. */
         if (src_stale) {
             /* Back to "loading" until the next pass lands the new source. */
             local.image_status = OCTO_IMG_PENDING;

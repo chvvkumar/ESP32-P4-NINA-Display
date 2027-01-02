@@ -8,14 +8,19 @@
  * every colour; a card builder creates and places widgets and writes the
  * handles below. A builder may leave any handle NULL and the update path null
  * checks it, which is how the round card drops the numbers its rings already
- * tell. Only included by nina_summary.c and nina_summary_round.c.
+ * tell. Only included by nina_summary.c, nina_summary_round.c and
+ * nina_summary_landscape.c.
  */
 
 #include <stdint.h>
 
 #include "lvgl.h"
 
+#include "nina_client.h"
 #include "nina_subbar.h"
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "summary_land_geom.h"
+#endif
 
 /* ── Per-card widget references ────────────────────────────────────── */
 typedef struct {
@@ -96,6 +101,22 @@ typedef struct {
     char round_filter[48];         /* already recoloured, e.g. "#00E5FF Oiii#" */
     char round_hfr[24];            /* "HFR 1.67" */
     char round_time[28];           /* "137/300 s", or "--" when not exposing */
+
+    /* Landscape shape handles (nina_summary_landscape.c). All NULL on square
+     * and round. land_shot doubles as the "this is a landscape card" test. */
+    lv_obj_t *land_box;            /* row box, or the upper box of the one-rig page */
+    lv_obj_t *land_box_b;          /* lower box of the one-rig page */
+    lv_obj_t *land_shot;           /* picture box */
+    lv_obj_t *land_img;            /* picture, centred in land_shot */
+    lv_obj_t *lbl_cam;             /* camera name, one-rig page only */
+    lv_obj_t *lbl_time_title;      /* "Exposure", one-rig page only */
+    lv_obj_t *lbl_time;            /* "231 / 300 s", or the running step */
+    lv_obj_t *bar_seq;             /* sequence progress */
+    lv_obj_t *lbl_count;           /* "128 / 240" */
+    lv_obj_t *lbl_stars, *lbl_left, *lbl_done;   /* one-rig page only */
+    lv_obj_t *land_spark[2];       /* RMS and HFR graphs, one-rig page only */
+    lv_obj_t *land_off_icon, *lbl_off_title, *lbl_off_hint;
+    uint8_t   land_style;          /* sum_land_style_t */
 } summary_card_t;
 
 /* The shipped glass card style, owned and re-themed by nina_summary.c. */
@@ -141,3 +162,39 @@ void nina_summary_round_fit_target(summary_card_t *sc);
  * label's text in place. LVGL lock held by caller.
  */
 void nina_summary_round_fit_row(summary_card_t *sc, const char *text);
+
+/**
+ * @brief Remaining target time in words: "sets in 2:30" or "2:30 left".
+ *        Empty when NINA reports none.
+ */
+void summary_format_time_left(const nina_client_t *d, char *out, size_t n);
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/**
+ * @brief Build one landscape card: every widget of all row styles, unplaced.
+ *
+ * nina_summary_landscape_apply() places them. LVGL lock held by caller, as for
+ * all functions below.
+ */
+void nina_summary_landscape_create_card(summary_card_t *sc, lv_obj_t *parent, int slot);
+
+/**
+ * @brief Place the cards on their rows. A card whose style and rectangle did
+ *        not change is left alone. @p rows is indexed by slot.
+ */
+void nina_summary_landscape_apply(summary_card_t *cards, const sum_land_row_t *rows, int n);
+
+/**
+ * @brief Write the fields only landscape has, after the shared update code.
+ *
+ * Also writes the rig and target names, which landscape fits and splits
+ * itself. The caller holds the instance's data lock.
+ */
+void nina_summary_landscape_update(summary_card_t *sc, const nina_client_t *d, int slot);
+
+/** @brief Write the text of an offline row. */
+void nina_summary_landscape_set_offline(summary_card_t *sc, int slot);
+
+/** @brief Repaint the landscape-only handles in the current theme. */
+void nina_summary_landscape_apply_theme(summary_card_t *sc);
+#endif

@@ -4,6 +4,7 @@
  */
 
 #include "jpeg_utils.h"
+#include "image_fit.h"
 #include "driver/jpeg_decode.h"
 #include "driver/ppa.h"
 #include "esp_heap_caps.h"
@@ -805,6 +806,53 @@ esp_err_t ppa_srm_rgb565(ppa_srm_job_t *job)
         job->out_h = oh;
     }
     return err;
+}
+
+uint8_t *ppa_fit_rgb565(const uint8_t *src, uint32_t w, uint32_t h,
+                        uint32_t box_w, uint32_t box_h,
+                        uint32_t *out_w, uint32_t *out_h, size_t *out_size)
+{
+    if (!src || !out_w || !out_h || !out_size) return NULL;
+
+    image_fit_t fit;
+    if (!image_fit_pick_contain(w, h, box_w, box_h, &fit)) return NULL;
+
+    size_t need = (((size_t)fit.out_w * fit.out_h * 2) + 127) & ~(size_t)127;
+    uint8_t *dst = heap_caps_aligned_calloc(128, 1, need, MALLOC_CAP_SPIRAM);
+    if (!dst) {
+        ESP_LOGE(TAG, "Failed to allocate %zu bytes for PPA output", need);
+        return NULL;
+    }
+    /* Write the zero lines back before the driver's M2C invalidate (see
+     * ppa_scale_rgb565). */
+    esp_cache_msync(dst, need, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+
+    ppa_srm_job_t job = {
+        .src = src,
+        .src_stride_px = w,
+        .src_h = h,
+        .block_w = fit.block_w,
+        .block_h = fit.block_h,
+        .dst = dst,
+        .dst_buf_size = need,
+        .dst_w = fit.out_w,
+        .dst_h = fit.out_h,
+        .scale_n16 = fit.n16,
+    };
+    esp_err_t err = ppa_srm_rgb565(&job);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "PPA fit %lux%lu -> %lux%lu failed: %s",
+                 (unsigned long)w, (unsigned long)h,
+                 (unsigned long)fit.out_w, (unsigned long)fit.out_h,
+                 esp_err_to_name(err));
+        free(dst);
+        return NULL;
+    }
+
+    *out_w = fit.out_w;
+    *out_h = fit.out_h;
+    *out_size = need;
+    return dst;
 }
 
 // =============================================================================

@@ -26,7 +26,9 @@
  * octoprint_layout_ops_t::image_cover -- so the descriptor binds 1:1 and LVGL
  * never runs its software transform (which is what put the horizontal seams on
  * the hero); a cover-sized copy is cropped by the hero's own clip. It is re-made
- * only when the frame or the box changes, not per update. The target box is the
+ * only when the frame or the box changes, not per update. On landscape the copy
+ * is one PPA pass (ppa_fit_rgb565()) instead of the bilinear scaler: the whole
+ * picture, in 1/16 steps, centred by the hero. The target box is the
  * one cached by the previous commit pass (reading LVGL layout needs the display
  * lock); a first frame or a moved box costs one skipped update cycle, not a
  * scale under the display lock.
@@ -48,6 +50,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -96,6 +99,9 @@ static lv_opa_t s_content_opa = LV_OPA_COVER;
 static uint8_t       *s_img_copy = NULL;
 static uint16_t       s_fit_w    = 0;
 static uint16_t       s_fit_h    = 0;
+/* The hero box s_img_copy was staged for. A different current box re-stages. */
+static uint16_t       s_fit_box_w = 0;
+static uint16_t       s_fit_box_h = 0;
 static lv_image_dsc_t s_img_dsc;
 
 /* Which octoprint_image_source produced s_img_copy (-1 = none). Display-lock
@@ -167,13 +173,21 @@ static void set_txt(lv_obj_t *obj, const char *text)
     if (!obj || !text) {
         return;
     }
-    /* Dirty guard (precedent: nina_empty_state.c): with FULL_REFRESH every
-     * label invalidation repaints the whole 720x720 frame, so skip the set
-     * when the text is unchanged. */
-    const char *cur = lv_label_get_text(obj);
-    if (cur && strcmp(cur, text) == 0) {
+    /* Dirty guard: with FULL_REFRESH every label invalidation repaints the
+     * whole frame, so skip the set when the text is unchanged. The label's own
+     * text cannot be compared: LVGL writes the dots of a cut text into it. The
+     * hash of the source text (FNV-1a) is kept in the label's user data, 0 on a
+     * new label.
+     * ponytail: two texts with the same 32-bit hash in a row would leave the
+     * old one up, keep full copies if that is ever seen. */
+    uint32_t hash = 2166136261u;
+    for (const char *p = text; *p; p++) {
+        hash = (hash ^ (uint8_t)*p) * 16777619u;
+    }
+    if ((uintptr_t)lv_obj_get_user_data(obj) == hash) {
         return;
     }
+    lv_obj_set_user_data(obj, (void *)(uintptr_t)hash);
     lv_label_set_text(obj, text);
 }
 
@@ -231,10 +245,12 @@ static void free_img_copy(void)
     if (s_w.img_hero) {
         lv_image_set_src(s_w.img_hero, NULL);
     }
-    heap_caps_free(s_img_copy);
+    free(s_img_copy);
     s_img_copy = NULL;
     s_fit_w    = 0;
     s_fit_h    = 0;
+    s_fit_box_w = 0;
+    s_fit_box_h = 0;
     s_copy_src = -1;
     memset(&s_img_dsc, 0, sizeof(s_img_dsc));
     /* The cached box may belong to a tree this call is tearing down
@@ -530,7 +546,8 @@ static lv_obj_t *octo_w_chip(lv_obj_t *parent, const char *text,
 
     lv_obj_t *dot = lv_obj_create(chip);
     lv_obj_remove_style_all(dot);
-    lv_obj_remove_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
+    /* Not clickable: a tap on the dot goes to the page (readings toggle). */
+    lv_obj_remove_flag(dot, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(dot, 6, 6);
     lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
@@ -628,7 +645,7 @@ lv_obj_t *octo_w_state_line(lv_obj_t *parent, octoprint_widgets_t *w)
 
     w->state_dot = lv_obj_create(line);
     lv_obj_remove_style_all(w->state_dot);
-    lv_obj_remove_flag(w->state_dot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(w->state_dot, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_size(w->state_dot, 8, 8);
     lv_obj_set_style_radius(w->state_dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(w->state_dot, LV_OPA_COVER, 0);
@@ -641,7 +658,19 @@ lv_obj_t *octo_w_state_line(lv_obj_t *parent, octoprint_widgets_t *w)
 
 /* ── Layout dispatch ──────────────────────────────────────────────────── */
 
-#if !CONFIG_NINA_FAMILY_ROUND
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Indexed like the square table below. "Immersive image" (2) has no landscape
+ * composition and draws Floating overlay; the stored value is not rewritten. */
+static const octoprint_layout_ops_t *const s_layouts[OCTO_LAYOUT_COUNT] = {
+    &octoprint_layout_grid_landscape,
+    &octoprint_layout_grid_landscape,      /* retired alias */
+    &octoprint_layout_overlay_landscape,   /* stored "Immersive image" */
+    &octoprint_layout_grid_landscape,      /* retired alias */
+    &octoprint_layout_grid_landscape,      /* retired alias */
+    &octoprint_layout_overlay_landscape,
+    &octoprint_layout_letterbox_landscape,
+};
+#elif !CONFIG_NINA_FAMILY_ROUND
 /* Square only. The round arm in build_content() names the two round builders
  * outright, so on the round build this table has no reader left and an
  * unguarded copy warns as an unused static (spec addendum section 6 rule 2). */
@@ -706,8 +735,13 @@ static void build_content(void)
      * replaces the explicit offset: on square a 720 root centred in
      * main_cont's 688 content box lands at -16,-16 and a 688 root at 0,0,
      * which is exactly what the two branches produced. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Every landscape layout places its parts in panel pixels. */
+    lv_obj_set_size(s_root, screen_w(), screen_h());
+#else
     int size = ops->full_bleed ? screen_size() : OCTO_W;
     lv_obj_set_size(s_root, size, size);
+#endif
     lv_obj_center(s_root);
 
     s_content = octo_w_row(s_root, false, OCTO_GAP);
@@ -948,6 +982,7 @@ static void temp_update(octo_temp_el_t *t, float actual, float target)
     }
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /**
  * Scale @p src_w x @p src_h to the @p bw x @p bh box, keeping the aspect: FIT
  * (whole frame inside the box, bands) when @p cover is false, COVER (box filled
@@ -955,18 +990,9 @@ static void temp_update(octo_temp_el_t *t, float actual, float target)
  * no LVGL reads, so it is callable with or without the display lock. Returns
  * false for a degenerate box (< 8 px: unlaid) or source.
  *
- * Idempotent in BOTH modes: re-running it on its own output for the same box
- * returns that output unchanged. The commit pass relies on that to detect a
- * moved box without knowing the source dimensions. It holds because the
- * limiting axis is assigned the box edge exactly rather than computed, so the
- * second pass scales by exactly 1.
- *
  * COVER guard: a very lopsided source (a tall thumbnail) would cover a 720
  * square with an enormous copy, so anything past 2 * screen_size() on either axis
- * falls back to FIT for that frame. The decision depends only on the aspect and
- * the box, never on the size, so the fallback is idempotent too: re-running
- * COVER on a fitted copy of the same aspect trips the same guard and returns
- * the fit size unchanged.
+ * falls back to FIT for that frame.
  */
 static bool fit_into_box(uint16_t src_w, uint16_t src_h, int32_t bw, int32_t bh,
                          bool cover, uint16_t *out_w, uint16_t *out_h)
@@ -1038,6 +1064,7 @@ static bool fit_into_box(uint16_t src_w, uint16_t src_h, int32_t bw, int32_t bh,
     *out_h = (uint16_t)h;
     return true;
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /**
  * Frame staged by stage_image() under the client lock, committed (or
@@ -1047,11 +1074,18 @@ static bool fit_into_box(uint16_t src_w, uint16_t src_h, int32_t bw, int32_t bh,
 typedef struct {
     uint8_t *buf;       /* 128-aligned PSRAM RGB565, w*h; NULL = nothing staged */
     uint16_t w, h;
+    uint16_t box_w, box_h; /* hero box the copy was made for */
     int8_t   src;       /* octoprint_image_source that produced it */
     bool     consumed;  /* set on commit: the caller must not free buf */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    bool     failed;    /* the fit was tried and failed: retry next update only */
+#endif
 } octo_staged_t;
 
 /**
+ * Landscape runs one ppa_fit_rgb565() pass here; the bilinear notes below are
+ * about square and round.
+ *
  * Phase A of the image path: produce the bilinear-scaled copy WITHOUT the
  * display lock, so the resample never stalls the flush task. Runs under the
  * client lock only. The target size comes from the hero box cached by the
@@ -1116,9 +1150,37 @@ static void stage_image(octoprint_data_t *data, octo_staged_t *st)
         return;   /* current copy still matches this frame and box */
     }
 
+    /* One read of the box, so the copy and its recorded box always agree. */
+    const uint16_t box_w = s_box_w;
+    const uint16_t box_h = s_box_h;
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (box_w < 8 || box_h < 8) {
+        return;   /* hero box not cached yet -- scale on the next cycle */
+    }
+    /* One hardware pass: the whole picture, no crop. The size steps in 1/16, so
+     * the copy can be a little smaller than the box; the hero centres it. */
+    uint32_t out_w = 0, out_h = 0;
+    size_t out_size = 0;
+    int64_t t0 = esp_timer_get_time();
+    uint8_t *buf = ppa_fit_rgb565(data->image_buf, data->image_w, data->image_h,
+                                  box_w, box_h, &out_w, &out_h, &out_size);
+    if (!buf) {
+        ESP_LOGW(TAG, "hero fit %ux%u failed",
+                 (unsigned)data->image_w, (unsigned)data->image_h);
+        st->failed = true;
+        return;   /* new_image stays set, so the next cycle retries */
+    }
+    const uint16_t fit_w = (uint16_t)out_w;
+    const uint16_t fit_h = (uint16_t)out_h;
+    ESP_LOGD(TAG, "hero scale %ux%u -> %ux%u in %lld us",
+             (unsigned)data->image_w, (unsigned)data->image_h,
+             (unsigned)fit_w, (unsigned)fit_h,
+             esp_timer_get_time() - t0);
+#else
     uint16_t fit_w = 0, fit_h = 0;
     if (!fit_into_box(data->image_w, data->image_h,
-                      (int32_t)s_box_w, (int32_t)s_box_h, s_img_cover,
+                      (int32_t)box_w, (int32_t)box_h, s_img_cover,
                       &fit_w, &fit_h)) {
         return;   /* hero box not cached yet -- scale on the next cycle */
     }
@@ -1145,10 +1207,13 @@ static void stage_image(octoprint_data_t *data, octo_staged_t *st)
              (unsigned)data->image_w, (unsigned)data->image_h,
              (unsigned)fit_w, (unsigned)fit_h,
              esp_timer_get_time() - t0);
+#endif
 
-    st->buf = buf;
-    st->w   = fit_w;
-    st->h   = fit_h;
+    st->buf   = buf;
+    st->w     = fit_w;
+    st->h     = fit_h;
+    st->box_w = box_w;
+    st->box_h = box_h;
     /* The label comes off the FRAME, never off live config: during a source
      * toggle config already says "webcam" while this buffer is still the
      * G-code preview, and tagging it 1 would both draw it as the webcam and
@@ -1161,13 +1226,42 @@ static void stage_image(octoprint_data_t *data, octo_staged_t *st)
      * other reader can hold it). The thumbnail original stays with the client
      * on purpose -- it is what a layout change re-fits from without a refetch.
      * If the commit is then skipped (display-lock timeout, moved box), the
-     * webcam frame is simply lost; the next poll fetches a fresh one. */
+     * webcam frame is simply lost; the next poll fetches a fresh one.
+     *
+     * Landscape keeps it, like the thumbnail: there a fault card shrinks the
+     * picture box, and the picture on screen has to be fitted again even when
+     * no new frame comes (webcam or link down). The client frees it when the
+     * next frame lands or the page is left. */
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
     if (st->src == 1) {
         heap_caps_free(data->image_buf);
         data->image_buf = NULL;
         data->image_w   = 0;
         data->image_h   = 0;
     }
+#endif
+}
+
+/** Measure the picture box for the next stage pass. Reads LVGL layout, hence
+ *  display lock only. False while the box is not laid out yet. */
+static bool cache_box(void)
+{
+    lv_obj_update_layout(s_w.img_hero);
+    int32_t bw = lv_obj_get_content_width(s_w.img_hero);
+    int32_t bh = lv_obj_get_content_height(s_w.img_hero);
+    if (bw < 8 || bh < 8) {
+        return false;
+    }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const int32_t max_w = screen_w();
+    const int32_t max_h = screen_h();
+#else
+    const int32_t max_w = screen_size();
+    const int32_t max_h = screen_size();
+#endif
+    s_box_w = (uint16_t)((bw > max_w) ? max_w : bw);
+    s_box_h = (uint16_t)((bh > max_h) ? max_h : bh);
+    return true;
 }
 
 /**
@@ -1204,6 +1298,7 @@ static void image_update(octoprint_data_t *data, octo_staged_t *st,
         if (s_img_copy && s_copy_src == 1 &&
             app_config_get()->octoprint_image_source == 1 &&
             data->image_status != OCTO_IMG_PENDING) {
+            cache_box();   /* it can move on a pass that brings no picture */
             return;
         }
         free_img_copy();
@@ -1213,16 +1308,7 @@ static void image_update(octoprint_data_t *data, octo_staged_t *st,
         return;
     }
 
-    /* Refresh the box cache for the next stage pass (reads LVGL layout, hence
-     * display-lock only). */
-    lv_obj_update_layout(s_w.img_hero);
-    int32_t bw = lv_obj_get_content_width(s_w.img_hero);
-    int32_t bh = lv_obj_get_content_height(s_w.img_hero);
-    bool box_known = (bw >= 8 && bh >= 8);
-    if (box_known) {
-        s_box_w = (uint16_t)((bw > screen_size()) ? screen_size() : bw);
-        s_box_h = (uint16_t)((bh > screen_size()) ? screen_size() : bh);
-    }
+    bool box_known = cache_box();
 
     if (st->buf && box_known) {
         /* Commit: unbind, swap the pointer, rebind. Cheap -- the scale already
@@ -1233,6 +1319,8 @@ static void image_update(octoprint_data_t *data, octo_staged_t *st,
         st->consumed = true;
         s_fit_w      = st->w;
         s_fit_h      = st->h;
+        s_fit_box_w  = st->box_w;
+        s_fit_box_h  = st->box_h;
         s_copy_src   = st->src;
 
         s_img_dsc.data          = s_img_copy;
@@ -1249,14 +1337,11 @@ static void image_update(octoprint_data_t *data, octo_staged_t *st,
          * stage or commit keeps the flag set and retries. */
         data->new_image = false;
 
-        /* Verify the box the stage pass targeted is still this box: a fit is
-         * idempotent, so a changed result means the box moved in between.
-         * Commit anyway (a slightly off-size frame beats a lost one; CENTER
-         * shows it un-stretched) and rescale on the next cycle. */
-        uint16_t vw = 0, vh = 0;
-        s_need_rescale = !(fit_into_box(st->w, st->h, bw, bh, s_img_cover,
-                                        &vw, &vh) &&
-                           vw == st->w && vh == st->h);
+        /* Verify the box the stage pass targeted is still this box. Commit
+         * anyway if not (a slightly off-size frame beats a lost one; CENTER
+         * shows it un-stretched) and rescale on the next cycle. Compared as
+         * boxes: a PPA fit of a fitted picture comes out a different size. */
+        s_need_rescale = (s_fit_box_w != s_box_w || s_fit_box_h != s_box_h);
     } else if (st->buf) {
         /* Box unlaid: discard (the caller frees) and rescale next cycle. */
         s_need_rescale = true;
@@ -1264,9 +1349,7 @@ static void image_update(octoprint_data_t *data, octo_staged_t *st,
         /* Nothing staged this pass; check the on-screen copy against the box
          * so a layout move re-fits the retained thumbnail. new_image alone
          * already re-triggers the stage pass, no flag needed for it. */
-        uint16_t vw = 0, vh = 0;
-        if (!(fit_into_box(s_fit_w, s_fit_h, bw, bh, s_img_cover, &vw, &vh) &&
-              vw == s_fit_w && vh == s_fit_h)) {
+        if (s_fit_box_w != s_box_w || s_fit_box_h != s_box_h) {
             s_need_rescale = true;
         }
     }
@@ -1427,6 +1510,10 @@ static void page_update_locked(octoprint_data_t *data, octo_staged_t *st,
         set_txt(s_w.lbl_finish, data->eta[0] ? data->eta : "--");
     }
 
+    /* -- file name --------------------------------------------------------- */
+    set_txt(s_w.lbl_file, data->file_name);
+    set_hidden(s_w.file_cell, data->file_name[0] == '\0');
+
     /* -- identity / state -------------------------------------------------- */
     const char *state_str = state_text(data);
     set_txt(s_w.lbl_state, state_str);
@@ -1468,6 +1555,11 @@ static void page_update_locked(octoprint_data_t *data, octo_staged_t *st,
     if (s_w.state_dot) {
         lv_obj_set_style_bg_color(s_w.state_dot, lv_color_hex(state_col), 0);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (s_w.lbl_state) {
+        lv_obj_set_style_text_color(s_w.lbl_state, lv_color_hex(state_col), 0);
+    }
+#endif
     /* Round Immersive only: rim_crown/rim_state_arclabel are the page's one
      * status element (no conn chip built there), so a closed serial link or a
      * stale source turns them alert colored instead of leaving the crown grey
@@ -1532,6 +1624,9 @@ static void page_update_locked(octoprint_data_t *data, octo_staged_t *st,
         } else {
             set_txt(s_w.lbl_error, fault_text);
         }
+    } else if (stale && s_w.strip_shows_stale) {
+        set_txt(s_w.lbl_error, "RECONNECTING");
+        fault = true;
     }
     if (fault) {
         if (s_w.lbl_error) {
@@ -1552,12 +1647,10 @@ static void page_update_locked(octoprint_data_t *data, octo_staged_t *st,
     image_update(data, st, out_retired);
 }
 
-void octoprint_page_update(octoprint_data_t *data)
+/** One stage and commit pass. False when the display lock was not free, or on
+ *  landscape when the picture could not be fitted. */
+static bool page_update_pass(octoprint_data_t *data)
 {
-    if (!s_root || !data) {
-        return;
-    }
-
     /* Phase A -- the caller holds the client lock, NOT the display lock: the
      * bilinear resample runs here so it cannot stall the flush task. */
     octo_staged_t staged;
@@ -1567,7 +1660,8 @@ void octoprint_page_update(octoprint_data_t *data)
      * client OUTSIDE, display INSIDE; never reverse). Only cheap widget and
      * descriptor work happens under it. */
     uint8_t *retired = NULL;
-    if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+    bool locked = bsp_display_lock(LVGL_LOCK_TIMEOUT_MS);
+    if (locked) {
         page_update_locked(data, &staged, &retired);
         bsp_display_unlock();
     }
@@ -1575,11 +1669,33 @@ void octoprint_page_update(octoprint_data_t *data)
     /* Free only after the display lock is released (established pattern), so
      * the flush task can never be rendering from either buffer. */
     if (retired) {
-        heap_caps_free(retired);
+        free(retired);
     }
     if (staged.buf && !staged.consumed) {
-        heap_caps_free(staged.buf);
+        free(staged.buf);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    return locked && !staged.failed;
+#else
+    return locked;
+#endif
+}
+
+void octoprint_page_update(octoprint_data_t *data)
+{
+    if (!s_root || !data) {
+        return;
+    }
+    bool done = page_update_pass(data);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* This update moved the picture box (a fault card came or went), after the
+     * picture was fitted to the old one. Fit it again now, not a cycle later. */
+    if (done && s_need_rescale && data->image_buf) {
+        page_update_pass(data);
+    }
+#else
+    (void)done;
+#endif
 }
 
 /* ── Theme ────────────────────────────────────────────────────────────── */

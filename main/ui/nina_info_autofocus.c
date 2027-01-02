@@ -66,8 +66,17 @@ void build_autofocus_content(lv_obj_t *content) {
 
     int gb = current_theme ? app_config_get()->color_brightness : 100;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* One card holds the plot and, under it, the position labels. */
+    info_land_frame(content);
+    lv_obj_t *chart_card = info_land_card(content, 0, 0, 992, INFO_LAND_MAIN_H, NULL);
+    lv_obj_set_style_pad_all(chart_card, AF_CHART_PAD, 0);
+#else
+    lv_obj_t *chart_card = content;
+#endif
+
     /* ── Chart area (simple container, chart fills it) ── */
-    lv_obj_t *chart_area = lv_obj_create(content);
+    lv_obj_t *chart_area = lv_obj_create(chart_card);
     lv_obj_remove_style_all(chart_area);
     lv_obj_set_width(chart_area, LV_PCT(100));
     lv_obj_set_flex_grow(chart_area, 1);
@@ -93,6 +102,11 @@ void build_autofocus_content(lv_obj_t *content) {
         lv_obj_set_style_line_color(af_chart, lv_color_hex(current_theme->bento_border), LV_PART_MAIN);
         lv_obj_set_style_line_width(af_chart, 1, LV_PART_MAIN);
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The card draws the panel and its border. */
+    lv_obj_set_style_bg_opa(af_chart, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(af_chart, 0, 0);
+#endif
 
     /* AF data series — Red Night gets muted red, normal gets orange */
     uint32_t series_color = theme_is_red_night(current_theme)
@@ -176,7 +190,7 @@ void build_autofocus_content(lv_obj_t *content) {
     ui_set_theme_text_color(lbl_loading, UI_THEME_COLOR(label_color));
 
     /* ── X-axis labels row (below chart) ── */
-    x_label_row = lv_obj_create(content);
+    x_label_row = lv_obj_create(chart_card);
     lv_obj_remove_style_all(x_label_row);
     lv_obj_set_width(x_label_row, LV_PCT(100));
     lv_obj_set_height(x_label_row, LV_SIZE_CONTENT);
@@ -192,6 +206,12 @@ void build_autofocus_content(lv_obj_t *content) {
 
     lbl_x_max = ui_label(x_label_row, "", &lv_font_montserrat_16, UI_THEME_COLOR(label_color));
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_t *foot = info_land_foot(content, NULL);
+    lbl_x_title   = ui_label(foot, "Focuser Position", &lv_font_montserrat_22,
+                             UI_THEME_COLOR(label_color));
+    lbl_af_status = ui_label(foot, "", &lv_font_montserrat_22, UI_THEME_COLOR(text_color));
+#else
     /* ── X-axis title ── */
     lbl_x_title = lv_label_create(content);
     lv_label_set_text(lbl_x_title, "Focuser Position");
@@ -202,6 +222,7 @@ void build_autofocus_content(lv_obj_t *content) {
 
     /* ── Status row ── */
     lbl_af_status = ui_label(content, "", &lv_font_montserrat_18, UI_THEME_COLOR(text_color));
+#endif
 }
 
 /* ── Populate ──────────────────────────────────────────────────────── */

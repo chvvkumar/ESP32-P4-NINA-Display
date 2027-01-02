@@ -46,6 +46,7 @@ static lv_obj_t *lbl_w_wind       = NULL;
 static lv_obj_t *lbl_w_cloud      = NULL;
 static lv_obj_t *lbl_w_sqm        = NULL;
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* ── Weather stat block helper ───────────────────────────────────── */
 
 static lv_obj_t *make_weather_block(lv_obj_t *parent, const char *title,
@@ -70,6 +71,7 @@ static lv_obj_t *make_weather_block(lv_obj_t *parent, const char *title,
     *out_val = lbl_val;
     return block;
 }
+#endif
 
 /* ── Build content ───────────────────────────────────────────────── */
 
@@ -82,6 +84,46 @@ void build_camera_content(lv_obj_t *content) {
     card_weather_obj = lbl_w_temp = lbl_w_humidity = lbl_w_dewpt = NULL;
     lbl_w_wind = lbl_w_cloud = lbl_w_sqm = NULL;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const lv_font_t *f22 = &lv_font_montserrat_22;
+    info_land_frame(content);
+
+    lv_obj_t *card = info_land_card(content, 0, 0, 356, INFO_LAND_MAIN_H, "SENSOR");
+    lbl_sensor_name = info_land_kv(card, "Name", &lv_font_montserrat_20);
+    lbl_resolution  = info_land_kv(card, "Resolution", f22);
+    lbl_pixel_size  = info_land_kv(card, "Pixel Size", f22);
+    lbl_bit_depth   = info_land_kv(card, "Bit Depth", f22);
+    lbl_sensor_type = info_land_kv(card, "Sensor", f22);
+
+    card = info_land_card(content, 370, 0, 262, INFO_LAND_MAIN_H, "COOLING");
+    lbl_temp        = info_land_kv(card, "Temp", f22);
+    lbl_target_temp = info_land_kv(card, "Target", f22);
+    lbl_cooler      = info_land_kv(card, "Cooler", f22);
+    lbl_at_target   = info_land_kv(card, "At Target", f22);
+    lbl_dew_heater  = info_land_kv(card, "Dew Heater", f22);
+
+    card = info_land_card(content, 646, 0, 346, 159, "EXPOSURE");
+    lbl_cam_state = info_land_kv(card, "State", f22);
+    lbl_download  = info_land_kv(card, "Download", f22);
+    lbl_binning   = info_land_kv(card, "Binning", f22);
+
+    card = info_land_card(content, 646, 173, 346, 199, "SETTINGS");
+    lbl_gain      = info_land_kv(card, "Gain", f22);
+    lbl_offset    = info_land_kv(card, "Offset", f22);
+    lbl_readout   = info_land_kv(card, "Readout", f22);
+    lbl_usb_limit = info_land_kv(card, "USB Limit", f22);
+
+    /* Weather: hidden until the rig reports it. */
+    card_weather_obj = info_land_foot(content, NULL);
+    lv_obj_set_style_pad_hor(card_weather_obj, 10, 0);
+    lv_obj_add_flag(card_weather_obj, LV_OBJ_FLAG_HIDDEN);
+    lbl_w_temp     = info_land_cell(card_weather_obj, "TEMP", &lv_font_montserrat_30);
+    lbl_w_humidity = info_land_cell(card_weather_obj, "HUMIDITY", &lv_font_montserrat_30);
+    lbl_w_dewpt    = info_land_cell(card_weather_obj, "DEW PT", &lv_font_montserrat_30);
+    lbl_w_wind     = info_land_cell(card_weather_obj, "WIND", &lv_font_montserrat_30);
+    lbl_w_cloud    = info_land_cell(card_weather_obj, "CLOUD", &lv_font_montserrat_30);
+    lbl_w_sqm      = info_land_cell(card_weather_obj, "SQM", &lv_font_montserrat_30);
+#else
     /* Content uses column flow */
     lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(content, 10, 0);
@@ -191,6 +233,7 @@ void build_camera_content(lv_obj_t *content) {
         make_weather_block(w_row2, "CLOUD", &lbl_w_cloud);
         make_weather_block(w_row2, "SQM",   &lbl_w_sqm);
     }
+#endif
 }
 
 /* ── Populate data ───────────────────────────────────────────────── */
@@ -326,6 +369,7 @@ void populate_camera_data(const camera_detail_data_t *data) {
 
 /* ── Theme update ────────────────────────────────────────────────── */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void apply_theme_to_children(lv_obj_t *obj);
 
 static void apply_theme_to_label_cam(lv_obj_t *obj) {
@@ -358,8 +402,13 @@ static void apply_theme_to_children(lv_obj_t *obj) {
         apply_theme_to_children(child);
     }
 }
+#endif
 
 void theme_camera_content(void) {
     if (!info_content || !current_theme) return;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    info_land_apply_theme(info_content);
+#else
     apply_theme_to_children(info_content);
+#endif
 }
