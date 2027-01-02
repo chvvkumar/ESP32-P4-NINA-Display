@@ -2,9 +2,15 @@
  * @file nina_layout_rail_landscape.c
  * @brief Layout 5 (Night rail) on the 1024x600 landscape panel.
  *
- * Names and the running seconds on the left, a small picture with the RMS and
- * HFR trends on the right, and across the full width the exposure rail with the
- * planned images under it, four readings and the power strip.
+ * Names across the top, two wide trend bands (RMS and HFR) on the left, the
+ * picture with the running seconds and the star count under it on the right,
+ * and across the full width the exposure rail with the planned images under it,
+ * four readings and the power strip.
+ *
+ * Every caption stands above its value. Both are left aligned when the value
+ * lies in the left half of the panel and right aligned in the right half. The
+ * readings row and the power strip differ: equal cells with centred texts, which
+ * keeps them even for any number of readings.
  *
  * The spine drives the rail (p->alt.bar_progress), the image blocks and the
  * seconds (p->alt.elapsed_cb) from its 200 ms tick, and adds the trend points.
@@ -20,46 +26,65 @@
 #include <string.h>
 
 #include "app_config.h"
+#include "nina_land_math.h"
 #include "nina_layout_common_landscape.h"
 #include "themes.h"
 #include "ui_landscape.h"
 #include "ui_text_fit.h"
 
 LV_FONT_DECLARE(lv_font_material_safety);
-LV_FONT_DECLARE(lv_font_hanken_black_182);
-LV_FONT_DECLARE(lv_font_hanken_bold_64);
+LV_FONT_DECLARE(lv_font_montserrat_num_84);
+LV_FONT_DECLARE(lv_font_montserrat_56);
 
-#define RL_X             32
-#define RL_W            960
-#define RL_NAME_W       616
+#define RL_X             24
+#define RL_W            976
+#define RL_RIGHT       1000
+#define RL_NAME_W       550
 
-/* Tap area of the seconds. The digits stand on the same baseline as "s". */
-#define RL_HERO_X        26
-#define RL_HERO_Y       172
-#define RL_HERO_W       440
-#define RL_HERO_H       190
-#define RL_HERO_BASE    331          /* baseline, panel pixels */
-#define RL_HERO_SPACE   (-4)
-#define RL_UNIT_GAP       4          /* 8 px less the digits' letter spacing */
+/* Trend bands: caption and value left, then the graph and its limit values, one
+ * tap area. */
+#define RL_VALUE_W      188
+#define RL_SPARK_X      220
+#define RL_SPARK_W      374
+#define RL_SPARK_H      144
+#define RL_SPARK_LBL_W   40
+#define RL_BAND_W       (RL_SPARK_X + RL_SPARK_W + NINA_LAND_SPARK_GAP + RL_SPARK_LBL_W - RL_X)
+#define RL_RMS_Y        100
+#define RL_HFR_Y        254
 
 /* Picture area: nina_layout_capture_request_size() asks for this size. */
-#define RL_PIC_X        673
-#define RL_PIC_Y         17
-#define RL_PIC_W        318
-#define RL_PIC_H        212
+#define RL_PIC_X        664
+#define RL_PIC_Y        100
+#define RL_PIC_W        336
+#define RL_PIC_H        224
 
-#define RL_VALUE_W      136          /* RMS and HFR value, up to the graph */
+#define RL_SEQ_W        142
+#define RL_STEP_X       816
+#define RL_STEP_W       184
 
-#define RL_FILTER_W     410
+/* Seconds under the picture, baseline at y 396. Four digits and "s" take up to
+ * 247 px, three digits 191 px. */
+#define RL_HERO_Y       325
+#define RL_HERO_W       252
+#define RL_HERO_H        83          /* line height of the digits */
+#define RL_UNIT_GAP       8
 
-#define RL_PWR_Y        526
-#define RL_PWR_H         66
+/* Star count beside the seconds. An exposure of 1000 s or more needs four
+ * digits, so the count then gets the narrow box. Both end at RL_RIGHT. */
+#define RL_STARS_W      140
+#define RL_STARS_W_LONG  84
+
+/* Readings row and power strip: equal cells across RL_W, texts centred. */
+#define RL_CELL_PAD       8
+#define RL_READ_CELLS     4
+#define RL_READ_W        (RL_W / RL_READ_CELLS - 2 * RL_CELL_PAD)
+#define RL_PWR_Y        534
+#define RL_PWR_H         56
 #define RL_PWR_CELLS      6
-#define RL_PWR_PAD        8
-#define RL_PWR_VALUE_W  110          /* room for "888.8W" at 26 px */
 
 enum {
-    RL_CAP_STARS, RL_CAP_RMS, RL_CAP_HFR, RL_CAP_FILTER, RL_CAP_DONE, RL_CAP_FLIP, RL_CAP_LIMIT,
+    RL_CAP_SEQ, RL_CAP_STEP, RL_CAP_STARS, RL_CAP_RMS, RL_CAP_HFR,
+    RL_CAP_FILTER, RL_CAP_DONE, RL_CAP_FLIP, RL_CAP_LIMIT,
     RL_CAP_N
 };
 
@@ -76,15 +101,27 @@ typedef struct {
     lv_obj_t *cell[RL_PWR_CELLS];
     lv_obj_t *pwr_value[RL_PWR_CELLS];
     lv_obj_t *pwr_title[RL_PWR_CELLS];
-    uint32_t  power_sig;             /* titles the cell widths were made for */
+    int       power_n;               /* number of cells the strip is laid out for */
 } rail_land_t;
 
 static rail_land_t s_rl[MAX_NINA_INSTANCES];
 
 static const lv_font_t *const RL_VALUE_LADDER[] = {
-    &lv_font_montserrat_44, &lv_font_montserrat_40, &lv_font_montserrat_36,
+    &lv_font_montserrat_56, &lv_font_montserrat_48, &lv_font_montserrat_44, &lv_font_montserrat_36,
 };
-#define RL_VALUE_LADDER_N  (int)(sizeof(RL_VALUE_LADDER) / sizeof(RL_VALUE_LADDER[0]))
+static const lv_font_t *const RL_STARS_LADDER[] = {
+    &lv_font_montserrat_44, &lv_font_montserrat_40, &lv_font_montserrat_36,
+    &lv_font_montserrat_30, &lv_font_montserrat_24, &lv_font_montserrat_20,
+};
+static const lv_font_t *const RL_SEQ_LADDER[] = {
+    &lv_font_montserrat_26, &lv_font_montserrat_24, &lv_font_montserrat_22,
+    &lv_font_montserrat_20, &lv_font_montserrat_18, &lv_font_montserrat_16,
+};
+#define RL_LADDER_N(l)  (int)(sizeof(l) / sizeof((l)[0]))
+
+/* Readings row: the name ladder from 32 px down. */
+#define RL_READ_LADDER    (&UI_FIT_LADDER_NAME[3])
+#define RL_READ_LADDER_N  (UI_FIT_LADDER_NAME_N - 3)
 
 static rail_land_t *rl_store(int inst)
 {
@@ -109,58 +146,33 @@ static void rl_elapsed_cb(dashboard_page_t *p, int secs)
 
 static void rl_build_hero(dashboard_page_t *p, rail_land_t *w, lv_obj_t *page)
 {
-    const lv_font_t *digits = &lv_font_hanken_black_182;
-    const lv_font_t *idle = &lv_font_hanken_bold_64;
-
-    const ui_land_rect_t box = { RL_HERO_X, RL_HERO_Y, RL_HERO_W, RL_HERO_H };
-    lv_obj_t *row = nina_land_secs_create(page, box, digits, RL_HERO_SPACE, RL_UNIT_GAP,
-        RL_HERO_Y + RL_HERO_H - RL_HERO_BASE - digits->base_line, LV_FLEX_ALIGN_START,
-        &p->alt.lbl_hero, &p->alt.lbl_hero_unit);
+    const lv_font_t *face = &lv_font_montserrat_num_84;
+    const ui_land_rect_t box = { RL_PIC_X, RL_HERO_Y, RL_HERO_W, RL_HERO_H };
+    lv_obj_t *row = nina_land_secs_create(page, box, face, 0, RL_UNIT_GAP, 0, LV_FLEX_ALIGN_START,
+                                          &p->alt.lbl_hero, &p->alt.lbl_hero_unit);
     nina_dashboard_bind_tap(row, NINA_TAP_EXPOSURE);
 
-    w->idle = nina_land_label(page, idle, "--", RL_HERO_X,
-                              RL_HERO_BASE + idle->base_line - idle->line_height,
-                              200, idle->line_height, LV_TEXT_ALIGN_LEFT);
+    w->idle = nina_land_label(page, face, "--", RL_PIC_X, RL_HERO_Y, 191, RL_HERO_H,
+                              LV_TEXT_ALIGN_LEFT);
 }
 
 /* ---- power strip --------------------------------------------------------- */
-
-/* Cell widths that add up to @p total. Each cell gets the room its text wants
- * (@p want) and an equal share of the rest. When the texts want more than there
- * is, every cell keeps @p min and the texts share what is left. */
-static void rl_cell_widths(const int *want, int n, int min, int total, int *out)
-{
-    if (n <= 0) return;
-    int sum = 0;
-    for (int i = 0; i < n; i++) sum += want[i];
-    const int rest = total - sum;
-    const int over = sum - n * min;
-    int used = 0;
-    for (int i = 0; i < n; i++) {
-        out[i] = (rest >= 0 || over <= 0)
-               ? want[i] + rest / n
-               : min + (want[i] - min) * (total - n * min) / over;
-        used += out[i];
-    }
-    out[n - 1] += total - used;
-}
 
 static void rl_build_power(rail_land_t *w, lv_obj_t *page)
 {
     w->power = nina_land_area(page, RL_X, RL_PWR_Y, RL_W, RL_PWR_H);
     nina_dashboard_bind_tap(w->power, NINA_TAP_POWER);
     for (int i = 0; i < RL_PWR_CELLS; i++) {
-        lv_obj_t *cell = nina_land_area(w->power, 0, 0, RL_W / RL_PWR_CELLS, RL_PWR_H);
-        lv_obj_set_style_pad_hor(cell, RL_PWR_PAD, 0);
+        lv_obj_t *cell = nina_land_area(w->power, 0, 2, RL_W / RL_PWR_CELLS, RL_PWR_H - 4);
+        lv_obj_set_style_pad_hor(cell, RL_CELL_PAD, 0);
         if (i > 0) {
             lv_obj_set_style_border_side(cell, LV_BORDER_SIDE_LEFT, 0);
             lv_obj_set_style_border_width(cell, 1, 0);
         }
         w->cell[i] = cell;
+        w->pwr_title[i] = nina_land_cap(cell, "", 0, 0, LV_PCT(100), LV_TEXT_ALIGN_CENTER);
         w->pwr_value[i] = nina_land_label(cell, &lv_font_montserrat_26, "",
-                                          0, 534 - RL_PWR_Y, LV_PCT(100), 30, LV_TEXT_ALIGN_CENTER);
-        w->pwr_title[i] = nina_land_label(cell, &lv_font_montserrat_16, "",
-                                          0, 564 - RL_PWR_Y, LV_PCT(100), 20, LV_TEXT_ALIGN_CENTER);
+                                          0, 19, LV_PCT(100), 30, LV_TEXT_ALIGN_CENTER);
         lv_obj_add_flag(cell, LV_OBJ_FLAG_HIDDEN);
     }
     lv_obj_add_flag(w->power, LV_OBJ_FLAG_HIDDEN);
@@ -174,31 +186,19 @@ static void rl_write_power(rail_land_t *w, const nina_client_t *d)
     nina_land_show(w->power, n > 0);
     if (n <= 0) return;
 
-    uint32_t sig = 2166136261u;                /* FNV-1a over all titles */
     for (int i = 0; i < n; i++) {
         ui_label_set_text(w->pwr_value[i], pw[i].value);
         ui_label_set_text(w->pwr_title[i], pw[i].title);
-        for (const char *c = pw[i].title; *c; c++) sig = (sig ^ (uint8_t)*c) * 16777619u;
-        sig = (sig ^ 0xffu) * 16777619u;
     }
-    if (sig == w->power_sig) return;
-    w->power_sig = sig;
+    if (n == w->power_n) return;
+    w->power_n = n;
 
-    int want[RL_PWR_CELLS], width[RL_PWR_CELLS];
-    const int frame = 2 * RL_PWR_PAD + 2;      /* padding, divider, rounding */
-    for (int i = 0; i < n; i++) {
-        lv_point_t size;
-        lv_text_get_size(&size, pw[i].title, &lv_font_montserrat_16, 0, 0,
-                         LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        want[i] = LV_MAX((int)size.x, RL_PWR_VALUE_W) + frame;
-    }
-    rl_cell_widths(want, n, RL_PWR_VALUE_W + frame, RL_W, width);
-    int x = 0;
+    /* The divider is the left border of a cell, so it sits on the cell edge. */
     for (int i = 0; i < RL_PWR_CELLS; i++) {
         if (i < n) {
-            lv_obj_set_pos(w->cell[i], x, 0);
-            lv_obj_set_width(w->cell[i], width[i]);
-            x += width[i];
+            const int x = nina_land_cell_x(i, n, RL_W);
+            lv_obj_set_x(w->cell[i], x);
+            lv_obj_set_width(w->cell[i], nina_land_cell_x(i + 1, n, RL_W) - x);
         }
         nina_land_show(w->cell[i], i < n);
     }
@@ -209,26 +209,48 @@ static void rl_write_power(rail_land_t *w, const nina_client_t *d)
 static void rl_build_names(dashboard_page_t *p, rail_land_t *w, lv_obj_t *page)
 {
     w->ident = nina_land_label(page, &lv_font_montserrat_20, "N.I.N.A.",
-                               RL_X, 14, 560, 24, LV_TEXT_ALIGN_LEFT);
+                               RL_X, 10, RL_NAME_W, 26, LV_TEXT_ALIGN_LEFT);
+    p->alt.lbl_target = nina_land_label(page, UI_FIT_LADDER_NAME[0], "----",
+                                        RL_X, 36, RL_NAME_W, 48, LV_TEXT_ALIGN_LEFT);
+    rl_tap(page, RL_X, 8, RL_NAME_W, 78, NINA_TAP_CAPTURE);
+
     p->alt.lbl_safety = nina_land_label(page, &lv_font_material_safety, "",
-                                        606, 6, 40, 40, LV_TEXT_ALIGN_CENTER);
+                                        594, 28, 40, 40, LV_TEXT_ALIGN_CENTER);
     lv_label_set_long_mode(p->alt.lbl_safety, LV_LABEL_LONG_CLIP);
 
-    p->alt.lbl_target = nina_land_label(page, UI_FIT_LADDER_NAME[0], "----",
-                                        RL_X, 40, RL_NAME_W, 52, LV_TEXT_ALIGN_LEFT);
-    rl_tap(page, RL_X, 40, RL_NAME_W, 52, NINA_TAP_CAPTURE);
+    w->cap[RL_CAP_SEQ] = nina_land_cap(page, "SEQUENCE", RL_PIC_X, 14, RL_SEQ_W,
+                                       LV_TEXT_ALIGN_RIGHT);
+    w->sequence = nina_land_label(page, RL_SEQ_LADDER[0], "----",
+                                  RL_PIC_X, 38, RL_SEQ_W, 34, LV_TEXT_ALIGN_RIGHT);
+    w->cap[RL_CAP_STEP] = nina_land_cap(page, "STEP", RL_STEP_X, 14, RL_STEP_W,
+                                        LV_TEXT_ALIGN_RIGHT);
+    p->alt.lbl_seq_step = nina_land_label(page, RL_SEQ_LADDER[0], "----",
+                                          RL_STEP_X, 38, RL_STEP_W, 34, LV_TEXT_ALIGN_RIGHT);
+    rl_tap(page, RL_PIC_X, 8, RL_PIC_W, 78, NINA_TAP_SEQUENCE);
 
-    w->sequence = nina_land_label(page, &lv_font_montserrat_20, "----",
-                                  RL_X, 96, 332, 28, LV_TEXT_ALIGN_LEFT);
-    p->alt.lbl_seq_step = nina_land_label(page, &lv_font_montserrat_20, "----",
-                                          380, 96, 268, 28, LV_TEXT_ALIGN_RIGHT);
-    rl_tap(page, RL_X, 92, RL_NAME_W, 44, NINA_TAP_SEQUENCE);
-
-    w->rule = nina_land_area(page, RL_X, 138, RL_NAME_W, 1);
+    w->rule = nina_land_area(page, RL_X, 90, RL_W, 1);
     lv_obj_set_style_bg_opa(w->rule, LV_OPA_COVER, 0);
 }
 
-static void rl_build_right(dashboard_page_t *p, rail_land_t *w, lv_obj_t *page, int inst)
+/* One trend band at row @p y: caption over value, graph beside them. Returns
+ * the value label. */
+static lv_obj_t *rl_build_band(rail_land_t *w, lv_obj_t *page, int cap, const char *title, int y,
+                               nina_land_spark_t *spark, int inst, nina_land_metric_t metric,
+                               nina_tap_target_t tap)
+{
+    w->cap[cap] = nina_land_label(page, &lv_font_montserrat_20, title,
+                                  RL_X, y + 26, RL_VALUE_W, 24, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_style_text_letter_space(w->cap[cap], 1, 0);
+    lv_obj_t *value = nina_land_label(page, RL_VALUE_LADDER[0], "--",
+                                      RL_X, y + 52, RL_VALUE_W, 66, LV_TEXT_ALIGN_LEFT);
+    nina_land_spark_create(spark, page, RL_SPARK_X, y, RL_SPARK_W, RL_SPARK_H, true);
+    nina_land_spark_labels(spark, RL_SPARK_LBL_W);
+    nina_land_spark_seed(spark, inst, metric);
+    rl_tap(page, RL_X, y, RL_BAND_W, RL_SPARK_H, tap);
+    return value;
+}
+
+static void rl_build_picture(dashboard_page_t *p, rail_land_t *w, lv_obj_t *page)
 {
     /* The box shows only while there is no picture: its rounded corners would
      * cut the picture. Its 1 px border is outside the picture area. */
@@ -242,24 +264,16 @@ static void rl_build_right(dashboard_page_t *p, rail_land_t *w, lv_obj_t *page, 
     lv_image_set_inner_align(p->alt.cap_img, LV_IMAGE_ALIGN_CENTER);
     lv_image_set_src(p->alt.cap_img, NULL);
     nina_dashboard_bind_tap(p->alt.cap_img, NINA_TAP_CAPTURE);
+}
 
-    w->cap[RL_CAP_RMS] = nina_land_cap(page, "RMS", 672, 238, 95, LV_TEXT_ALIGN_LEFT);
-    p->alt.lbl_rms = nina_land_label(page, &lv_font_montserrat_44, "--",
-                                     672, 258, RL_VALUE_W, 46, LV_TEXT_ALIGN_LEFT);
-    nina_land_spark_create(&p->alt.spark_rms, page, 812, 241, 180, 60, false);
-    nina_land_spark_seed(&p->alt.spark_rms, inst, LAND_METRIC_RMS);
-    p->rms_chart = p->alt.spark_rms.chart;
-    p->rms_ser   = p->alt.spark_rms.ser;
-    rl_tap(page, 672, 238, 320, 66, NINA_TAP_RMS);
-
-    w->cap[RL_CAP_HFR] = nina_land_cap(page, "HFR", 672, 314, 102, LV_TEXT_ALIGN_LEFT);
-    p->alt.lbl_hfr = nina_land_label(page, &lv_font_montserrat_44, "--",
-                                     672, 334, RL_VALUE_W, 46, LV_TEXT_ALIGN_LEFT);
-    nina_land_spark_create(&p->alt.spark_hfr, page, 812, 317, 180, 60, false);
-    nina_land_spark_seed(&p->alt.spark_hfr, inst, LAND_METRIC_HFR);
-    p->hfr_chart = p->alt.spark_hfr.chart;
-    p->hfr_ser   = p->alt.spark_hfr.ser;
-    rl_tap(page, 672, 314, 320, 66, NINA_TAP_HFR);
+static void rl_build_stars(dashboard_page_t *p, rail_land_t *w, lv_obj_t *page)
+{
+    const int x = RL_RIGHT - RL_STARS_W;
+    w->cap[RL_CAP_STARS] = nina_land_cap(page, "STARS", x, 332, RL_STARS_W, LV_TEXT_ALIGN_RIGHT);
+    /* At 44 px the count stands on the baseline of the seconds. */
+    p->alt.lbl_stars = nina_land_label(page, RL_STARS_LADDER[0], "--",
+                                       x, 356, RL_STARS_W, 49, LV_TEXT_ALIGN_RIGHT);
+    rl_tap(page, x, 328, RL_STARS_W, 76, NINA_TAP_STARS);
 }
 
 static void rl_build_rail(dashboard_page_t *p, lv_obj_t *page)
@@ -268,7 +282,7 @@ static void rl_build_rail(dashboard_page_t *p, lv_obj_t *page)
     lv_obj_t *bar = lv_bar_create(page);
     lv_obj_remove_style_all(bar);
     lv_obj_remove_flag(bar, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_pos(bar, RL_X, 396);
+    lv_obj_set_pos(bar, RL_X, 408);
     lv_obj_set_size(bar, RL_W, 28);
     lv_bar_set_range(bar, 0, 1000);
     lv_bar_set_value(bar, 0, LV_ANIM_OFF);
@@ -276,16 +290,20 @@ static void rl_build_rail(dashboard_page_t *p, lv_obj_t *page)
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
     p->alt.bar_progress = bar;
 
-    nina_subbar_create(&p->subbar, nina_land_area(page, RL_X, 432, RL_W, 16), 16);
+    nina_subbar_create(&p->subbar, nina_land_area(page, RL_X, 443, RL_W, 18), 18);
 }
 
-/* One reading of the row under the rail: caption over value, one tap area. */
-static lv_obj_t *rl_reading(rail_land_t *w, lv_obj_t *page, int cap, const char *title,
-                            int x, int width, lv_text_align_t align, nina_tap_target_t tap)
+/* Cell @p i of the row under the rail: caption over value, centred. The whole
+ * cell takes the tap. */
+static lv_obj_t *rl_reading(rail_land_t *w, lv_obj_t *page, int i, int cap, const char *title,
+                            nina_tap_target_t tap)
 {
-    w->cap[cap] = nina_land_cap(page, title, x, 461, width, align);
-    lv_obj_t *value = nina_land_label(page, &lv_font_montserrat_28, "--", x, 481, width, 34, align);
-    rl_tap(page, x, 454, width, 66, tap);
+    const int cell_x = RL_X + nina_land_cell_x(i, RL_READ_CELLS, RL_W);
+    const int x = cell_x + RL_CELL_PAD;
+    w->cap[cap] = nina_land_cap(page, title, x, 470, RL_READ_W, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *value = nina_land_label(page, RL_READ_LADDER[0], "--", x, 489, RL_READ_W, 37,
+                                      LV_TEXT_ALIGN_CENTER);
+    rl_tap(page, cell_x, 466, RL_W / RL_READ_CELLS, 64, tap);
     return value;
 }
 
@@ -301,22 +319,23 @@ void nina_layout_rail_create(dashboard_page_t *p, lv_obj_t *parent, int page_ind
     lv_obj_remove_flag(parent, LV_OBJ_FLAG_SCROLLABLE);
 
     rl_build_names(p, w, parent);
+    p->alt.lbl_rms = rl_build_band(w, parent, RL_CAP_RMS, "RMS", RL_RMS_Y, &p->alt.spark_rms,
+                                   page_index, LAND_METRIC_RMS, NINA_TAP_RMS);
+    p->rms_chart = p->alt.spark_rms.chart;
+    p->rms_ser   = p->alt.spark_rms.ser;
+    p->alt.lbl_hfr = rl_build_band(w, parent, RL_CAP_HFR, "HFR", RL_HFR_Y, &p->alt.spark_hfr,
+                                   page_index, LAND_METRIC_HFR, NINA_TAP_HFR);
+    p->hfr_chart = p->alt.spark_hfr.chart;
+    p->hfr_ser   = p->alt.spark_hfr.ser;
+    rl_build_picture(p, w, parent);
     rl_build_hero(p, w, parent);
-    p->alt.lbl_stars = nina_land_label(parent, &lv_font_montserrat_48, "--",
-                                       474, 234, 174, 53, LV_TEXT_ALIGN_RIGHT);
-    w->cap[RL_CAP_STARS] = nina_land_cap(parent, "STARS", 474, 287, 174, LV_TEXT_ALIGN_RIGHT);
-    rl_tap(parent, 474, 234, 174, 72, NINA_TAP_STARS);
-    rl_build_right(p, w, parent, page_index);
+    rl_build_stars(p, w, parent);
     rl_build_rail(p, parent);
 
-    p->alt.lbl_filter = rl_reading(w, parent, RL_CAP_FILTER, "FILTER", RL_X, RL_FILTER_W,
-                                   LV_TEXT_ALIGN_LEFT, NINA_TAP_FILTER);
-    p->alt.lbl_count = rl_reading(w, parent, RL_CAP_DONE, "COMPLETED", 452, 240,
-                                  LV_TEXT_ALIGN_LEFT, NINA_TAP_FILTER);
-    p->alt.lbl_flip = rl_reading(w, parent, RL_CAP_FLIP, "FLIP", 702, 160,
-                                 LV_TEXT_ALIGN_LEFT, NINA_TAP_FLIP);
-    p->alt.lbl_limit = rl_reading(w, parent, RL_CAP_LIMIT, "TIME LIMIT", 872, 120,
-                                  LV_TEXT_ALIGN_RIGHT, NINA_TAP_SESSION);
+    p->alt.lbl_filter = rl_reading(w, parent, 0, RL_CAP_FILTER, "FILTER", NINA_TAP_FILTER);
+    p->alt.lbl_count = rl_reading(w, parent, 1, RL_CAP_DONE, "COMPLETED", NINA_TAP_FILTER);
+    p->alt.lbl_flip = rl_reading(w, parent, 2, RL_CAP_FLIP, "FLIP", NINA_TAP_FLIP);
+    p->alt.lbl_limit = rl_reading(w, parent, 3, RL_CAP_LIMIT, "TIME LIMIT", NINA_TAP_SESSION);
     rl_build_power(w, parent);
 
     p->alt.elapsed_cb = rl_elapsed_cb;
@@ -406,6 +425,41 @@ void nina_layout_rail_apply_theme(dashboard_page_t *p)
 
 /* ---- update -------------------------------------------------------------- */
 
+static void rl_write_reading(lv_obj_t *lbl, const char *text)
+{
+    ui_label_set_text(lbl, text);
+    ui_fit_label(lbl, RL_READ_LADDER, RL_READ_LADDER_N, RL_READ_W);
+}
+
+/* Filter and images done. A name too long for the smallest face is cut before
+ * the count, so the count is always shown whole. */
+static void rl_write_filter(lv_obj_t *lbl, const nina_client_t *d)
+{
+    char name[sizeof(d->current_filter)];
+    char count[32] = "";
+    char buf[80];
+    const char *dots = "";
+
+    snprintf(name, sizeof(name), "%s", d->current_filter[0] ? d->current_filter : "--");
+    if (d->exposure_iterations > 0) {
+        snprintf(count, sizeof(count), " x %d/%d", d->exposure_count, d->exposure_iterations);
+    }
+    for (;;) {
+        snprintf(buf, sizeof(buf), "%s%s%s", name, dots, count);
+        lv_point_t size;
+        lv_text_get_size(&size, buf, RL_READ_LADDER[RL_READ_LADDER_N - 1], 0, 0,
+                         LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        size_t n = strlen(name);
+        if (size.x <= RL_READ_W || n == 0) break;
+        do {
+            n--;
+        } while (n > 0 && ((uint8_t)name[n] & 0xC0) == 0x80);   /* whole UTF-8 characters */
+        name[n] = '\0';
+        dots = "...";
+    }
+    rl_write_reading(lbl, buf);
+}
+
 void nina_layout_rail_update(dashboard_page_t *p, const nina_client_t *d,
                              int instance_idx, int gb)
 {
@@ -419,38 +473,36 @@ void nina_layout_rail_update(dashboard_page_t *p, const nina_client_t *d,
     ui_label_set_text(p->alt.lbl_target, d->target_name[0] ? d->target_name : "----");
     ui_fit_label(p->alt.lbl_target, UI_FIT_LADDER_NAME, UI_FIT_LADDER_NAME_N, RL_NAME_W);
     ui_label_set_text(w->sequence, d->container_name[0] ? d->container_name : "----");
+    ui_fit_label(w->sequence, RL_SEQ_LADDER, RL_LADDER_N(RL_SEQ_LADDER), RL_SEQ_W);
     ui_label_set_text(p->alt.lbl_seq_step, d->container_step[0] ? d->container_step : "----");
+    ui_fit_label(p->alt.lbl_seq_step, RL_SEQ_LADDER, RL_LADDER_N(RL_SEQ_LADDER), RL_STEP_W);
 
+    const int stars_w = (d->exposure_total >= 1000.0f) ? RL_STARS_W_LONG : RL_STARS_W;
     nina_land_stars_write(p->alt.lbl_stars, d);
+    lv_obj_set_x(p->alt.lbl_stars, RL_RIGHT - stars_w);
+    ui_fit_label(p->alt.lbl_stars, RL_STARS_LADDER, RL_LADDER_N(RL_STARS_LADDER), stars_w);
     nina_land_rms_write(p->alt.lbl_rms, d, instance_idx, gb, true);
-    ui_fit_label(p->alt.lbl_rms, RL_VALUE_LADDER, RL_VALUE_LADDER_N, RL_VALUE_W);
+    ui_fit_label(p->alt.lbl_rms, RL_VALUE_LADDER, RL_LADDER_N(RL_VALUE_LADDER), RL_VALUE_W);
     nina_land_hfr_write(p->alt.lbl_hfr, d, instance_idx, gb);
-    ui_fit_label(p->alt.lbl_hfr, RL_VALUE_LADDER, RL_VALUE_LADDER_N, RL_VALUE_W);
+    ui_fit_label(p->alt.lbl_hfr, RL_VALUE_LADDER, RL_LADDER_N(RL_VALUE_LADDER), RL_VALUE_W);
 
     nina_subbar_update(&p->subbar, d, instance_idx, gb);
 
-    const char *filter = d->current_filter[0] ? d->current_filter : "--";
-    const uint32_t fc = nina_land_filter_tone(filter, instance_idx, gb);
-    if (d->exposure_iterations > 0) {
-        snprintf(buf, sizeof(buf), "%s x %d/%d", filter, d->exposure_count, d->exposure_iterations);
-    } else {
-        snprintf(buf, sizeof(buf), "%s", filter);
-    }
-    ui_label_set_text(p->alt.lbl_filter, buf);
-    ui_fit_label(p->alt.lbl_filter, UI_FIT_LADDER_NAME_28, UI_FIT_LADDER_NAME_28_N, RL_FILTER_W);
+    const uint32_t fc = nina_land_filter_tone(d->current_filter, instance_idx, gb);
+    rl_write_filter(p->alt.lbl_filter, d);
     nina_land_set_color(p->alt.lbl_filter, fc);
     nina_land_done_text(d, buf, sizeof(buf));
-    ui_label_set_text(p->alt.lbl_count, buf);
+    rl_write_reading(p->alt.lbl_count, buf);
     nina_land_set_color(p->alt.lbl_count, fc);
     rl_set_bar_color(p->alt.bar_progress, fc);
 
     nina_land_flip_text(d, buf, sizeof(buf));
-    ui_label_set_text(p->alt.lbl_flip, buf);
+    rl_write_reading(p->alt.lbl_flip, buf);
 
     char cap[24];
     nina_land_limit_text(d, cap, sizeof(cap), buf, sizeof(buf));
     ui_label_set_text(w->cap[RL_CAP_LIMIT], cap);
-    ui_label_set_text(p->alt.lbl_limit, buf);
+    rl_write_reading(p->alt.lbl_limit, buf);
 
     rl_write_power(w, d);
 

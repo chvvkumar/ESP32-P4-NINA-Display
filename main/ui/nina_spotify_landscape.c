@@ -74,7 +74,7 @@ void spotify_landscape_set_tint(uint32_t top_rgb)
         lv_obj_set_style_bg_color(s_page, lv_color_hex(top_rgb), 0);
         return;
     }
-    cover_tint_strip(s_front, STRIP_W, STRIP_H, top_rgb, cover_tint_floor(top_rgb));
+    cover_tint_gradient(s_front, STRIP_W, STRIP_H, top_rgb);
     show_front();
 }
 
@@ -86,7 +86,7 @@ void spotify_landscape_stage_cover(const uint16_t *px, uint32_t w, uint32_t h)
         return;
     }
     s_staged_top = cover_tint_darken(s_staged_rgb);
-    cover_tint_strip(s_spare, STRIP_W, STRIP_H, s_staged_top, cover_tint_floor(s_staged_top));
+    cover_tint_gradient(s_spare, STRIP_W, STRIP_H, s_staged_top);
     s_staged_drawn = true;
 }
 

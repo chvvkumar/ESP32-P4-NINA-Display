@@ -5,7 +5,8 @@
  * Left: a dial of two rings, the running exposure outside and the planned
  * images inside, around the filter, the seconds and the completed images.
  * Right: a column with the names, the RMS and HFR trends, four readings and
- * the power readings.
+ * the power readings. The names hang from the top and the power readings stand
+ * on the bottom; the trends take all the height between them (rd_place()).
  *
  * The spine drives the outer ring (p->alt.arc_progress), the image ring and the
  * seconds (p->alt.elapsed_cb) from its 200 ms tick, and adds the trend points.
@@ -55,8 +56,20 @@ LV_FONT_DECLARE(lv_font_hanken_bold_32);
 #define RD_X2           810          /* left edge of the right-aligned half */
 #define RD_VALUE_W      150
 
-#define RD_PWR_Y        486
+#define RD_BOTTOM       590          /* lower edge of the lowest row */
 #define RD_PWR_CELLS      6
+#define RD_PWR_COLS       3
+#define RD_PWR_PITCH     50
+#define RD_PWR_H         46          /* one row: value 26, title 20 */
+
+#define RD_TARGET_Y      32
+#define RD_TARGET_H      68          /* two lines */
+#define RD_TARGET_H1     36          /* one line, 4 px of air included */
+#define RD_NAMES_H       72          /* sequence and step with their captions */
+#define RD_READ_PITCH    56
+#define RD_SPARK_W      236
+#define RD_TREND_GAP      8
+#define RD_TREND_MIN_H   88          /* two-line target and two power rows */
 
 enum {
     RD_CAP_DONE, RD_CAP_SEQUENCE, RD_CAP_STEP, RD_CAP_RMS, RD_CAP_HFR,
@@ -74,11 +87,15 @@ typedef struct {
     lv_obj_t *done;
     lv_obj_t *length;
     lv_obj_t *rule_names, *rule_power;
+    lv_obj_t *names;                 /* rows moved as a whole by rd_place() */
+    lv_obj_t *trend_rms, *trend_hfr;
+    lv_obj_t *readings;
     lv_obj_t *cap[RD_CAP_N];
     lv_obj_t *power;
     lv_obj_t *pwr_value[RD_PWR_CELLS];
     lv_obj_t *pwr_title[RD_PWR_CELLS];
     uint32_t  name_sig[RD_NAME_N];   /* text each wrapped name was fitted for */
+    int       placed;                /* arrangement rd_place() set last, 0 = none */
 } rings_land_t;
 
 static rings_land_t s_rd[MAX_NINA_INSTANCES];
@@ -188,77 +205,137 @@ static void rd_build_dial(dashboard_page_t *p, rings_land_t *w, lv_obj_t *page)
 
 /* ---- column -------------------------------------------------------------- */
 
+static void rd_place_trend(nina_land_spark_t *sp, lv_obj_t *row, lv_obj_t *value, lv_obj_t *cap,
+                           int y, int h)
+{
+    lv_obj_set_pos(row, RD_X, y);
+    lv_obj_set_height(row, h);
+    if (sp->chart) lv_obj_set_height(sp->chart, h);
+    sp->h = h;
+    /* Labels: y is the middle of the text. Value over caption, centred. */
+    lv_obj_set_y(value, h / 2 - 10);
+    lv_obj_set_y(cap, h / 2 + 25);
+}
+
+/* Share the height of the column. A one-line target and absent power rows give
+ * their space to the trends. Does nothing while the arrangement is unchanged. */
+static void rd_place(dashboard_page_t *p, rings_land_t *w, bool two_lines, int pwr_cells)
+{
+    const int rows = (pwr_cells + RD_PWR_COLS - 1) / RD_PWR_COLS;
+    const int key = 1 + rows * 2 + (two_lines ? 1 : 0);
+    if (key == w->placed) return;
+    w->placed = key;
+
+    const int names_y = RD_TARGET_Y + (two_lines ? RD_TARGET_H : RD_TARGET_H1);
+    lv_obj_set_y(w->names, names_y);
+    lv_obj_set_y(w->rule_names, names_y + RD_NAMES_H + 2);
+
+    int read_end = RD_BOTTOM;
+    if (rows > 0) {
+        const int pwr_y = RD_BOTTOM - RD_PWR_H - (rows - 1) * RD_PWR_PITCH;
+        lv_obj_set_y(w->power, pwr_y);
+        lv_obj_set_height(w->power, RD_BOTTOM - pwr_y);
+        lv_obj_set_y(w->rule_power, pwr_y - 6);
+        read_end = pwr_y - 10;
+    }
+    const int read_y = read_end - 2 * RD_READ_PITCH;
+    lv_obj_set_y(w->readings, read_y);
+
+    const int top = names_y + RD_NAMES_H + 9;
+    const int h = (read_y - 6 - top - RD_TREND_GAP) / 2;
+    rd_place_trend(&p->alt.spark_rms, w->trend_rms, p->alt.lbl_rms, w->cap[RD_CAP_RMS], top, h);
+    rd_place_trend(&p->alt.spark_hfr, w->trend_hfr, p->alt.lbl_hfr, w->cap[RD_CAP_HFR],
+                   top + h + RD_TREND_GAP, h);
+
+    const int gb = app_config_get()->color_brightness;
+    nina_land_spark_limits(&p->alt.spark_rms, p->alt.inst, LAND_METRIC_RMS, gb);
+    nina_land_spark_limits(&p->alt.spark_hfr, p->alt.inst, LAND_METRIC_HFR, gb);
+}
+
 static void rd_build_names(dashboard_page_t *p, rings_land_t *w, lv_obj_t *page)
 {
     w->ident = nina_land_label(page, &lv_font_montserrat_16, "N.I.N.A.",
-                               RD_X, 16, RD_W, 22, LV_TEXT_ALIGN_LEFT);
+                               RD_X, 10, RD_W, 22, LV_TEXT_ALIGN_RIGHT);
     p->alt.lbl_target = nina_land_label(page, UI_FIT_LADDER_NAME_28[0], "----",
-                                        RD_X, 38, RD_W, 68, LV_TEXT_ALIGN_LEFT);
-    rd_tap(page, RD_X, 38, RD_W, 70, NINA_TAP_CAPTURE);
+                                        RD_X, RD_TARGET_Y, RD_W, RD_TARGET_H, LV_TEXT_ALIGN_RIGHT);
+    /* Two lines high from the start, so that one line stands at the top. */
+    nina_land_fit_wrapped(p->alt.lbl_target, UI_FIT_LADDER_NAME_28, UI_FIT_LADDER_NAME_28_N,
+                          RD_W, RD_TARGET_H);
+    /* The names row is above this area and covers its lower part for a one-line target. */
+    rd_tap(page, RD_X, 8, RD_W, RD_TARGET_Y + RD_TARGET_H - 8, NINA_TAP_CAPTURE);
 
-    w->sequence = nina_land_label(page, RD_NAME_LADDER[0], "----",
-                                  RD_X, 115, RD_HALF_W, 48, LV_TEXT_ALIGN_LEFT);
-    w->cap[RD_CAP_SEQUENCE] = nina_land_cap(page, "SEQUENCE", RD_X, 165, RD_HALF_W,
+    w->names = nina_land_area(page, RD_X, RD_TARGET_Y + RD_TARGET_H1, RD_W, RD_NAMES_H);
+    nina_dashboard_bind_tap(w->names, NINA_TAP_SEQUENCE);
+    const int x2 = RD_X2 - RD_X;
+    w->sequence = nina_land_label(w->names, RD_NAME_LADDER[0], "----",
+                                  0, 0, RD_HALF_W, 48, LV_TEXT_ALIGN_LEFT);
+    w->cap[RD_CAP_SEQUENCE] = nina_land_cap(w->names, "SEQUENCE", 0, 50, RD_HALF_W,
                                             LV_TEXT_ALIGN_LEFT);
-    p->alt.lbl_seq_step = nina_land_label(page, RD_NAME_LADDER[0], "----",
-                                          RD_X2, 115, RD_HALF_W, 48, LV_TEXT_ALIGN_RIGHT);
-    w->cap[RD_CAP_STEP] = nina_land_cap(page, "STEP", RD_X2, 165, RD_HALF_W,
+    p->alt.lbl_seq_step = nina_land_label(w->names, RD_NAME_LADDER[0], "----",
+                                          x2, 0, RD_HALF_W, 48, LV_TEXT_ALIGN_RIGHT);
+    w->cap[RD_CAP_STEP] = nina_land_cap(w->names, "STEP", x2, 50, RD_HALF_W,
                                         LV_TEXT_ALIGN_RIGHT);
-    rd_tap(page, RD_X, 115, RD_W, 72, NINA_TAP_SEQUENCE);
 
-    w->rule_names = rd_rule(page, 195);
+    w->rule_names = rd_rule(page, 0);
+}
+
+/* Graph on the left, value over caption on the right. The row takes the tap. */
+static lv_obj_t *rd_build_trend(lv_obj_t *page, nina_land_spark_t *sp, lv_obj_t **value,
+                                lv_obj_t **cap, const char *title, nina_tap_target_t tap)
+{
+    const int x = RD_W - RD_VALUE_W;
+    lv_obj_t *row = nina_land_area(page, RD_X, 0, RD_W, RD_TREND_MIN_H);
+    nina_land_spark_create(sp, row, 0, 0, RD_SPARK_W, RD_TREND_MIN_H, false);
+    *value = nina_land_label(row, RD_VALUE_LADDER[0], "--", x, 0, RD_VALUE_W, 48,
+                             LV_TEXT_ALIGN_RIGHT);
+    *cap = nina_land_cap(row, title, x, 48, RD_VALUE_W, LV_TEXT_ALIGN_RIGHT);
+    nina_dashboard_bind_tap(row, tap);
+    return row;
 }
 
 static void rd_build_trends(dashboard_page_t *p, rings_land_t *w, lv_obj_t *page, int inst)
 {
-    p->alt.lbl_rms = nina_land_label(page, RD_VALUE_LADDER[0], "--",
-                                     RD_X, 204, RD_VALUE_W, 48, LV_TEXT_ALIGN_LEFT);
-    w->cap[RD_CAP_RMS] = nina_land_cap(page, "RMS", RD_X, 252, RD_VALUE_W, LV_TEXT_ALIGN_LEFT);
-    nina_land_spark_create(&p->alt.spark_rms, page, 764, 208, 236, 60, false);
+    w->trend_rms = rd_build_trend(page, &p->alt.spark_rms, &p->alt.lbl_rms, &w->cap[RD_CAP_RMS],
+                                  "RMS", NINA_TAP_RMS);
     nina_land_spark_seed(&p->alt.spark_rms, inst, LAND_METRIC_RMS);
     p->rms_chart = p->alt.spark_rms.chart;
     p->rms_ser   = p->alt.spark_rms.ser;
-    rd_tap(page, RD_X, 205, RD_W, 66, NINA_TAP_RMS);
 
-    p->alt.lbl_hfr = nina_land_label(page, RD_VALUE_LADDER[0], "--",
-                                     RD_X, 278, RD_VALUE_W, 48, LV_TEXT_ALIGN_LEFT);
-    w->cap[RD_CAP_HFR] = nina_land_cap(page, "HFR", RD_X, 326, RD_VALUE_W, LV_TEXT_ALIGN_LEFT);
-    nina_land_spark_create(&p->alt.spark_hfr, page, 764, 282, 236, 60, false);
+    w->trend_hfr = rd_build_trend(page, &p->alt.spark_hfr, &p->alt.lbl_hfr, &w->cap[RD_CAP_HFR],
+                                  "HFR", NINA_TAP_HFR);
     nina_land_spark_seed(&p->alt.spark_hfr, inst, LAND_METRIC_HFR);
     p->hfr_chart = p->alt.spark_hfr.chart;
     p->hfr_ser   = p->alt.spark_hfr.ser;
-    rd_tap(page, RD_X, 279, RD_W, 66, NINA_TAP_HFR);
 }
 
-/* One of the four readings, value over caption. The two rows of tap areas
- * share the space between the HFR area and the rule, 65 px each. */
-static lv_obj_t *rd_reading(rings_land_t *w, lv_obj_t *page, int cap, const char *title,
+/* One of the four readings, value over caption. Each tap area is one pitch high. */
+static lv_obj_t *rd_reading(rings_land_t *w, int cap, const char *title,
                             bool right, bool lower, nina_tap_target_t tap)
 {
-    const int x = right ? RD_X2 : RD_X;
-    const int y = lower ? 415 : 354;
+    const int x = right ? RD_X2 - RD_X : 0;
+    const int y = lower ? RD_READ_PITCH : 0;
     const lv_text_align_t align = right ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT;
-    lv_obj_t *value = nina_land_label(page, &lv_font_montserrat_28, "--",
+    lv_obj_t *value = nina_land_label(w->readings, &lv_font_montserrat_28, "--",
                                       x, y, RD_HALF_W, 34, align);
-    w->cap[cap] = nina_land_cap(page, title, x, y + 34, RD_HALF_W, align);
-    rd_tap(page, x, lower ? 411 : 346, RD_HALF_W, 65, tap);
+    w->cap[cap] = nina_land_cap(w->readings, title, x, y + 34, RD_HALF_W, align);
+    rd_tap(w->readings, x, y, RD_HALF_W, RD_READ_PITCH, tap);
     return value;
 }
 
 static void rd_build_power(rings_land_t *w, lv_obj_t *page)
 {
-    static const struct { int16_t x, w; } COL[3] = { { 604, 129 }, { 741, 155 }, { 904, 96 } };
+    static const struct { int16_t x, w; } COL[RD_PWR_COLS] = { { 604, 129 }, { 741, 155 }, { 904, 96 } };
 
-    w->rule_power = rd_rule(page, 476);
-    w->power = nina_land_area(page, RD_X, RD_PWR_Y, RD_W, 98);
+    w->rule_power = rd_rule(page, 0);
+    w->power = nina_land_area(page, RD_X, 0, RD_W, RD_PWR_H);
     nina_dashboard_bind_tap(w->power, NINA_TAP_POWER);
     for (int i = 0; i < RD_PWR_CELLS; i++) {
-        const int x = COL[i % 3].x - RD_X;
-        const int y = (i / 3) * 52;
+        const int x = COL[i % RD_PWR_COLS].x - RD_X;
+        const int y = (i / RD_PWR_COLS) * RD_PWR_PITCH;
         w->pwr_value[i] = nina_land_label(w->power, &lv_font_montserrat_22, "",
-                                          x, y, COL[i % 3].w, 26, LV_TEXT_ALIGN_LEFT);
+                                          x, y, COL[i % RD_PWR_COLS].w, 26, LV_TEXT_ALIGN_LEFT);
         w->pwr_title[i] = nina_land_label(w->power, &lv_font_montserrat_16, "",
-                                          x, y + 26, COL[i % 3].w, 20, LV_TEXT_ALIGN_LEFT);
+                                          x, y + 26, COL[i % RD_PWR_COLS].w, 20, LV_TEXT_ALIGN_LEFT);
     }
     lv_obj_add_flag(w->rule_power, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(w->power, LV_OBJ_FLAG_HIDDEN);
@@ -278,12 +355,14 @@ void nina_layout_rings_create(dashboard_page_t *p, lv_obj_t *parent, int page_in
     rd_build_dial(p, w, parent);
     rd_build_names(p, w, parent);
     rd_build_trends(p, w, parent, page_index);
-    w->length = rd_reading(w, parent, RD_CAP_EXPOSURE, "EXPOSURE", false, false, NINA_TAP_EXPOSURE);
-    p->alt.lbl_stars = rd_reading(w, parent, RD_CAP_STARS, "STARS", true, false, NINA_TAP_STARS);
-    p->alt.lbl_flip = rd_reading(w, parent, RD_CAP_FLIP, "FLIP IN", false, true, NINA_TAP_FLIP);
-    p->alt.lbl_limit = rd_reading(w, parent, RD_CAP_LIMIT, "TIME LIMIT", true, true,
+    w->readings = nina_land_area(parent, RD_X, 0, RD_W, 2 * RD_READ_PITCH);
+    w->length = rd_reading(w, RD_CAP_EXPOSURE, "EXPOSURE", false, false, NINA_TAP_EXPOSURE);
+    p->alt.lbl_stars = rd_reading(w, RD_CAP_STARS, "STARS", true, false, NINA_TAP_STARS);
+    p->alt.lbl_flip = rd_reading(w, RD_CAP_FLIP, "FLIP IN", false, true, NINA_TAP_FLIP);
+    p->alt.lbl_limit = rd_reading(w, RD_CAP_LIMIT, "TIME LIMIT", true, true,
                                   NINA_TAP_SESSION);
     rd_build_power(w, parent);
+    rd_place(p, w, false, 0);
 
     p->alt.elapsed_cb = rd_elapsed_cb;
     rd_elapsed_cb(p, -1);
@@ -382,18 +461,29 @@ static void rd_write_name(rings_land_t *w, int slot, lv_obj_t *lbl, const char *
     nina_land_fit_wrapped(lbl, ladder, n, width, h);
 }
 
-static void rd_write_power(rings_land_t *w, const nina_client_t *d)
+/* Does the target need its second line at the largest face? */
+static bool rd_target_wraps(const char *name)
+{
+    const lv_font_t *font = UI_FIT_LADDER_NAME_28[0];
+    lv_point_t size;
+    lv_text_get_size(&size, name, font, 0, 0, RD_W, LV_TEXT_FLAG_NONE);
+    return size.y > lv_font_get_line_height(font);
+}
+
+/* Returns how many power readings there are. */
+static int rd_write_power(rings_land_t *w, const nina_client_t *d)
 {
     nina_land_power_t pw[RD_PWR_CELLS];
     const int n = nina_land_power_fill(d, pw);
 
     nina_land_show(w->power, n > 0);
     nina_land_show(w->rule_power, n > 0);
-    if (n <= 0) return;
+    if (n <= 0) return 0;
     for (int i = 0; i < RD_PWR_CELLS; i++) {
         ui_label_set_text(w->pwr_value[i], i < n ? pw[i].value : "");
         ui_label_set_text(w->pwr_title[i], i < n ? pw[i].title : "");
     }
+    return n;
 }
 
 void nina_layout_rings_update(dashboard_page_t *p, const nina_client_t *d,
@@ -460,7 +550,7 @@ void nina_layout_rings_update(dashboard_page_t *p, const nina_client_t *d,
     ui_label_set_text(w->cap[RD_CAP_LIMIT], cap);
     ui_label_set_text(p->alt.lbl_limit, buf);
 
-    rd_write_power(w, d);
+    rd_place(p, w, rd_target_wraps(d->target_name), rd_write_power(w, d));
 
     if (d->exposure_total <= 0.0f) rd_elapsed_cb(p, -1);
 }

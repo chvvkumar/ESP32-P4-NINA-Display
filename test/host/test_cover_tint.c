@@ -71,7 +71,15 @@ int main(void) {
     check("darken_already_dark", cover_tint_darken(0x101010), 0x101010);
     check("floor", cover_tint_floor(0x331A0D), 0x0A0502);
 
-    cover_tint_strip(s_px, 64, 600, 0x331A0D, 0x0A0502);
+    fill(0, 4096, 0xF800);
+    check("backdrop_red", cover_tint_backdrop(s_px, 4096), 0x330000);
+    fill(0, 4096, 0);
+    check("backdrop_black_is_neutral", cover_tint_backdrop(s_px, 4096), COVER_TINT_NEUTRAL);
+    /* A night satellite or radar picture: 2 % colour on black. */
+    for (size_t i = 0; i < 88; i++) s_px[i] = 0x001F;
+    check("backdrop_mostly_black", cover_tint_backdrop(s_px, 4096), 0x000033);
+
+    cover_tint_gradient(s_px, 64, 600, 0x331A0D);
     unsigned top = mean_red(0, 4);
     unsigned bot = mean_red(596, 4);
     printf("strip_ends top=%u bottom=%u\n", top, bot);

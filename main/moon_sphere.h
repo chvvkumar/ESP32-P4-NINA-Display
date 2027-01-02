@@ -46,6 +46,15 @@ uint16_t *moon_sphere_render_ex(int w, int h, const moon_state_t *st,
 #define MOON_SPHERE_ORTHO_DEFAULT 1.08f
 void moon_sphere_set_ortho(float ortho_r);
 
+/* The sky (stars and glow) belongs to the panel, not to the picture of the Moon:
+ * the picture covers the size x size square at (x, y) of a panel_w x panel_h sky,
+ * and every render draws the matching part of it. Without this call the picture
+ * is the whole sky. Same task rule as moon_sphere_set_ortho(). */
+void moon_sphere_set_sky(int panel_w, int panel_h, int x, int y, int size);
+/* Draw the whole panel's sky, without the Moon, into panel_w x panel_h RGB565
+ * pixels. Only after moon_sphere_set_sky(). */
+void moon_sphere_draw_sky(uint16_t *buf, uint8_t bg_style);
+
 uint16_t *moon_sphere_render_into(int w, int h, const moon_state_t *st,
                                   int nb_sectors, int nb_stacks, uint8_t bg_style,
                                   float yaw_deg, float pitch_deg,

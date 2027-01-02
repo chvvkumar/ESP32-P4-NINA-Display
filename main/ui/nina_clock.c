@@ -30,6 +30,7 @@
 #include "nina_clock.h"
 #include "nina_dashboard_internal.h"
 #include "nina_clock_internal.h"
+#include "clock_dial.h"
 #include "nina_idle_indicator.h"
 #include "display_defs.h"
 #include "app_config.h"
@@ -57,7 +58,8 @@ static const char *TAG = "clock_ui";
 #endif
 
 #define CLOCK_PADDING   40
-#define BAR_WIDTH       22
+#define BAR_WIDTH       36
+#define BAR_COL_W       44   /* "-10" or "100" with its degree sign is 40 px */
 #define BAR_GAP         4
 #define BAR_MIN_H       21
 #define BAR_MAX_H       63
@@ -183,6 +185,9 @@ lv_obj_t *met_pill = NULL;            /* YOU ARE HERE pill */
 lv_obj_t *met_peak_lbl = NULL;        /* PEAK tag, moves with peak */
 lv_obj_t *met_peak_ring = NULL;              /* Network peak double ring */
 lv_obj_t *met_peak_core = NULL;              /* Network peak core dot */
+lv_obj_t *met_now_tag = NULL;                /* Network NOW sign */
+lv_obj_t *met_now_dia = NULL;                /* Network NOW pointer */
+lv_obj_t *met_now_stem = NULL;               /* Network NOW leader (round) */
 lv_obj_t *met_sun_dia = NULL;         /* sunrise diamond */
 lv_obj_t *met_sun_lbl = NULL;         /* SUNRISE label */
 lv_obj_t *met_terminus = NULL;        /* Transit terminus cap */
@@ -210,6 +215,12 @@ static const int16_t m5_seg_x[FORECAST_BARS] =
 static const int16_t m5_seg_w[FORECAST_BARS] =
     { 100, 150, 150, 110, 110, 150, 150, 100, 170, 170 };
 #endif /* CONFIG_NINA_FAMILY_SQUARE */
+#if CONFIG_NINA_FAMILY_SQUARE
+/* Night Network NOW sign, right of the temperature line */
+#define NET_NOW_X   656   /* left edge; the pointer's tip is 7 px further left */
+#define NET_NOW_W   45
+#define NET_NOW_H   20
+#endif
 static const int16_t m5_line_y[3] = { 408, 528, 648 };   /* run tops */
 #if CONFIG_NINA_FAMILY_SQUARE
 static const int16_t m5_band_y[3] = { 365, 552, 604 };   /* label band tops */
@@ -606,6 +617,47 @@ lv_obj_t *make_station_dot(lv_obj_t *parent, int cx, int cy,
     return d;
 }
 
+/* A pale sign with dark letters: no temperature band, line or PEAK tag uses
+ * that pairing. Lower half of the turned square shows as the pointer. */
+void make_now_marker(const lv_font_t *font, int w, int h) {
+    met_now_dia = make_bg_rect(forecast_row, 0, 0, MET_NOW_DIA, MET_NOW_DIA,
+                               MET_INK);
+    lv_obj_set_style_transform_pivot_x(met_now_dia, lv_pct(50), 0);
+    lv_obj_set_style_transform_pivot_y(met_now_dia, lv_pct(50), 0);
+    lv_obj_set_style_transform_rotation(met_now_dia, 450, 0);
+    lv_obj_add_flag(met_now_dia, LV_OBJ_FLAG_HIDDEN);
+
+    met_now_tag = make_bg_rect(forecast_row, 0, 0, w, h, MET_INK);
+    lv_obj_set_style_radius(met_now_tag, 4, 0);
+    lv_obj_add_flag(met_now_tag, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_center(make_label(met_now_tag, font, MET_BG, 1, "NOW"));
+}
+
+float met_now_update(const weather_data_t *wd, int stations) {
+    time_t now = time(NULL);
+    struct tm tm_now;
+    localtime_r(&now, &tm_now);
+
+    /* The forecast carries hours without a date, so after a day without a
+     * refresh the same hour comes round again: no marker by then. */
+    float pos = -1.0f;
+    if (wd->valid && (int64_t)now - wd->last_update_ts < 23 * 3600) {
+        pos = clock_now_station(wd->hourly_hours, stations,
+                                tm_now.tm_hour * 60 + tm_now.tm_min);
+    }
+
+    lv_obj_t *parts[3] = { met_now_tag, met_now_dia, met_now_stem };
+    for (int i = 0; i < 3; i++) {
+        if (!parts[i]) continue;
+        if (pos < 0.0f) {
+            lv_obj_add_flag(parts[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(parts[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    return pos;
+}
+
 #if CONFIG_NINA_FAMILY_SQUARE
 /**
  * Thick half-ring U-bend for the Transit route, drawn with an lv_arc's
@@ -892,13 +944,17 @@ static void build_forecast_row(lv_obj_t *parent, int bar_w, bool spread) {
     lv_obj_add_flag(forecast_row, LV_OBJ_FLAG_HIDDEN);
 
     for (int i = 0; i < FORECAST_BARS; i++) {
-        /* Per-bar column: bar on top, label below */
+        /* Per-bar column: temperature, bar, hour */
         lv_obj_t *bar_col = make_container(forecast_row);
-        lv_obj_set_size(bar_col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_size(bar_col, BAR_COL_W, LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(bar_col, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(bar_col, LV_FLEX_ALIGN_END,
                               LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_row(bar_col, 4, 0);
+
+        /* Temperature, standing on its bar */
+        forecast_temp_lbls[i] = make_label(bar_col, &lv_font_overpass_16,
+                                           CLK_PRIMARY, 0, "--");
 
         /* Bar rectangle */
         lv_obj_t *bar = lv_obj_create(bar_col);
@@ -1985,6 +2041,7 @@ static void build_layout_network(void) {
     met_peak_lbl = make_label(forecast_row, &lv_font_overpass_16, MET_RED, 1,
                               "PEAK");
     lv_obj_set_pos(met_peak_lbl, 654, 57);
+    make_now_marker(&lv_font_overpass_16, NET_NOW_W, NET_NOW_H);
 
     /* ── Legend panel ── */
     met_legend = make_container(forecast_row);
@@ -2249,7 +2306,29 @@ static void restyle_forecast(const weather_data_t *wd, bool red_night) {
         int yp = 67 + 65 * i_pk;
         if (met_peak_ring) lv_obj_set_pos(met_peak_ring, 610, yp - 18);
         if (met_peak_core) lv_obj_set_pos(met_peak_core, 622, yp - 6);
-        if (met_peak_lbl)  lv_obj_set_pos(met_peak_lbl, 654, yp - 10);
+#if CONFIG_NINA_FAMILY_SQUARE   /* round and landscape: in their hooks */
+        /* NOW sign and PEAK tag share the lane right of the ring. Both step
+         * clear of the conditions line's end tick (y 350 to 394), and PEAK
+         * gives way to NOW, staying next to its own station. */
+        int yl = clk_push_out(yp, 341, 403);
+        float pos = met_now_update(wd, FORECAST_BARS);
+        if (pos >= 0.0f) {
+            int yn = 67 + (int)(65.0f * pos + 0.5f);
+            int dia_y = clk_push_out(yn, 356, 388);
+            int tag_y = clk_push_out(yn, 338, 406);
+            lv_obj_set_pos(met_now_dia, NET_NOW_X - MET_NOW_DIA / 2,
+                           dia_y - MET_NOW_DIA / 2);
+            lv_obj_set_pos(met_now_tag, NET_NOW_X, tag_y - NET_NOW_H / 2);
+            if (LV_ABS(yl - tag_y) < 20) {
+                bool up = (yl <= tag_y);
+                yl = up ? tag_y - 20 : tag_y + 20;
+                if (clk_push_out(yl, 341, 403) != yl) {
+                    yl = up ? tag_y + 20 : tag_y - 20;
+                }
+            }
+        }
+        if (met_peak_lbl) lv_obj_set_pos(met_peak_lbl, 654, yl - 13);
+#endif
         /* Temperature-line end ticks follow their adjacent stations */
         if (met_tick_a) {
             float f0 = (wd->hourly_temps[0] - t_min) / t_range;
@@ -2326,6 +2405,7 @@ static void reset_widget_ptrs(void) {
     blu_arrow[0] = blu_arrow[1] = NULL;
     met_name = met_ring5 = met_bar = met_pill = met_peak_lbl = NULL;
     met_peak_ring = met_peak_core = met_sun_dia = met_sun_lbl = NULL;
+    met_now_tag = met_now_dia = met_now_stem = NULL;
     met_terminus = met_panel = met_legend = NULL;
     met_tick_a = met_tick_b = NULL;
     met_hi_val = met_lo_val = NULL;
@@ -2825,6 +2905,11 @@ void clock_page_update(void) {
             lv_obj_set_style_bg_color(forecast_bars[i],
                 lv_color_hex(bar_color_for_temp(temp_f, red_night)), 0);
         }
+        if (s_layout == 0 && forecast_temp_lbls[i]) {
+            char t_buf[48];
+            snprintf(t_buf, sizeof(t_buf), "%.0f\xc2\xb0", wd.hourly_temps[i]);
+            lv_label_set_text(forecast_temp_lbls[i], t_buf);
+        }
 
         /* Hour label */
         if (forecast_lbls[i]) {
@@ -3082,6 +3167,14 @@ void clock_page_apply_theme(void) {
                 lv_color_hex(red_night ? p.bg : 0xFFFFFF), 0);
         }
         set_label_color(met_peak_lbl, met_red_col(red_night));
+        lv_obj_t *now_parts[3] = { met_now_tag, met_now_dia, met_now_stem };
+        for (int i = 0; i < 3; i++) {
+            if (now_parts[i]) {
+                lv_obj_set_style_bg_color(now_parts[i],
+                                          lv_color_hex(p.primary), 0);
+            }
+        }
+        if (met_now_tag) set_label_color(lv_obj_get_child(met_now_tag, 0), p.bg);
         if (met_sun_dia) {
             lv_obj_set_style_bg_color(met_sun_dia, lv_color_hex(p.accent), 0);
         }
@@ -3159,6 +3252,7 @@ void clock_page_apply_theme(void) {
     /* Forecast hour labels */
     for (int i = 0; i < FORECAST_BARS; i++) {
         set_label_color(forecast_lbls[i], p.bar_label);
+        if (s_layout == 0) set_label_color(forecast_temp_lbls[i], p.primary);
     }
 
     /* Forecast bars/numerals: restyle from the last-known weather sample so

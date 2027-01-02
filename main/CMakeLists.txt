@@ -2,7 +2,7 @@ set(LV_DEMO_DIR ../managed_components/lvgl__lvgl/demos)
 file(GLOB_RECURSE LV_DEMOS_SOURCES ${LV_DEMO_DIR}/*.c)
 
 set(nina_srcs
-    main.c tasks.c axi_qos.c power_mgmt.c jpeg_utils.c stb_image.c image_red_remap.c perf_monitor.c ota_github.c
+    main.c tasks.c axi_qos.c power_mgmt.c jpeg_utils.c stb_image.c image_red_remap.c cover_tint.c perf_monitor.c ota_github.c
          http_fetch.c poll_task.c image_page_poll.c radar_sites.c rainviewer.c time_parse.c wifi_join.c
          board_detect.c board_profile.c screen_geom.c
          nina_connection.c nina_client.c nina_api_fetchers.c nina_sequence.c nina_websocket.c
@@ -60,7 +60,6 @@ set(nina_landscape_srcs
     ui/octoprint_layout_letterbox_landscape.c
     ui/tonight_layout_night_landscape.c
     ui/tonight_axis_graph.c
-    cover_tint.c
     ui/ui_landscape.c
     ui/nina_image_page_landscape.c
     ui/settings_hub_landscape.c

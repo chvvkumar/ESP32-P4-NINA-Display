@@ -116,12 +116,24 @@ static void fit_reading(lv_obj_t *label) {
     fit_own_box(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])));
 }
 
-/* Images done and their total time, inside the exposure ring. */
+/* Images done and their total time, under the exposure ring. */
 static void fit_done(lv_obj_t *label) {
     static const lv_font_t *const fonts[] = {
-        &lv_font_montserrat_32, &lv_font_montserrat_28, &lv_font_montserrat_24,
+        &lv_font_montserrat_44, &lv_font_montserrat_40, &lv_font_montserrat_36,
+        &lv_font_montserrat_32, &lv_font_montserrat_28,
     };
     fit_own_box(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])));
+}
+
+/* Running sequence and step, side by side in the header. */
+static void fit_sequence(dashboard_page_t *p) {
+    static const lv_font_t *const fonts[] = {
+        &lv_font_montserrat_26, &lv_font_montserrat_22, &lv_font_montserrat_20,
+        &lv_font_montserrat_18, &lv_font_montserrat_16,
+    };
+    const int n = (int)(sizeof(fonts) / sizeof(fonts[0]));
+    if (p->lbl_seq_container) fit_own_box(p->lbl_seq_container, fonts, n);
+    if (p->lbl_seq_step) fit_own_box(p->lbl_seq_step, fonts + 1, n - 1);
 }
 
 /* Filter name beside the loop count: the count keeps its size, the name takes
@@ -129,8 +141,8 @@ static void fit_done(lv_obj_t *label) {
  * centred. Measures @p filter, not the label, whose text may end in dots. */
 static void fit_filter_row(dashboard_page_t *p, const char *filter) {
     static const lv_font_t *const fonts[] = {
-        &lv_font_montserrat_28, &lv_font_montserrat_24, &lv_font_montserrat_20,
-        &lv_font_montserrat_16,
+        &lv_font_montserrat_34, &lv_font_montserrat_28, &lv_font_montserrat_24,
+        &lv_font_montserrat_20, &lv_font_montserrat_16,
     };
     const int n = (int)(sizeof(fonts) / sizeof(fonts[0]));
     lv_point_t size;
@@ -148,6 +160,14 @@ static void fit_filter_row(dashboard_page_t *p, const char *filter) {
         }
     }
     ui_fit_label(p->lbl_exposure_total, &pick, 1, size.x < avail ? (int)size.x : avail);
+
+    /* The row lines up the bottoms of the two labels; bring the baselines
+     * together as well. */
+    const lv_font_t *count_font = lv_obj_get_style_text_font(p->lbl_loop_count, LV_PART_MAIN);
+    const int32_t drop = pick->base_line - count_font->base_line;
+    if (lv_obj_get_style_translate_y(p->lbl_exposure_total, LV_PART_MAIN) != drop) {
+        lv_obj_set_style_translate_y(p->lbl_exposure_total, drop, 0);
+    }
 }
 #endif
 
@@ -155,7 +175,8 @@ static void fit_filter_row(dashboard_page_t *p, const char *filter) {
 static void auto_fit_value_font(lv_obj_t *label) {
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     static const lv_font_t *const fonts[] = {
-        &lv_font_montserrat_36, &lv_font_montserrat_32, &lv_font_montserrat_28,
+        &lv_font_montserrat_40, &lv_font_montserrat_36, &lv_font_montserrat_32,
+        &lv_font_montserrat_28,
     };
     fit_own_box(label, fonts, (int)(sizeof(fonts) / sizeof(fonts[0])));
 #else
@@ -622,6 +643,9 @@ static void update_sequence_info(dashboard_page_t *p, const nina_client_t *d) {
         set_label_if_changed(p->lbl_seq_step,
             d->container_step[0] != '\0' ? d->container_step : "----");
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    fit_sequence(p);
+#endif
 }
 
 static void arc_start_exposure_anim(dashboard_page_t *p) {

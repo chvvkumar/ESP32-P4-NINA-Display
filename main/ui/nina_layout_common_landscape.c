@@ -28,6 +28,9 @@ LV_FONT_DECLARE(lv_font_hanken_bold_32);
 #define LAND_CAP_H         19
 #define LAND_POWER_N       6
 
+/* Limit values closer than this, in px between their lines, would touch. */
+#define LAND_LIMIT_MIN_DY  14
+
 /* ---- tones --------------------------------------------------------------- */
 
 uint32_t nina_land_tone(nina_land_tone_t tone, int gb)
@@ -272,6 +275,20 @@ void nina_land_spark_create(nina_land_spark_t *sp, lv_obj_t *parent, int x, int 
     sp->line_ok = spark_line(c);
 }
 
+void nina_land_spark_labels(nina_land_spark_t *sp, int w)
+{
+    if (!sp || !sp->chart) return;
+    lv_obj_t *parent = lv_obj_get_parent(sp->chart);
+    const int x = (int)lv_obj_get_style_x(sp->chart, LV_PART_MAIN)
+                + (int)lv_obj_get_style_width(sp->chart, LV_PART_MAIN) + NINA_LAND_SPARK_GAP;
+    if (sp->line_good) {
+        sp->lbl_good = nina_land_label(parent, &lv_font_montserrat_16, "", x, 0, w, 0,
+                                       LV_TEXT_ALIGN_LEFT);
+    }
+    sp->lbl_ok = nina_land_label(parent, &lv_font_montserrat_16, "", x, 0, w, 0,
+                                 LV_TEXT_ALIGN_LEFT);
+}
+
 void nina_land_spark_seed(nina_land_spark_t *sp, int inst, nina_land_metric_t m)
 {
     if (!sp || !sp->chart || !sp->ser) return;
@@ -305,6 +322,27 @@ static void spark_line_set(lv_obj_t *line, int pct, int h, uint32_t rgb)
     nina_land_show(line, pct >= 0);
 }
 
+/* Write one limit value beside its line, in the line's tone. The label is
+ * centred on its own y (nina_land_label()). */
+static void spark_label_set(const nina_land_spark_t *sp, lv_obj_t *lbl, bool show, float limit,
+                            int pct, uint32_t rgb)
+{
+    if (!lbl) return;
+    if (show) {
+        /* Two decimals like the readings, less a last zero: "0.5", "0.75". */
+        char buf[48];
+        snprintf(buf, sizeof(buf), "%.2f", (double)limit);
+        const size_t n = strlen(buf);
+        if (n > 0 && buf[n - 1] == '0') buf[n - 1] = '\0';
+        ui_label_set_text(lbl, buf);
+        nina_land_set_color(lbl, rgb);
+        const int y = (int)lv_obj_get_style_y(sp->chart, LV_PART_MAIN)
+                    + nina_land_trend_y(pct, sp->h) + 1;
+        if (lv_obj_get_style_y(lbl, LV_PART_MAIN) != y) lv_obj_set_y(lbl, y);
+    }
+    nina_land_show(lbl, show);
+}
+
 void nina_land_spark_limits(nina_land_spark_t *sp, int inst, nina_land_metric_t m, int gb)
 {
     if (!sp || !sp->chart) return;
@@ -314,10 +352,19 @@ void nina_land_spark_limits(nina_land_spark_t *sp, int inst, nina_land_metric_t 
     spark_limits_get(inst, m, &t, &fallback);
 
     /* The range is a multiple of the ok limit, so that line is always at 100. */
-    spark_line_set(sp->line_ok, 100, sp->h,
-                   nina_land_tone(sp->line_good ? LAND_TONE_WARN : LAND_TONE_LABEL, gb));
-    spark_line_set(sp->line_good, nina_land_trend_pct(t.good_max, t.ok_max, fallback), sp->h,
-                   nina_land_tone(LAND_TONE_OK, gb));
+    const uint32_t ok_rgb = nina_land_tone(sp->line_good ? LAND_TONE_WARN : LAND_TONE_LABEL, gb);
+    const uint32_t good_rgb = nina_land_tone(LAND_TONE_OK, gb);
+    const int good_pct = nina_land_trend_pct(t.good_max, t.ok_max, fallback);
+    spark_line_set(sp->line_ok, 100, sp->h, ok_rgb);
+    spark_line_set(sp->line_good, good_pct, sp->h, good_rgb);
+
+    /* The good value gives way where the line is missing or held at the top of
+     * the graph, and where it would touch the ok value. */
+    const int dy = nina_land_trend_y(good_pct, sp->h) - nina_land_trend_y(100, sp->h);
+    const bool good_shown = good_pct >= 0 && good_pct < NINA_LAND_TREND_TOP
+                            && LV_ABS(dy) >= LAND_LIMIT_MIN_DY;
+    spark_label_set(sp, sp->lbl_ok, true, t.ok_max > 0.01f ? t.ok_max : fallback, 100, ok_rgb);
+    spark_label_set(sp, sp->lbl_good, good_shown, t.good_max, good_pct, good_rgb);
 
     const lv_color_t base = lv_color_hex(nina_land_tone(LAND_TONE_BORDER, gb));
     if (!lv_color_eq(lv_obj_get_style_border_color(sp->chart, LV_PART_MAIN), base)) {

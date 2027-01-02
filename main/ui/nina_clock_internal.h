@@ -159,6 +159,9 @@ extern lv_obj_t *met_lo_val;
 extern lv_obj_t *met_peak_ring;
 extern lv_obj_t *met_peak_core;
 extern lv_obj_t *met_peak_lbl;
+extern lv_obj_t *met_now_tag;      /* Network NOW sign */
+extern lv_obj_t *met_now_dia;      /* Network NOW pointer, half behind the sign */
+extern lv_obj_t *met_now_stem;     /* Network NOW leader, round only */
 extern lv_obj_t *met_ring5;
 extern lv_obj_t *met_bar;
 extern lv_obj_t *met_pill;
@@ -228,6 +231,22 @@ void      fit_label_scale(lv_obj_t *lbl, int32_t avail);
 uint32_t  bar_color_for_temp(float temp_f, bool red_night);
 uint32_t  met_band_color(int band, bool red_night);
 float     to_fahrenheit(float temp, bool is_metric);
+
+/* Night Network NOW marker. The sign and its pointer are created hidden on
+ * forecast_row; each face places them in a lane the peak ring never enters. */
+#define MET_NOW_DIA     10   /* side of the turned square, 7 px to a corner */
+void      make_now_marker(const lv_font_t *font, int w, int h);
+
+/** Show or hide the NOW marker and return where it goes, in stations from the
+ *  first one (see clock_now_station()). Negative: hidden, nothing to place. */
+float     met_now_update(const weather_data_t *wd, int stations);
+
+/** @p v moved to the nearer end of the span @p lo to @p hi when inside it. */
+static inline int clk_push_out(int v, int lo, int hi)
+{
+    if (v <= lo || v >= hi) return v;
+    return (v - lo <= hi - v) ? lo : hi;
+}
 
 void reg_dim_lbl(lv_obj_t *o);
 void reg_ter_lbl(lv_obj_t *o);

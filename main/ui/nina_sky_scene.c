@@ -2046,8 +2046,9 @@ static void project(nina_sky_scene_t *s)
     project_pulse(s, now_us);
 
     /* The word Unsafe: top centre, lower on a round panel (below the amber
-     * "Last update" badge). Its box is a mark for layout 9's words. */
-    if (s->unsafe) {
+     * "Last update" badge). Its box is a mark for layout 9's words. Left out,
+     * the box stays empty and neither the draw pass nor the mark test sees it. */
+    if (s->unsafe && !s->opts.no_unsafe_word) {
         const lv_font_t *font = &lv_font_montserrat_22;
         lv_point_t tsz;
         lv_text_get_size(&tsz, SCN_UNSAFE_TXT, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);

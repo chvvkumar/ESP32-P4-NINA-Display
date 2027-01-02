@@ -854,7 +854,7 @@ static void build(image_page_t *p, lv_obj_t *page_container, img_ls_comp_t comp)
     image_page_landscape_moon(p);
 }
 
-/* The loop hands over a finished full-screen picture on both animated pages, so
+/* The loop centres its own fitted picture on the panel on both animated pages, so
  * their composition places the text only. */
 static void full_box(image_page_t *p)
 {

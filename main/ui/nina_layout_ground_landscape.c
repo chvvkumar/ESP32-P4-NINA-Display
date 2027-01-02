@@ -3,9 +3,9 @@
  * @brief Layout 8 (Horizon) on the 1024x600 landscape panel.
  *
  * The sky scene (nina_sky_scene.h) fills the panel as a panorama. The target
- * name, filter and picture count stand in the top left corner, the seconds in
- * the top right one, and the RMS and HFR trends in the two bottom corners. The
- * flip line follows the flip mark of the scene.
+ * name stands in the top left corner, the seconds in the top right one, the RMS
+ * and HFR trends in the two bottom corners, and the filter and picture count
+ * between those two. The flip line follows the flip mark of the scene.
  *
  * The seconds place has one writer, gl_hero_write(), called by the spine's
  * 200 ms tick (p->alt.elapsed_cb) and by update(). The spine adds the trend
@@ -28,7 +28,6 @@
 #include "themes.h"
 #include "ui_text_fit.h"
 
-LV_FONT_DECLARE(lv_font_hanken_black_120);   /* digits only */
 LV_FONT_DECLARE(lv_font_hanken_bold_64);
 LV_FONT_DECLARE(lv_font_hanken_bold_52);     /* digits, space, quote, - . / s */
 LV_FONT_DECLARE(lv_font_hanken_bold_32);
@@ -36,30 +35,36 @@ LV_FONT_DECLARE(lv_font_hanken_bold_32);
 #define GL_LEFT          32
 #define GL_RIGHT        992          /* right edge of the right-hand texts */
 
-/* Name, filter and count */
+/* Name */
 #define GL_NAME_Y        22
 #define GL_NAME_W       430
 #define GL_NAME_H        72
-#define GL_CHIP_Y       106
+
+/* Filter and count: centred between the RMS and HFR blocks (right edge 376,
+ * left edge 648), on the middle line of their graphs. The pier foot and its
+ * shadow end above it. */
+#define GL_ROW_CX       512
+#define GL_ROW_W        248
+#define GL_CHIP_Y       526
 #define GL_CHIP_H        36
 #define GL_CHIP_PAD      14
 #define GL_COUNT_GAP     14
 
-/* Seconds. "up at 18:07" is 325 px wide in the 64 px face. */
+/* Seconds and exposure length on one line, "7 / 30 s", in the 52 px face of
+ * Horizon (Minimal). "9999 / 99999 s" needs about 400 px. "up at 18:07" is
+ * 325 px wide in the 64 px face. */
 #define GL_SECS_Y         8
-#define GL_SECS_H       116
+#define GL_SECS_H        64
 #define GL_WORDS_H       80
-#define GL_SECS_W       336
-#define GL_LENGTH_Y     122
-#define GL_LENGTH_H      39
+#define GL_SECS_W       420
 
 /* RMS and HFR: one tap area each, the texts inside count from its corner. */
 #define GL_EDGE_Y       504
-#define GL_EDGE_W       380
+#define GL_EDGE_W       344
 #define GL_EDGE_H        80
-#define GL_HFR_X        612
+#define GL_HFR_X        648
 #define GL_VALUE_W      140
-#define GL_GRAPH_W      236
+#define GL_GRAPH_W      200
 #define GL_GRAPH_H       68
 #define GL_GRAPH_X      144          /* RMS graph; the HFR one starts at 0 */
 
@@ -73,11 +78,10 @@ LV_FONT_DECLARE(lv_font_hanken_bold_32);
 typedef struct {
     lv_obj_t *chip;
     lv_obj_t *words;                 /* a word in place of the seconds */
-    lv_obj_t *length;
     lv_obj_t *rms, *hfr;             /* the two bottom corners */
     lv_obj_t *cap_rms, *cap_hfr;
     int       name_w;                /* drawn width of the name */
-    int       row_right;             /* right edge of the filter and count row */
+    int       row_left, row_right;   /* filter and count row, equal = not shown */
     int       secs;                  /* last tick, -1 = none */
     float     total, polled;
     uint32_t  filter_rgb;
@@ -133,18 +137,19 @@ static void gl_hero_write(dashboard_page_t *p, ground_land_t *w)
         ui_label_set_text(w->words, text);
         ui_fit_label(w->words, GL_WORDS_LADDER, GL_WORDS_LADDER_N, GL_SECS_W);
     }
-    nina_land_secs_text(p->alt.lbl_hero, NULL, w->words, text);
-    nina_land_set_color(p->alt.lbl_hero,
-                        nina_land_tone(dim ? LAND_TONE_LABEL : LAND_TONE_TEXT, gb));
-
-    length = length && w->total > 0.0f;
-    if (length) {
+    if (digits && length && w->total > 0.0f) {
         /* Clamped as a float: casting an out-of-range float to int is undefined. */
         const float total = LV_CLAMP(1.0f, w->total, 99999.0f);
-        snprintf(text, sizeof(text), "/ %d s", (int)(total + 0.5f));
-        ui_label_set_text(w->length, text);
+        char line[48];
+        snprintf(line, sizeof(line), "%s / %d s", text, (int)(total + 0.5f));
+        ui_label_set_text(p->alt.lbl_hero, line);
+        nina_land_show(p->alt.lbl_hero, true);
+        nina_land_show(w->words, false);
+    } else {
+        nina_land_secs_text(p->alt.lbl_hero, NULL, w->words, text);
     }
-    nina_land_show(w->length, length);
+    nina_land_set_color(p->alt.lbl_hero,
+                        nina_land_tone(dim ? LAND_TONE_LABEL : LAND_TONE_TEXT, gb));
 }
 
 /* The spine's 200 ms tick, and its idle reset (-1). */
@@ -181,14 +186,17 @@ static void gl_place_flip(dashboard_page_t *p, ground_land_t *w)
 
     lv_obj_update_layout(lbl);   /* the boxes below are read from the objects */
 
-    /* The name and the row under it as wide as they are: the flip mark is often
-     * at the panel centre, close to them. The seconds at their widest. */
+    /* The name as wide as it is: the flip mark is often at the panel centre,
+     * close to it. The seconds at their widest. */
     lv_area_t busy[8] = {
         { GL_LEFT, GL_NAME_Y, GL_LEFT + w->name_w, GL_NAME_Y + GL_NAME_H },
-        { GL_LEFT, GL_CHIP_Y, w->row_right, GL_CHIP_Y + GL_CHIP_H },
-        { GL_RIGHT - GL_SECS_W, GL_SECS_Y, GL_RIGHT, GL_LENGTH_Y + GL_LENGTH_H },
+        { GL_RIGHT - GL_SECS_W, GL_SECS_Y, GL_RIGHT, GL_SECS_Y + GL_WORDS_H },
     };
-    int n = 3;
+    int n = 2;
+    if (w->row_right > w->row_left) {
+        const lv_area_t row = { w->row_left, GL_CHIP_Y, w->row_right, GL_CHIP_Y + GL_CHIP_H };
+        busy[n++] = row;
+    }
     if (nina_land_shown_box(p->lbl_stale, &busy[n])) n++;
     if (nina_land_shown_box(w->rms, &busy[n])) n++;
     if (nina_land_shown_box(w->hfr, &busy[n])) n++;
@@ -234,26 +242,24 @@ static void gl_build_corners(dashboard_page_t *p, ground_land_t *w, lv_obj_t *pa
         GL_LEFT, GL_NAME_Y, GL_NAME_W, GL_NAME_H, LV_TEXT_ALIGN_LEFT);
     nina_dashboard_bind_tap(p->alt.lbl_target, NINA_TAP_CAPTURE);
 
-    w->chip = nina_land_area(page, GL_LEFT, GL_CHIP_Y, GL_CHIP_H, GL_CHIP_H);
+    w->chip = nina_land_area(page, GL_ROW_CX, GL_CHIP_Y, GL_CHIP_H, GL_CHIP_H);
     lv_obj_set_style_radius(w->chip, GL_CHIP_H / 2, 0);
     lv_obj_set_style_bg_opa(w->chip, LV_OPA_COVER, 0);
     nina_dashboard_bind_tap(w->chip, NINA_TAP_FILTER);
     p->alt.lbl_filter = nina_land_label(w->chip, &lv_font_montserrat_20, "",
         GL_CHIP_PAD, 0, 1, GL_CHIP_H, LV_TEXT_ALIGN_LEFT);
     p->alt.lbl_count = nina_land_label(page, &lv_font_montserrat_24, "",
-        GL_LEFT, GL_CHIP_Y, 1, GL_CHIP_H, LV_TEXT_ALIGN_LEFT);
+        GL_ROW_CX, GL_CHIP_Y, 1, GL_CHIP_H, LV_TEXT_ALIGN_LEFT);
     nina_dashboard_bind_tap(p->alt.lbl_count, NINA_TAP_SEQUENCE);
     nina_land_show(w->chip, false);
     nina_land_show(p->alt.lbl_count, false);
 
     const int x = GL_RIGHT - GL_SECS_W;
-    p->alt.lbl_hero = nina_land_label(page, &lv_font_hanken_black_120, "",
+    p->alt.lbl_hero = nina_land_label(page, &lv_font_hanken_bold_52, "",
         x, GL_SECS_Y, GL_SECS_W, GL_SECS_H, LV_TEXT_ALIGN_RIGHT);
     nina_dashboard_bind_tap(p->alt.lbl_hero, NINA_TAP_EXPOSURE);
     w->words = nina_land_label(page, GL_WORDS_LADDER[0], "",
         x, GL_SECS_Y, GL_SECS_W, GL_WORDS_H, LV_TEXT_ALIGN_RIGHT);
-    w->length = nina_land_label(page, &lv_font_hanken_bold_32, "",
-        x, GL_LENGTH_Y, GL_SECS_W, GL_LENGTH_H, LV_TEXT_ALIGN_RIGHT);
 }
 
 static void gl_build_trends(dashboard_page_t *p, ground_land_t *w, lv_obj_t *page, int inst)
@@ -340,7 +346,6 @@ void nina_layout_ground_apply_theme(dashboard_page_t *p)
     nina_land_set_color(p->alt.lbl_count, text);
     nina_land_set_color(p->alt.lbl_flip, text);
     nina_land_set_color(w->words, text);
-    nina_land_set_color(w->length, label);
     nina_land_set_color(w->cap_rms, label);
     nina_land_set_color(w->cap_hfr, label);
     /* The two readings get their own tone back with the next poll. */
@@ -365,7 +370,8 @@ void nina_layout_ground_apply_theme(dashboard_page_t *p)
 
 /* ---- update -------------------------------------------------------------- */
 
-/* Filter chip and picture count side by side, never wider than the name. */
+/* Filter chip and picture count side by side, the pair centred on the panel. A
+ * long filter name is cut so that the pair stays within GL_ROW_W. */
 static void gl_write_filter_row(dashboard_page_t *p, ground_land_t *w, const nina_client_t *d)
 {
     const bool known = d->current_filter[0] != '\0' && strcmp(d->current_filter, "--") != 0;
@@ -380,17 +386,20 @@ static void gl_write_filter_row(dashboard_page_t *p, ground_land_t *w, const nin
         lv_obj_set_width(p->alt.lbl_count, count_w);
     }
 
-    int x = GL_LEFT;
+    const int gap = (known && counted) ? GL_COUNT_GAP : 0;
+    int chip_w = 0;
     if (known) {
-        const int room = LV_MAX(0, GL_NAME_W - 2 * GL_CHIP_PAD - GL_COUNT_GAP - count_w);
+        const int room = LV_MAX(0, GL_ROW_W - 2 * GL_CHIP_PAD - gap - count_w);
         const int w_text = LV_MIN(gl_text_w(w->filter, &lv_font_montserrat_20), room);
         ui_label_set_text(p->alt.lbl_filter, w->filter);
         lv_obj_set_width(p->alt.lbl_filter, w_text);
-        lv_obj_set_width(w->chip, w_text + 2 * GL_CHIP_PAD);
-        x += w_text + 2 * GL_CHIP_PAD + GL_COUNT_GAP;
+        chip_w = w_text + 2 * GL_CHIP_PAD;
+        lv_obj_set_width(w->chip, chip_w);
     }
-    lv_obj_set_x(p->alt.lbl_count, x);
-    w->row_right = x + count_w;
+    w->row_left = GL_ROW_CX - (chip_w + gap + count_w) / 2;
+    w->row_right = w->row_left + chip_w + gap + count_w;
+    lv_obj_set_x(w->chip, w->row_left);
+    lv_obj_set_x(p->alt.lbl_count, w->row_left + chip_w + gap);
     nina_land_show(w->chip, known);
     nina_land_show(p->alt.lbl_count, counted);
 }

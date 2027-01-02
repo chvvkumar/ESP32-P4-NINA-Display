@@ -1269,12 +1269,12 @@ typedef struct {
 
 static void place_stale_badge(lv_obj_t *lbl, uint8_t layout) {
     static const stale_badge_pos_t POS[] = {
-        [0] = { .x = 987,  .y = 23,  .right = true,  .plain = true, .font = &lv_font_montserrat_20 },
-        [1] = { .x = 798,  .y = 45,  .right = false, .pad_ver = 2,  .font = &lv_font_montserrat_16 },
-        [5] = { .x = 648,  .y = 146, .right = true,  .pad_ver = 4,  .font = &lv_font_montserrat_20 },
+        [0] = { .x = 998,  .y = 578, .right = true,  .plain = true, .font = &lv_font_montserrat_18 },
+        [1] = { .x = 798,  .y = 204, .right = false, .pad_ver = 2,  .font = &lv_font_montserrat_16 },
+        [5] = { .x = 16,   .y = 226, .right = false, .pad_ver = 4,  .font = &lv_font_montserrat_16 },
         [7] = { .x = 8,    .y = 4,   .right = false, .pad_ver = 4,  .font = &lv_font_montserrat_16 },
         [8] = { .x = 474,  .y = 8,   .right = false, .pad_ver = 4,  .font = &lv_font_montserrat_20 },
-        [9] = { .x = 1008, .y = 12,  .right = true,  .pad_ver = 4,  .font = &lv_font_montserrat_20 },
+        [9] = { .x = 1000, .y = 56,  .right = true,  .pad_ver = 4,  .font = &lv_font_montserrat_20 },
     };
     if (layout >= sizeof(POS) / sizeof(POS[0]) || !POS[layout].font) layout = 0;
     const stale_badge_pos_t *b = &POS[layout];

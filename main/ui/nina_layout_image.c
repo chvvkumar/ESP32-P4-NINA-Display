@@ -589,9 +589,9 @@ void nina_layout_capture_request_size(uint8_t layout, bool full_view, int *w, in
     *h = 600;
     if (full_view) return;
     switch (layout) {
-        case 0: *w = 242; *h = 166; break;
-        case 1: *w = 780; *h = 516; break;
-        case 5: *w = 318; *h = 212; break;
+        case 0: *w = 288; *h = 192; break;
+        case 1: *w = 784; *h = 572; break;
+        case 5: *w = 336; *h = 224; break;
         default: break;
     }
 }

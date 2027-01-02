@@ -9,13 +9,17 @@
  * stacked in the bottom-right corner, the flip line beside the flip mark, and
  * the rig word ("resting", "moving", "flipping") beside the telescope. On a
  * round panel the two corners are those of the square inscribed in the safe
- * disc, so both blocks sit on the glass.
+ * disc, so both blocks sit on the glass. On landscape the rig word stands in
+ * the top-right corner instead, and a safety shield at the bottom centre
+ * replaces the scene's word "Unsafe".
  *
- * Placement of the two moving labels (sw_place(), run from update() and from
- * the scene's moved callback while the view flies or the mount moves) tries
- * fixed spots per label (three, four for the flip line on landscape) and scores each one: off the glass, over the
- * telescope, over a drawn mark, over a label already placed (the two corner
- * blocks included). The spot the label used last time gets a bonus, so a
+ * Placement of the moving labels (the flip line, and the rig word except on
+ * landscape; sw_place(), run from update() and from the scene's moved callback
+ * while the view flies or the mount moves) tries fixed spots per label (three,
+ * four for the flip line on landscape) and scores each one: off the glass, over
+ * the telescope, over a drawn mark, over a label already placed (the two corner
+ * blocks included; on landscape also the rig word and the shield). The spot the
+ * label used last time gets a bonus, so a
  * label stays put unless that spot really went bad, and the words never jump
  * from one poll to the next.
  *
@@ -47,6 +51,9 @@
 
 LV_FONT_DECLARE(lv_font_hanken_bold_28);
 LV_FONT_DECLARE(lv_font_hanken_bold_52);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+LV_FONT_DECLARE(lv_font_material_safety);
+#endif
 
 #if CONFIG_NINA_FAMILY_LANDSCAPE
 
@@ -72,8 +79,14 @@ LV_FONT_DECLARE(lv_font_hanken_bold_52);
 #define SW_SECS_PAD_TOP 10
 
 #define SW_FLIP_BELOW   60
-#define SW_RIG_SIDE     17
-#define SW_RIG_RISE     87         /* top of the rig word over the box bottom */
+#define SW_RIG_TOP      20         /* rig word, right edge at SW_EDGE_X */
+
+/* Shield, centred on the panel. As low as it goes: the camera fit keeps the
+ * pier foot at or above row 548, but for a high target the pier runs off the
+ * panel here, so the shield has a plate of its own. */
+#define SW_SHIELD_Y     560
+#define SW_SHIELD_W     40
+#define SW_SHIELD_H     34
 
 #else
 
@@ -132,9 +145,6 @@ static char     s_sw_name[MAX_NINA_INSTANCES][64];
 static bool     s_sw_flip_on[MAX_NINA_INSTANCES];
 static bool     s_sw_rig_on[MAX_NINA_INSTANCES];
 static bool     s_sw_flipping[MAX_NINA_INSTANCES];
-#if CONFIG_NINA_FAMILY_LANDSCAPE
-static bool     s_sw_unsafe[MAX_NINA_INSTANCES];   /* the scene shows "Unsafe" */
-#endif
 
 /* ---- forward declarations ----------------------------------------------- */
 
@@ -439,7 +449,8 @@ static void sw_place(dashboard_page_t *p)
     const int inst = sw_inst(p);
     nina_sky_scene_t *sky = p->alt.sky;
 
-    lv_area_t placed[SW_L_N + 1] = { { 0, 0, 0, 0 } };
+    /* Name, right block; on landscape also badge, rig word, shield; flip line. */
+    lv_area_t placed[SW_L_N + 3] = { { 0, 0, 0, 0 } };
     int n_placed = 0;
 
     /* The telescope box, grown, for the two labels that must not cover it. */
@@ -503,6 +514,23 @@ static void sw_place(dashboard_page_t *p)
     if (nina_land_shown_box(p->lbl_stale, &placed[n_placed])) {
         n_placed++;
     }
+
+    /* The rig word in the top-right corner, and the shield. */
+    const int fixed_from = n_placed;
+    {
+        lv_obj_t *lbl = p->alt.lbl_caption[0];
+        const bool on = lbl && s_sw_rig_on[inst];
+        if (on) {
+            const int w = (int)lv_obj_get_width(lbl);
+            const int h = (int)lv_obj_get_height(lbl);
+            const int x = screen_w() - SW_EDGE_X - w;
+            sw_move(lbl, x, SW_RIG_TOP);
+            sw_box(&placed[n_placed++], x, SW_RIG_TOP, w, h);
+        }
+        sw_show(lbl, on);
+        sw_box(&placed[n_placed++], (screen_w() - SW_SHIELD_W) / 2, SW_SHIELD_Y,
+               SW_SHIELD_W, SW_SHIELD_H);
+    }
 #endif
 
     /* 2: the flip line, hidden when every spot covers something. */
@@ -531,11 +559,11 @@ static void sw_place(dashboard_page_t *p)
                                      &score);
             bool ok = score < SW_PEN_RIG;
 #if CONFIG_NINA_FAMILY_LANDSCAPE
-            /* Better no flip line than one over the word "Unsafe". */
-            if (ok && s_sw_unsafe[inst]) {
-                lv_area_t box;
-                sw_box(&box, (int)spots[pick].x, (int)spots[pick].y, w, h);
-                ok = !nina_sky_scene_box_hits_marks(sky, &box);
+            /* Better no flip line than one over the rig word or the shield. */
+            lv_area_t box;
+            sw_box(&box, (int)spots[pick].x, (int)spots[pick].y, w, h);
+            for (int k = fixed_from; k < n_placed && ok; k++) {
+                ok = !sw_overlap(&box, &placed[k]);
             }
 #endif
             if (ok) {
@@ -548,6 +576,7 @@ static void sw_place(dashboard_page_t *p)
         sw_show(lbl, shown);
     }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
     /* 3: the rig word, beside the telescope box. */
     {
         lv_obj_t *lbl = p->alt.lbl_caption[0];
@@ -556,11 +585,7 @@ static void sw_place(dashboard_page_t *p)
             const int w  = (int)lv_obj_get_width(lbl);
             const int h  = (int)lv_obj_get_height(lbl);
             const int cx = (int)((rig_box.x1 + rig_box.x2) / 2);
-#if CONFIG_NINA_FAMILY_LANDSCAPE
-            const int side_y = (int)rig_box.y2 - SW_RIG_RISE;
-#else
             const int side_y = (int)((rig_box.y1 + rig_box.y2) / 2) - h / 2;
-#endif
             const int side  = sw_sc(SW_RIG_SIDE);
             const int above = sw_sc(SW_RIG_ABOVE);
             const lv_point_t spots[SW_N_SPOTS] = {
@@ -580,6 +605,7 @@ static void sw_place(dashboard_page_t *p)
         }
         sw_show(lbl, shown);
     }
+#endif
 }
 
 static void sw_moved_cb(void *user)
@@ -660,9 +686,6 @@ void nina_layout_skywords_create(dashboard_page_t *p, lv_obj_t *parent, int page
     s_sw_flip_on[inst]  = false;
     s_sw_rig_on[inst]   = false;
     s_sw_flipping[inst] = false;
-#if CONFIG_NINA_FAMILY_LANDSCAPE
-    s_sw_unsafe[inst]   = false;
-#endif
 
     const int gb = app_config_get()->color_brightness;
 
@@ -673,7 +696,12 @@ void nina_layout_skywords_create(dashboard_page_t *p, lv_obj_t *parent, int page
 
     /* The scene first, so every word below draws over it. */
     {
-        const nina_sky_scene_opts_t opts = { .ground_band_top = 0 };
+        const nina_sky_scene_opts_t opts = {
+            .ground_band_top = 0,
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            .no_unsafe_word = true,
+#endif
+        };
         p->alt.sky = nina_sky_scene_create(parent, &opts, page_index);
     }
 
@@ -721,6 +749,16 @@ void nina_layout_skywords_create(dashboard_page_t *p, lv_obj_t *parent, int page
     p->alt.lbl_caption[0] = sw_label(parent, SW_FONT_RIG, "");
     sw_show(p->alt.lbl_caption[0], false);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Safety shield, written by update(). */
+    p->alt.lbl_safety = nina_land_label(parent, &lv_font_material_safety, "",
+        (screen_w() - SW_SHIELD_W) / 2, SW_SHIELD_Y, SW_SHIELD_W, SW_SHIELD_H,
+        LV_TEXT_ALIGN_CENTER);
+    lv_label_set_long_mode(p->alt.lbl_safety, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_bg_opa(p->alt.lbl_safety, LV_OPA_70, 0);
+    lv_obj_set_style_radius(p->alt.lbl_safety, 8, 0);
+#endif
+
     if (p->alt.sky) {
         nina_sky_scene_set_moved_cb(p->alt.sky, sw_moved_cb, p);
     }
@@ -744,6 +782,12 @@ static void sw_theme_page(dashboard_page_t *p, int gb)
     sw_set_color(p->alt.lbl_hero, sw_dim(current_theme->text_color, gb));
     sw_set_color(p->alt.lbl_flip, sw_word_rgb(gb));
     sw_set_color(p->alt.lbl_caption[0], sw_word_rgb(gb));
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The shield gets its own tone back with the next poll. */
+    nina_land_set_color(p->alt.lbl_safety, nina_land_tone(LAND_TONE_LABEL, gb));
+    lv_obj_set_style_bg_color(p->alt.lbl_safety,
+                              lv_color_hex(nina_land_tone(LAND_TONE_BG, gb)), 0);
+#endif
 
     const char *filter = p->alt.lbl_filter ? lv_label_get_text(p->alt.lbl_filter) : NULL;
     s_sw_fc[inst] = sw_filter_color(filter, inst, gb);
@@ -774,7 +818,7 @@ void nina_layout_skywords_update(dashboard_page_t *p, const nina_client_t *d,
     p->alt.inst = instance_idx;
     const int inst = sw_inst(p);
 #if CONFIG_NINA_FAMILY_LANDSCAPE
-    s_sw_unsafe[inst] = d->safety_connected && !d->safety_is_safe;
+    nina_land_shield_write(p->alt.lbl_safety, d, gb);
 #endif
 
     if (p->alt.sky) {

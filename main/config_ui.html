@@ -1480,9 +1480,9 @@
       {id:30,label:'Astrospheric',   category:'Dashboards', slug:'astro',     arp:'arp_astro'},
       {id:4, label:'System Info',    category:'System',  slug:'sysinfo',      arp:'arp_sysinfo'}
     ];
-    /* Page slug -> settings tab that switches the page on/off. Pages absent
-       here (summary, clock, sysinfo) are always available. */
-    var SLUG_TAB={'nina.1':'nodes','nina.2':'nodes','nina.3':'nodes',allsky:'allsky',spotify:'spotify',
+    /* Page slug -> that page's settings tab. summary and sysinfo have no
+       settings of their own; those and clock are always available. */
+    var SLUG_TAB={'nina.1':'nodes','nina.2':'nodes','nina.3':'nodes',allsky:'allsky',clock:'clock',spotify:'spotify',
       json:'json',ha:'ha',octoprint:'octoprint','image.goes':'image-goes','image.moon':'image-moon',
       'image.solar':'image-solar','image.custom':'image-custom','image.radar':'image-radar','image.clouds':'image-clouds',
       adsb:'adsb',astro:'astro'};
@@ -1502,7 +1502,9 @@
       function chipHtml(p){
         var tab=SLUG_TAB[p.slug]||'';
         var btn=tab?document.querySelector('.tab-btn[data-tab="'+tab+'"]'):null;
-        var title=tab?'Enable or disable this page in the '+(btn?btn.textContent.trim():tab)+' tab (click to open)':'Always available';
+        var name=btn?btn.textContent.trim():tab;
+        var title=tab==='clock'?'Always available. Open the '+name+' settings':
+          tab?'Enable or disable this page in the '+name+' tab (click to open)':'Always available';
         return '<button type="button" class="pg-chip" tabindex="-1"'+(tab?' data-tab="'+tab+'"':'')+
           ' title="'+escHtml(title)+'">'+(p.available===false?'disabled':'enabled')+'</button>';
       }

@@ -58,12 +58,15 @@ static const char *TAG = "toast";
 
 #if CONFIG_NINA_FAMILY_LANDSCAPE
 /* Landscape bars: the host on its own line above the message, and a place on
- * the panel that depends on the page. Error bars are taller, with a thick solid
- * border and a large message. */
+ * the panel that depends on the page. A bar is as large as its text needs, see
+ * size_bar(). Error bars have a thick solid border and a large message. */
 #define TL_GAP              8       /* between stacked bars */
 #define TL_AGE_W            64      /* seconds left, room for "120s" at 24 px */
-#define TL_H                94
-#define TL_H_ERROR          104
+#define TL_MIN_W            260
+#define TL_PAD_Y            15      /* one 24 px line: 24 + 2 * 15 + 2 borders = 56 */
+#define TL_TEXT_SLACK       4       /* colour tags change the kerning by a pixel or so */
+#define TL_SLIDER_W         320     /* slider and number: fixed, so the bar is steady */
+#define TL_SLIDER_H         28
 #define TL_BORDER           1
 #define TL_BORDER_ERROR     3
 #define TL_PAD_X            16
@@ -71,15 +74,16 @@ static const char *TAG = "toast";
 #define TL_COL_GAP          12
 #define TL_COL_GAP_ERROR    16
 
+/* Widest bar allowed; a narrower one keeps to the corner the stack sits in:
+ * the left edge x when @c left is set, else the right edge x + w. */
 typedef struct {
     int16_t x, w;
     int16_t bottom;                 /* gap from the panel bottom to the lowest bar */
+    bool    left;
 } toast_region_t;
 
-/* Image-forward: over the lower part of the picture, clear of the readings, the
- * target name and the shield. Every other page: the right part of the panel. */
-static const toast_region_t TL_REGION_IMAGE = { 24, 732, 104 };
-static const toast_region_t TL_REGION_PAGE  = { 374, 634, 30 };
+/* Every page: the bottom right corner of the panel. */
+static const toast_region_t TL_REGION_PAGE  = { 374, 634, 30, false };
 
 #define TL_ERROR_LADDER_N   4
 static const lv_font_t *const TL_ERROR_LADDER[TL_ERROR_LADDER_N] = {
@@ -178,6 +182,7 @@ typedef struct {
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     lv_obj_t           *lbl_host;   /* Host line above the message */
     lv_obj_t           *sl_row;     /* Slider and number, below the host line */
+    int                 h;          /* Height of the bar now, set by size_bar() */
 #endif
     toast_severity_t    sev;
     char                message[128]; /* Original message (without dedup count) */
@@ -264,15 +269,7 @@ static const toast_region_t *s_region = &TL_REGION_PAGE;
 
 /** Region for the page on screen now. */
 static const toast_region_t *region_for_page(void) {
-    int inst = active_page - NINA_PAGE_OFFSET;
-    if (inst >= 0 && inst < MAX_NINA_INSTANCES && pages[inst].page && pages[inst].layout == 1) {
-        return &TL_REGION_IMAGE;
-    }
     return &TL_REGION_PAGE;
-}
-
-static int bar_height(const toast_state_t *ts) {
-    return ts->sev == TOAST_ERROR ? TL_H_ERROR : TL_H;
 }
 
 /** Y translate for a bar with @p below pixels of bars and gaps under it. */
@@ -284,7 +281,7 @@ static int32_t y_above(int below) {
 static int height_of_others(int idx) {
     int sum = 0;
     for (int i = 0; i < TOAST_POOL_SIZE; i++) {
-        if (i != idx && s_pool[i].active) sum += bar_height(&s_pool[i]) + TL_GAP;
+        if (i != idx && s_pool[i].active) sum += s_pool[i].h + TL_GAP;
     }
     return sum;
 }
@@ -465,24 +462,46 @@ static const char *s_status_keywords[] = {
 };
 
 #if CONFIG_NINA_FAMILY_LANDSCAPE
-/** Size and place a bar for its severity and the current region. */
-static void place_bar(toast_state_t *ts) {
+/** Width a bar needs beside its text: dot, seconds left, gaps, padding, border. */
+static int bar_chrome_w(bool error) {
+    return DOT_SIZE + TL_AGE_W
+         + 2 * (error ? TL_PAD_X_ERROR + TL_BORDER_ERROR + TL_COL_GAP_ERROR
+                      : TL_PAD_X + TL_BORDER + TL_COL_GAP);
+}
+
+/** Size a bar for its content and set it against the right edge of the region.
+ *  @p w and @p h are the message (or slider row) alone; @p host is the line
+ *  above it, or "" when there is none. */
+static void size_bar(toast_state_t *ts, const char *host, int w, int h) {
     const bool error = ts->sev == TOAST_ERROR;
-    lv_obj_set_size(ts->bar, s_region->w, bar_height(ts));
-    lv_obj_set_x(ts->bar, s_region->x);
-    lv_obj_set_style_border_width(ts->bar, error ? TL_BORDER_ERROR : TL_BORDER, 0);
+    const int  border = error ? TL_BORDER_ERROR : TL_BORDER;
+
+    if (host[0] != '\0') {
+        const lv_font_t *face = &lv_font_montserrat_20;
+        lv_point_t size;
+        lv_text_get_size(&size, host, face, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (size.x > w) w = size.x;
+        h += lv_font_get_line_height(face);
+    }
+    w += TL_TEXT_SLACK + bar_chrome_w(error);
+    if (w < TL_MIN_W) w = TL_MIN_W;
+    if (w > s_region->w) w = s_region->w;
+    ts->h = h + 2 * (TL_PAD_Y + border);
+
+    lv_obj_set_size(ts->bar, w, ts->h);
+    lv_obj_set_x(ts->bar, s_region->left ? s_region->x : s_region->x + s_region->w - w);
+    lv_obj_set_style_border_width(ts->bar, border, 0);
     lv_obj_set_style_pad_hor(ts->bar, error ? TL_PAD_X_ERROR : TL_PAD_X, 0);
     lv_obj_set_style_pad_column(ts->bar, error ? TL_COL_GAP_ERROR : TL_COL_GAP, 0);
 }
 
-/** Pick the message face and height. @p plain is the text without colour tags.
- *  An error stays on one line and steps down in size; any other message keeps
- *  22 px and may take a second line. What still does not fit ends in dots. */
-static void fit_message(toast_state_t *ts, const char *plain) {
+/** Pick the message face and height, then size the bar. @p plain is the text
+ *  without colour tags. An error stays on one line and steps down in size; any
+ *  other message keeps 22 px and may take a second line. What still does not fit
+ *  ends in dots. */
+static void fit_message(toast_state_t *ts, const char *host, const char *plain) {
     const bool error = ts->sev == TOAST_ERROR;
-    const int  avail = s_region->w - DOT_SIZE - TL_AGE_W
-                     - 2 * (error ? TL_PAD_X_ERROR + TL_BORDER_ERROR + TL_COL_GAP_ERROR
-                                  : TL_PAD_X + TL_BORDER + TL_COL_GAP);
+    const int  avail = s_region->w - bar_chrome_w(error);
     const lv_font_t *face = &lv_font_montserrat_22;
     lv_point_t size;
     int lines = 1;
@@ -498,9 +517,11 @@ static void fit_message(toast_state_t *ts, const char *plain) {
         if (size.y > lv_font_get_line_height(face)) lines = 2;
     }
 
+    const int height = lines * lv_font_get_line_height(face);
     lv_obj_set_style_text_font(ts->lbl_msg, face, 0);
     lv_obj_set_style_text_line_space(ts->lbl_msg, 0, 0);
-    lv_obj_set_height(ts->lbl_msg, lines * lv_font_get_line_height(face));
+    lv_obj_set_height(ts->lbl_msg, height);
+    size_bar(ts, host, size.x, height);
 }
 #endif
 
@@ -548,6 +569,7 @@ static void update_label(toast_state_t *ts) {
         snprintf(buf, sizeof(buf), "%.*s", (int)(name_end - msg), msg);
         lv_label_set_text(ts->lbl_host, buf);
         lv_obj_clear_flag(ts->lbl_host, LV_OBJ_FLAG_HIDDEN);
+        size_bar(ts, buf, TL_SLIDER_W, TL_SLIDER_H);
 #else
         snprintf(buf, sizeof(buf), "#%06x %.*s#", (unsigned)host_clr, (int)(name_end - msg), msg);
         lv_label_set_text(ts->lbl_msg, buf);
@@ -558,11 +580,13 @@ static void update_label(toast_state_t *ts) {
     /* 1. Find hostname prefix (before first ':') */
     const char *colon = strchr(msg, ':');
     const char *rest = msg;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    char host[sizeof(ts->message)] = "";
+#endif
 
     if (colon && colon > msg) {
 #if CONFIG_NINA_FAMILY_LANDSCAPE
         /* Host on its own line */
-        char host[sizeof(ts->message)];
         snprintf(host, sizeof(host), "%.*s", (int)(colon - msg), msg);
         lv_label_set_text(ts->lbl_host, host);
 #else
@@ -620,7 +644,7 @@ static void update_label(toast_state_t *ts) {
     } else {
         snprintf(plain, sizeof(plain), "%s", rest);
     }
-    fit_message(ts, plain);
+    fit_message(ts, host, plain);
 #endif
     lv_label_set_text(ts->lbl_msg, buf);
 }
@@ -647,9 +671,6 @@ static void show_in_slot(int idx, toast_severity_t sev, const char *msg, int vis
 
     /* Apply colors and label */
     apply_colors(ts);
-#if CONFIG_NINA_FAMILY_LANDSCAPE
-    place_bar(ts);
-#endif
     update_label(ts);
 
     /* Set countdown */
@@ -753,7 +774,7 @@ static void compact_and_promote(void) {
         toast_state_t *ts = &s_pool[order[pos]];
 #if CONFIG_NINA_FAMILY_LANDSCAPE
         int32_t target_y = y_above(below);
-        below += bar_height(ts) + TL_GAP;
+        below += ts->h + TL_GAP;
 #else
         int32_t target_y = y_for_position(pos);
 #endif
@@ -806,6 +827,18 @@ static void toast_click_cb(lv_event_t *e) {
     }
 }
 
+/** New text on a bar that is on screen. On landscape the bar may change height,
+ *  and then the stack closes up around it. */
+static void relabel_visible(toast_state_t *ts) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const int old_h = ts->h;
+    update_label(ts);
+    if (ts->h != old_h) compact_and_promote();
+#else
+    update_label(ts);
+#endif
+}
+
 /* ── Dedup: check all active pool slots for matching message+severity ── */
 /* On a match the newest request's lifetime wins, so a timed toast that
  * collapses onto an identical visible one re-arms with its own duration. */
@@ -819,7 +852,7 @@ static bool try_dedup(toast_severity_t sev, const char *msg, uint32_t lifetime_m
             snprintf(ts->message, sizeof(ts->message), "%s", msg);
             ts->shown_ms = now_ms();
             ts->lifetime_ms = resolve_lifetime_ms(sev, lifetime_ms);
-            update_label(ts);
+            relabel_visible(ts);
             return true;
         }
         return false;
@@ -834,7 +867,7 @@ static bool try_dedup(toast_severity_t sev, const char *msg, uint32_t lifetime_m
             ts->dedup_count++;
             ts->shown_ms = now_ms();
             ts->lifetime_ms = resolve_lifetime_ms(sev, lifetime_ms);
-            update_label(ts);
+            relabel_visible(ts);
             /* Update countdown */
             char countdown_buf[16];
             snprintf(countdown_buf, sizeof(countdown_buf), "%ds", ts->lifetime_ms / 1000);
@@ -903,8 +936,7 @@ static void update_region(void) {
     if (active_count() == 0) return;
     for (int i = 0; i < TOAST_POOL_SIZE; i++) {
         if (!s_pool[i].active) continue;
-        place_bar(&s_pool[i]);
-        update_label(&s_pool[i]);   /* the width changed: fit the message again */
+        update_label(&s_pool[i]);   /* fits the message and sizes the bar again */
     }
     compact_and_promote();
 }
@@ -980,7 +1012,7 @@ static void create_bar(int idx) {
     lv_obj_t *bar = lv_obj_create(s_screen);
     lv_obj_remove_style_all(bar);
 #if CONFIG_NINA_FAMILY_LANDSCAPE
-    /* Size, x, border and padding come from place_bar() each time it is shown */
+    /* Size, x, border and padding come from size_bar() each time it is shown */
     lv_obj_set_align(bar, LV_ALIGN_BOTTOM_LEFT);
 #else
     /* 696 on square (720 - 2 * 12), 486 at 720 round, 540 at 800 round. */
@@ -1062,7 +1094,7 @@ static void create_bar(int idx) {
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     lv_obj_t *sl_row = lv_obj_create(col);
     lv_obj_remove_style_all(sl_row);
-    lv_obj_set_size(sl_row, LV_PCT(100), 28);
+    lv_obj_set_size(sl_row, LV_PCT(100), TL_SLIDER_H);
     lv_obj_set_flex_flow(sl_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(sl_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_clear_flag(sl_row, LV_OBJ_FLAG_CLICKABLE);

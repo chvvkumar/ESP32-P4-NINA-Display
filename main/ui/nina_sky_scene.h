@@ -71,6 +71,9 @@ typedef struct {
      *  the tube is turned so that its beam ends on the drawn target. Use with
      *  ground_band_top 0. false = the camera for everything. */
     bool panorama;
+    /** Leave out the word Unsafe and its box: the layout shows safety itself
+     *  (landscape layout 9, a shield). The red skyline and tint stay. */
+    bool no_unsafe_word;
 } nina_sky_scene_opts_t;
 
 /**

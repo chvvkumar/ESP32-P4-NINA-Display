@@ -81,6 +81,26 @@ int main(void)
     const uint8_t hz[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     check_int("all zero: nothing drawn", clock_dial_blocks(hz, 10, start, span, src), 0);
 
+    /* Night Network NOW marker, in hundredths of a station. */
+#define NOW100(h, n, hh, mm) \
+    ((int)(clock_now_station((h), (n), (hh) * 60 + (mm)) * 100.0f + 0.5f))
+    check_int("now: on the hour of entry 0", NOW100(h1, 10, 9, 0), 0);
+    check_int("now: 1h steps, half past", NOW100(h1, 10, 9, 30), 50);
+    check_int("now: 1h steps, stale by two hours", NOW100(h1, 10, 11, 15), 225);
+    check_int("now: across midnight", NOW100(hw, 10, 0, 30), 250);
+    check_int("now: at the last station, hidden",
+              clock_now_station(h1, 10, 18 * 60) < 0.0f, 1);
+    check_int("now: last station of the round line, hidden",
+              clock_now_station(h1, 6, 14 * 60) < 0.0f, 1);
+    check_int("now: all zero, hidden", clock_now_station(hz, 10, 30) < 0.0f, 1);
+    /* OpenWeatherMap: fetched 10:20, first grid entry noon, then 3 h steps */
+    const uint8_t n3[10] = { 10, 12, 15, 18, 21, 0, 3, 6, 9, 12 };
+    check_int("now: OWM short first gap", NOW100(n3, 10, 11, 0), 50);
+    check_int("now: OWM 3h gap", NOW100(n3, 10, 13, 30), 150);
+    /* A grid entry behind the current hour: 13:30 is halfway from 12 to 15 */
+    const uint8_t ns[10] = { 13, 12, 15, 18, 21, 0, 3, 6, 9, 12 };
+    check_int("now: OWM stale grid entry", NOW100(ns, 10, 13, 30), 150);
+
     printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "PASSED", fails,
            fails == 1 ? "" : "s");
     return fails ? 1 : 0;

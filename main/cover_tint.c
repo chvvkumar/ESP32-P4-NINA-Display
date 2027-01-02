@@ -87,6 +87,12 @@ uint32_t cover_tint_floor(uint32_t rgb)
            ((rgb & 0xFF) / 5);
 }
 
+uint32_t cover_tint_backdrop(const uint16_t *px, size_t count)
+{
+    uint32_t rgb;
+    return cover_tint_pick(px, count, &rgb) ? cover_tint_darken(rgb) : COVER_TINT_NEUTRAL;
+}
+
 /* One 8-bit channel of row y, in sixteenths of an RGB565 step (0 to steps*16). */
 static int32_t row_level(uint32_t top, uint32_t bottom, int shift, int y, int span, int steps)
 {
@@ -118,4 +124,9 @@ void cover_tint_strip(uint16_t *dst, int w, int h, uint32_t top, uint32_t bottom
             *dst++ = (uint16_t)((((r + d) >> 4) << 11) | (((g + d) >> 4) << 5) | ((b + d) >> 4));
         }
     }
+}
+
+void cover_tint_gradient(uint16_t *dst, int w, int h, uint32_t top)
+{
+    cover_tint_strip(dst, w, h, top, cover_tint_floor(top));
 }

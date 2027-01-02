@@ -209,8 +209,10 @@ static void classic_restyle(const weather_data_t *wd, const struct tm *tm_now,
         int top = CLS_BAR_BOTTOM - h;
         lv_obj_set_height(forecast_bars[i], h);
         lv_obj_set_y(forecast_bars[i], top);
-        ui_land_text_place(forecast_lbls[i], cls_bar_x(i) + CLS_BAR_W / 2,
-                           top - 12, CLS_BAR_W, LAND_C);
+        /* Hour, temperature, bar, from the top down */
+        int cx = cls_bar_x(i) + CLS_BAR_W / 2;
+        ui_land_text_place(forecast_lbls[i], cx, top - 43, CLS_BAR_W, LAND_C);
+        ui_land_text_place(forecast_temp_lbls[i], cx, top - 11, CLS_BAR_W, LAND_C);
     }
 }
 
@@ -268,6 +270,8 @@ static void build_classic(void)
                                         CLK_BAR_COOL);
         forecast_lbls[i] = make_label(forecast_row, &lv_font_overpass_22,
                                       CLK_LAND_DIM, 0, "--");
+        forecast_temp_lbls[i] = make_label(forecast_row, &lv_font_overpass_27,
+                                           CLK_PRIMARY, 0, "--");
     }
 
     clock_round_restyle = classic_restyle;
@@ -446,6 +450,12 @@ static void build_console(void)
 #define BSL_TEMP_X      34
 #define BSL_TEMP_BASE   558
 #define BSL_COND_W      960
+#define BSL_RIGHT       991   /* right edge of the year's last digit */
+#define BSL_CELL_W      140
+/* Centre of the turned AM/PM, 70 px across (823 to 893). Beside it are only
+ * the HUM and DEW cells, whose widest value starts at 917; the wind value can
+ * start at 861 but sits below the letters. The widest 12-hour time ends at 757. */
+#define BSL_AMPM_CX     858
 
 static void broadside_restyle(const weather_data_t *wd, const struct tm *tm_now,
                               bool red_night, bool is_metric)
@@ -499,11 +509,11 @@ static void build_broadside(void)
     lbl_time = land_label(clock_root, &lv_font_saira_black_372, BS_BONE, -7, "",
                           26, 337, 0, LAND_L);
 
-    /* Turned a quarter clockwise about its own centre, (814, 211). The face
+    /* Turned a quarter clockwise about its own centre. The face
      * has capitals only, so the box centre is the centre of the letters. */
     lbl_ampm = make_label(clock_root, &lv_font_saira_thin_100, BS_SIG, 8, "");
     lv_obj_set_size(lbl_ampm, 140, lv_font_saira_thin_100.line_height);
-    lv_obj_set_pos(lbl_ampm, 814 - 70,
+    lv_obj_set_pos(lbl_ampm, BSL_AMPM_CX - 70,
                    211 - lv_font_saira_thin_100.line_height / 2);
     lv_obj_set_style_text_align(lbl_ampm, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_transform_pivot_x(lbl_ampm, lv_pct(50), 0);
@@ -513,11 +523,12 @@ static void build_broadside(void)
     static const char *const caps[3] = { "HUM", "DEW", "WIND" };
     lv_obj_t **const vals[3] = { &lbl_humid_val, &lbl_dew_val, &lbl_wind_val };
     for (int i = 0; i < 3; i++) {
-        lv_obj_t *cell = land_area(clock_root, 878, 71 + 102 * i, 140, 76);
+        lv_obj_t *cell = land_area(clock_root, BSL_RIGHT - BSL_CELL_W,
+                                   71 + 102 * i, BSL_CELL_W, 76);
         land_label(cell, &lv_font_overpass_22, BS_HAIR, 1, caps[i],
-                   0, 26, 0, LAND_L);
+                   BSL_CELL_W, 26, BSL_CELL_W, LAND_R);
         *vals[i] = land_label(cell, &lv_font_overpass_30, BS_BONE, 0, "--",
-                              0, 62, 0, LAND_L);
+                              BSL_CELL_W, 62, BSL_CELL_W, LAND_R);
     }
 
     lbl_cond = land_label(clock_root, &lv_font_saira_thin_84, BS_BONE, 2, "",
@@ -1047,8 +1058,13 @@ static void build_transit(void)
 
 /* ── Night Network ───────────────────────────────────────────────────── */
 
-#define NNL_TEMP_Y      448   /* centre of the temperature line */
+/* From the top: temperatures (382 to 410), the NOW lane (417 to 448), the line
+ * with the peak ring (451 to 493), hours, PEAK. */
+#define NNL_TEMP_Y      472   /* centre of the temperature line */
 #define NNL_COND_X      596   /* centre of the conditions line */
+#define NNL_NOW_Y       429   /* centre of the NOW sign */
+#define NNL_NOW_W       54
+#define NNL_NOW_H       24
 
 static const int16_t nnl_x[FORECAST_BARS] = {
     72, 165, 258, 351, 444, 537, 656, 749, 842, 935
@@ -1073,7 +1089,22 @@ static void network_restyle(const weather_data_t *wd, const struct tm *tm_now,
     int cx = nnl_x[pk];
     lv_obj_set_pos(met_peak_ring, cx - 21, NNL_TEMP_Y - 21);
     lv_obj_set_pos(met_peak_core, cx - 7, NNL_TEMP_Y - 7);
-    ui_land_text_place(met_peak_lbl, cx, 531, 92, LAND_C);
+    ui_land_text_place(met_peak_lbl, cx, 555, 92, LAND_C);
+
+    /* NOW marker. Sign and pointer step aside for the conditions line; the
+     * pointer stays under the sign. */
+    float pos = met_now_update(wd, FORECAST_BARS);
+    if (pos >= 0.0f) {
+        int k = (int)pos;
+        int nx = nnl_x[k] + (int)((pos - (float)k) *
+                                  (float)(nnl_x[k + 1] - nnl_x[k]) + 0.5f);
+        int dia_x = clk_push_out(nx, NNL_COND_X - 16, NNL_COND_X + 16);
+        int tag_x = clk_push_out(nx, NNL_COND_X - 36, NNL_COND_X + 36);
+        lv_obj_set_pos(met_now_dia, dia_x - MET_NOW_DIA / 2,
+                       NNL_NOW_Y + NNL_NOW_H / 2 - MET_NOW_DIA / 2);
+        lv_obj_set_pos(met_now_tag, tag_x - NNL_NOW_W / 2,
+                       NNL_NOW_Y - NNL_NOW_H / 2);
+    }
 
     /* The page joins the limits with a dash, unreadable next to a minus sign */
     float t_min, t_max;
@@ -1124,8 +1155,8 @@ static void build_network(void)
         met_segs[i] = make_bg_rect(forecast_row, nnl_edge[i], NNL_TEMP_Y - 7,
                                    nnl_edge[i + 1] - nnl_edge[i], 14, MET_TEAL);
     }
-    met_tick_a = make_bg_rect(forecast_row, 24, 426, 14, 44, MET_TEAL);
-    met_tick_b = make_bg_rect(forecast_row, 986, 426, 14, 44, MET_TEAL);
+    met_tick_a = make_bg_rect(forecast_row, 24, NNL_TEMP_Y - 22, 14, 44, MET_TEAL);
+    met_tick_b = make_bg_rect(forecast_row, 986, NNL_TEMP_Y - 22, 14, 44, MET_TEAL);
 
     met_cline[0] = make_bg_rect(forecast_row, NNL_COND_X - 7, 32, 14, 538, MET_BLUE);
     met_cline[1] = make_bg_rect(forecast_row, 574, 26, 44, 14, MET_BLUE);
@@ -1151,10 +1182,10 @@ static void build_network(void)
         met_dots[i] = make_station_dot(forecast_row, nnl_x[i], NNL_TEMP_Y, 13, 5,
                                        MET_TEAL);
         forecast_temp_lbls[i] = land_label(forecast_row, &lv_font_hanken_num_40,
-                                           MET_INK, 0, "--", nnl_x[i], 418, 92,
+                                           MET_INK, 0, "--", nnl_x[i], 410, 92,
                                            LAND_C);
         forecast_lbls[i] = land_label(forecast_row, &lv_font_overpass_27, MET_DIM,
-                                      0, "--", nnl_x[i], 496, 92, LAND_C);
+                                      0, "--", nnl_x[i], 520, 92, LAND_C);
     }
 
     /* Peak marks, placed by the hook */
@@ -1167,6 +1198,7 @@ static void build_network(void)
     lv_obj_set_style_radius(met_peak_core, LV_RADIUS_CIRCLE, 0);
     met_peak_lbl = make_label(forecast_row, &lv_font_overpass_22, MET_RED, 1,
                               "PEAK");
+    make_now_marker(&lv_font_overpass_20, NNL_NOW_W, NNL_NOW_H);
 
     /* Legend. Chip order is the page's: four temperature colours, the
      * conditions line, then the four ranges. */

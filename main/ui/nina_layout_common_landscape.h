@@ -30,11 +30,16 @@ typedef enum {
 
 typedef enum { LAND_METRIC_RMS, LAND_METRIC_HFR } nina_land_metric_t;
 
-/** Trend graph. @c line_good is NULL when the graph draws one limit only. */
+/** Space between a trend graph and its limit values. */
+#define NINA_LAND_SPARK_GAP  6
+
+/** Trend graph. @c line_good is NULL when the graph draws one limit only, the
+ *  two labels are NULL without nina_land_spark_labels(). */
 typedef struct {
     lv_obj_t *chart;
     lv_chart_series_t *ser;
     lv_obj_t *line_good, *line_ok;
+    lv_obj_t *lbl_good, *lbl_ok;
     int h;
 } nina_land_spark_t;
 
@@ -106,9 +111,16 @@ void nina_land_secs_write(lv_obj_t *digits, lv_obj_t *unit, lv_obj_t *words, int
  */
 void nina_land_spark_create(nina_land_spark_t *sp, lv_obj_t *parent, int x, int y, int w, int h,
                             bool two_limits);
+/**
+ * Print the value of each limit line at its right end, in a column @p w px wide
+ * that starts NINA_LAND_SPARK_GAP px after the graph. Optional: call it once
+ * after the create call. nina_land_spark_limits() writes, tones and places the
+ * values together with the lines.
+ */
+void nina_land_spark_labels(nina_land_spark_t *sp, int w);
 /** Fill the graph from the session history of rig @p inst. */
 void nina_land_spark_seed(nina_land_spark_t *sp, int inst, nina_land_metric_t m);
-/** Place and tone the limit lines and the bottom line. */
+/** Place and tone the limit lines, their values and the bottom line. */
 void nina_land_spark_limits(nina_land_spark_t *sp, int inst, nina_land_metric_t m, int gb);
 
 void nina_land_ident_write(lv_obj_t *lbl, const nina_client_t *d, int gb);

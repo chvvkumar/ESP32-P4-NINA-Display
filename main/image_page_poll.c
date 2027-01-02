@@ -1572,6 +1572,45 @@ static void moon_on_park(void *arg)
     ESP_LOGI(TAG, "Moon page parked: freed texture + drag buffers");
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Stars and glow across the whole panel, behind the square picture of the Moon.
+ * Drawn here, off the display lock, and only when the style, the place of the
+ * Moon or Red Night changed. Also tells the renderer which part of this sky its
+ * picture covers, so the two join without an edge. */
+static void moon_sky_update(image_page_t *p, uint8_t style)
+{
+    if (!bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) return;
+    const image_rect_t box = p->box;
+    const uint32_t shown = p->back_key;
+    bsp_display_unlock();
+
+    const int w = screen_w(), h = screen_h();
+    moon_sphere_set_sky(w, h, box.x, box.y, box.w);
+    const uint32_t key = 0x80000000u | (image_red_remap_active() ? 0x40000000u : 0u) |
+                         ((uint32_t)style << 16) | (uint16_t)box.x;
+    if (key == shown || !atomic_load(&p->active)) return;
+
+    uint16_t *px = NULL;
+    if (style != 0) {
+        px = heap_caps_aligned_alloc(128, (size_t)w * h * 2, MALLOC_CAP_SPIRAM);
+        if (!px) {
+            ESP_LOGW(TAG, "no PSRAM for the full-screen Moon sky");
+            return;
+        }
+        moon_sphere_draw_sky(px, style);
+        image_red_remap_rgb565(px, (size_t)w * h);
+    }
+    if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+        if (atomic_load(&p->active)) {
+            image_page_backdrop_set(p, px, w, h, key);
+            px = NULL;                       /* the page owns it now */
+        }
+        bsp_display_unlock();
+    }
+    if (px) heap_caps_free(px);
+}
+#endif
+
 static bool moon_poll_once(void *arg)
 {
     image_page_t *p = (image_page_t *)arg;
@@ -1586,6 +1625,9 @@ static bool moon_poll_once(void *arg)
     time(&now);
     bool time_valid = (now > (time_t)1577836800);   /* >= 2020-01-01 UTC */
     bool moon_ready = moon_sphere_init();
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    moon_sky_update(p, cfg->moon_bg_style);
+#endif
     if (!time_valid || !moon_ready) return true;    /* interval_cb sleeps 3 s while the clock is invalid */
 
     double lat = cfg->moon_lat, lon = cfg->moon_lon;

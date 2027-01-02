@@ -116,6 +116,12 @@ typedef struct image_page {
     int fit_dy;
     image_rect_t box;                  /* landscape only: the picture box on screen */
     uint8_t sun_shown;                 /* landscape Sun page: channel of the picture on screen, valid while displayed_stamp_ms != 0 */
+    /* What fills the area beside the picture, drawn as the background image of
+     * p->root. Owned by the page, display lock. back_px NULL = plain colour. */
+    uint16_t *back_px;
+    lv_image_dsc_t back_dsc;
+    uint32_t  back_key;                /* what the backdrop was made for; 0 = not worked out */
+    uint32_t  back_rgb;                /* top colour of the gradient (not the Moon) */
     lv_image_dsc_t dsc_a, dsc_b;
     bool      dsc_a_borrowed, dsc_b_borrowed, front_is_a, crossfade_active, force_redraw;
     int64_t   displayed_stamp_ms;      /* stamp of the frame currently on screen; 0 = none */
@@ -304,6 +310,10 @@ bool image_page_has_image(image_page_t *p);
 void image_page_release_lvgl(image_page_t *p);      /* drop the page's LVGL copies (page leave) */
 void image_page_set_overlay_visible(image_page_t *p, bool visible);
 void image_page_apply_theme(image_page_t *p);
+/* Put a w x h RGB565 picture behind everything on the page, repeated sideways when
+ * it is narrower than the panel. Takes ownership of @p px (heap_caps) and frees the
+ * previous one; NULL removes the backdrop. @p key goes to p->back_key. */
+void image_page_backdrop_set(image_page_t *p, uint16_t *px, int w, int h, uint32_t key);
 /* Moon drag frames (see the former nina_image_display_show_scaled/show_borrowed
  * contracts): no-ops unless the page is active. */
 void image_page_show_scaled(image_page_t *p, const uint16_t *buf, int w, int h);

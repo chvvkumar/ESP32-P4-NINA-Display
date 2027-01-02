@@ -22,6 +22,7 @@
 #include "image_red_remap.h"
 #include "image_fit.h"                 /* PPA fit: n/16 scale + symmetric trim */
 #include "image_night_invert.h"        /* radar: invert the greyscale basemap only */
+#include "cover_tint.h"                /* gradient behind a picture that leaves bars */
 #include "jpeg_utils.h"                /* jpeg_decode_rgb565 (ring local re-transform) */
 #if CONFIG_NINA_FAMILY_LANDSCAPE
 #include "sun_channels.h"              /* SUN_BAND_COUNT */
@@ -158,13 +159,11 @@ int image_page_fit_dy(const image_page_t *p)
  * image_page_fit_px(), which is the panel width unless a builder shrank the
  * picture (the round Moon disc), so on square x resolves to 0 exactly as
  * before. The vertical nudge is image_page_fit_dy(), 0 everywhere but the
- * round Moon. x is taken from the FITTED width rather than from the scaled
- * source width so an integer-rounded software scale cannot move a square page
- * by a pixel (review_F M3).
+ * round Moon. A hardware-fitted picture (scale 256) is centred by its own width;
+ * a software-scaled one by the FITTED width, so an integer-rounded scale cannot
+ * move a square page by a pixel (review_F M3).
  *
- * Landscape centres inside p->box instead. The hardware fit fills the whole
- * box, so there this resolves to the box corner; only a software-scaled
- * fallback and a ring picture shorter than the box are really moved. */
+ * Landscape centres inside p->box instead. */
 static void center_image_xy(image_page_t *p, lv_obj_t *img, int w, int h, uint16_t scale)
 {
     int32_t scaled_h = ((int32_t)h * (int32_t)scale) / 256;
@@ -173,8 +172,8 @@ static void center_image_xy(image_page_t *p, lv_obj_t *img, int w, int h, uint16
     int32_t x = p->box.x + (p->box.w - scaled_w) / 2;
     int32_t y = p->box.y + (p->box.h - scaled_h) / 2;
 #else
-    (void)w;
-    int32_t x = ((int32_t)screen_size() - (int32_t)image_page_fit_px(p)) / 2;
+    int32_t shown_w = (scale == 256) ? (int32_t)w : (int32_t)image_page_fit_px(p);
+    int32_t x = ((int32_t)screen_size() - shown_w) / 2;
     int32_t y = ((int32_t)screen_size() - scaled_h) / 2 + image_page_fit_dy(p);
 #endif
     if (x < 0) x = 0;
@@ -212,6 +211,78 @@ static void release_dsc(image_page_t *p, lv_image_dsc_t *dsc, bool is_a)
     dsc->header.w   = 0;
     dsc->header.h   = 0;
     *borrowed       = false;
+}
+
+/* ---- The area beside the picture ---------------------------------------- */
+
+#define BACKDROP_STRIP_W  64
+/* Panel pixels a picture may leave free per axis before the gradient shows. A
+ * 1024 px Sun on the square panel leaves a 16 px frame: that stays black. */
+#define BACKDROP_MIN_FREE 20
+
+void image_page_backdrop_set(image_page_t *p, uint16_t *px, int w, int h, uint32_t key)
+{
+    uint16_t *old = p->back_px;
+    p->back_px  = px;
+    p->back_key = key;
+    if (!p->root || (!px && !old)) {
+        return;
+    }
+    /* Detach before the free, like release_dsc()'s callers. */
+    lv_obj_set_style_bg_image_src(p->root, NULL, 0);
+    if (px) {
+        init_image_dsc(&p->back_dsc);
+        p->back_dsc.data          = (const uint8_t *)px;
+        p->back_dsc.data_size     = (uint32_t)w * (uint32_t)h * 2;
+        p->back_dsc.header.w      = (uint32_t)w;
+        p->back_dsc.header.h      = (uint32_t)h;
+        p->back_dsc.header.stride = (uint32_t)w * 2;
+        lv_obj_set_style_bg_image_tiled(p->root, w < (int)screen_w(), 0);
+        lv_obj_set_style_bg_image_src(p->root, &p->back_dsc, 0);
+    }
+    lv_obj_invalidate(p->root);
+    if (old && old != px) heap_caps_free(old);
+}
+
+/* Draw the gradient for p->back_rgb. Same look and same rule as the Spotify page:
+ * Red Night takes the theme's panel colour instead of the picture's. Without
+ * memory the page keeps its plain colour. */
+static void backdrop_paint(image_page_t *p, uint32_t key)
+{
+    const int h = (int)screen_h();
+    uint16_t *px = p->back_px;
+    if (!px) {
+        px = heap_caps_aligned_alloc(128, (size_t)BACKDROP_STRIP_W * h * 2, MALLOC_CAP_SPIRAM);
+    }
+    if (px) {
+        const bool red = theme_is_red_night(current_theme);
+        cover_tint_gradient(px, BACKDROP_STRIP_W, h, red ? current_theme->bento_bg : p->back_rgb);
+    }
+    image_page_backdrop_set(p, px, BACKDROP_STRIP_W, h, key);
+}
+
+/* Fit the backdrop to a new picture: a gradient in its dominant colour when it
+ * leaves bars, nothing when it fills the panel. Reads the pixels once per new
+ * picture, never per playback step. @p shown_w and @p shown_h are its size on
+ * screen. Not for the Moon, whose backdrop is the sky (moon_sky_update()). */
+static void backdrop_follow(image_page_t *p, const uint16_t *px, size_t count,
+                            int shown_w, int shown_h, uint32_t key)
+{
+    /* The Sun stays on plain black: a tinted background reads as glare
+     * around the disc. */
+    if (p->src == IMG_SRC_SOLAR ||
+        ((int)screen_w() - shown_w < BACKDROP_MIN_FREE &&
+         (int)screen_h() - shown_h < BACKDROP_MIN_FREE)) {
+        image_page_backdrop_set(p, NULL, 0, 0, key);
+        return;
+    }
+    const uint32_t rgb = cover_tint_backdrop(px, count);
+    if (p->back_px && rgb == p->back_rgb) {
+        p->back_key = key;
+        return;
+    }
+    p->back_rgb = rgb;
+    backdrop_paint(p, key);
 }
 
 static void anim_opa_cb(void *obj, int32_t v)
@@ -1023,16 +1094,17 @@ void image_page_render_frame(image_page_t *p)
      * round Moon disc). Reading it once keeps the five uses below consistent;
      * on square it is screen_size() and every one of them is unchanged. */
 #if CONFIG_NINA_FAMILY_LANDSCAPE
-    /* The destination is the whole picture box, and the whole picture goes in
-     * it: nothing is trimmed, what stays free is cleared to black. */
+    /* The whole picture goes into the picture box: nothing is trimmed. */
     const image_rect_t old_box = p->box;
     const bool native = image_page_landscape_prepare(p, cfg, lw, lh);
     const bool box_moved = old_box.x != p->box.x || old_box.y != p->box.y ||
                            old_box.w != p->box.w || old_box.h != p->box.h;
-    const uint32_t dst_w = (uint32_t)p->box.w;
-#else
-    const uint32_t dst_w = (uint32_t)image_page_fit_px(p);
+    /* The layout moved the Moon: the old sky does not fit, the poller draws a new one. */
+    if (box_moved && p->src == IMG_SRC_MOON) image_page_backdrop_set(p, NULL, 0, 0, 0);
 #endif
+    /* The destination is exactly the fitted picture. What stays free around it
+     * shows the backdrop of p->root, see backdrop_follow(). */
+    uint32_t dst_w = 0;
     uint32_t dst_h = 0;
     image_fit_t fit;
     uint32_t bx = 0, by = 0, bw = 0, bh = 0;
@@ -1040,12 +1112,14 @@ void image_page_render_frame(image_page_t *p)
     size_t    dst_size = 0;
     esp_err_t err = ESP_ERR_INVALID_SIZE;
 #if CONFIG_NINA_FAMILY_LANDSCAPE
-    const bool fit_ok = image_ls_fit(lw, lh, dst_w, (uint32_t)p->box.h, native, &fit);
-    if (fit_ok) dst_h = (uint32_t)p->box.h;
+    const bool fit_ok = image_ls_fit(lw, lh, (uint32_t)p->box.w, (uint32_t)p->box.h, native, &fit);
 #else
-    const bool fit_ok = image_fit_pick(lw, lh, dst_w, &fit);
-    if (fit_ok) dst_h = fit.out_h;
+    const bool fit_ok = image_fit_pick(lw, lh, (uint32_t)image_page_fit_px(p), &fit);
 #endif
+    if (fit_ok) {
+        dst_w = fit.out_w;
+        dst_h = fit.out_h;
+    }
     if (fit_ok &&
         image_fit_logical_to_source(&fit, w, h, orient, &bx, &by, &bw, &bh)) {
         /* 128 B aligned address AND size: the PPA rejects anything else. */
@@ -1067,12 +1141,7 @@ void image_page_render_frame(image_page_t *p)
                 .dst_buf_size  = dst_size,
                 .dst_w         = dst_w,
                 .dst_h         = dst_h,
-                .dst_x         = fit.dst_x,
-                .dst_y         = fit.dst_y,   /* 0 except on landscape */
                 .scale_n16     = fit.n16,
-                /* Only a picture that does not fill the destination leaves
-                 * bands to clear (on square and round only a too wide one). */
-                .clear_dst     = (fit.out_w < dst_w || fit.out_h < dst_h),
             };
             err = ppa_srm_rgb565(&job);
         } else {
@@ -1106,8 +1175,7 @@ void image_page_render_frame(image_page_t *p)
     if (masked) heap_caps_free(masked);
 
     /* What the descriptor/crossfade tail below shows, set by whichever path won:
-     * the PPA output (panel width, 1.0x blit) or the fallback crop (software
-     * scale to panel width). */
+     * the PPA output (1.0x blit) or the fallback crop (software scale). */
     uint8_t  *show_buf   = NULL;
     uint16_t  show_w     = 0;
     uint16_t  show_h     = 0;
@@ -1140,6 +1208,12 @@ void image_page_render_frame(image_page_t *p)
         show_h   = (uint16_t)dst_h;
     }
 
+    /* Before the red pass: the colour is the picture's own. */
+    if (p->src != IMG_SRC_MOON) {
+        backdrop_follow(p, (const uint16_t *)show_buf, (size_t)show_w * show_h,
+                        (int)show_w * show_scale / 256, (int)show_h * show_scale / 256, 1);
+    }
+
     /* Red Night: recolour the decoded image to red shades (luma->red, in place).
      * Self-gates inside the helper (no-op for every non-red theme). Runs on
      * whichever buffer won, with that buffer's own pixel count. */
@@ -1159,9 +1233,9 @@ void image_page_render_frame(image_page_t *p)
     back_dsc->header.h      = show_h;
     back_dsc->header.stride = (uint32_t)show_w * 2;
 
-    /* On the PPA path the buffer is already panel width and LVGL only blits it
-     * (show_scale 256). The image keeps its create-time x = 0; only y moves, and
-     * only when the height changes (center_image_xy), so the per-update
+    /* On the PPA path the buffer already has its size on screen and LVGL only
+     * blits it (show_scale 256). The image moves only when its size changes
+     * (center_image_xy), so the per-update
      * lv_obj_set_pos() that once flipped the image under 90/270 display rotation
      * is still not happening here. */
     lv_image_set_src(p->img_back, back_dsc);
@@ -1185,6 +1259,9 @@ void image_page_render_frame(image_page_t *p)
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     /* The text around the picture has already changed places. */
     if (box_moved) instant = true;
+    /* A picture of another shape would stick out behind the new one. */
+    const lv_image_dsc_t *front_dsc = p->front_is_a ? &p->dsc_a : &p->dsc_b;
+    if (front_dsc->header.w != show_w || front_dsc->header.h != show_h) instant = true;
 #endif
     /* stamp_ms == displayed_stamp_ms on a forced re-crop (same cached frame), so
      * this assignment leaves displayed_stamp_ms unchanged and a later real
@@ -1372,7 +1449,7 @@ void image_page_show_scaled(image_page_t *p, const uint16_t *buf, int w, int h)
  * Cloud Cover page, both LVGL swdraw tasks near 40 %). The dissolve now runs on
  * the PPA Blend engine — see the ring playback scratch below — and the shown
  * image stays at LV_OPA_COVER. */
-static void swap_borrowed_buf(image_page_t *p, const uint16_t *buf, int w, int h)
+static void swap_borrowed_buf(image_page_t *p, const uint16_t *buf, int w, int h, uint16_t scale)
 {
     /* A settle->resting crossfade may still be in flight when a new drag frame
      * arrives (rapid re-swipe right at the grace boundary). Rather than DROP this
@@ -1407,11 +1484,9 @@ static void swap_borrowed_buf(image_page_t *p, const uint16_t *buf, int w, int h
     if (back_is_a) p->dsc_a_borrowed = true; else p->dsc_b_borrowed = true;
 
     /* 256 = 1.0x, which is what the two normal callers hand us: the moon drag
-     * ping-pong is a full 720 PPA output, and the ring playback hands us its
-     * 720-wide dissolve scratch. The general expression stays for the ring's
-     * no-scratch fallback, which borrows a slot at its NATIVE size (a 600 px
-     * radar tile) and needs LVGL to scale it as it always did. */
-    uint16_t scale = (w > 0 && h > 0) ? soft_scale(p, w, h) : 256;
+     * ping-pong is a finished PPA output, and the ring playback hands us its
+     * fitted dissolve scratch. Only the ring's no-scratch fallback, which borrows
+     * a slot at its NATIVE size (a 600 px radar tile), passes another scale. */
     lv_image_set_src(p->img_back, back_dsc);
     lv_image_set_scale(p->img_back, scale);
     /* Centres the wide radar tile; a full-panel moon-drag buffer gets 0. */
@@ -1443,7 +1518,7 @@ void image_page_show_borrowed(image_page_t *p, const uint16_t *buf, int w, int h
     if (!atomic_load(&p->active)) return;
     if (!buf || !p->root || w <= 0 || h <= 0) return;
 
-    swap_borrowed_buf(p, buf, w, h);
+    swap_borrowed_buf(p, buf, w, h, soft_scale(p, w, h));
 
     /* Keep the moon caption live during the drag. */
     char name[24], pct[16];
@@ -1507,6 +1582,7 @@ void image_page_release_lvgl(image_page_t *p)
     }
 
     hide_moon_corner_labels(p);
+    image_page_backdrop_set(p, NULL, 0, 0, 0);
 
     p->displayed_stamp_ms = 0;
     p->front_is_a = true;
@@ -1586,6 +1662,15 @@ void image_page_apply_theme(image_page_t *p)
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     image_page_landscape_theme(p);
 #endif
+
+    /* The Moon's sky is drawn by its poller, the gradient of the others here. */
+    if (p->src == IMG_SRC_MOON) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        if (atomic_load(&p->active)) image_page_wake(p);
+#endif
+    } else if (p->back_px) {
+        backdrop_paint(p, p->back_key);
+    }
 
     /* The location marker follows the theme accent / Red Night rule. Only the
      * Clouds and Radar pages build one; s_marker[] is NULL for the other four.
@@ -2193,14 +2278,14 @@ typedef struct {
      * freed with the ring. NULL = not allocated (or the alloc failed, which
      * latches scratch_failed for the rest of the visit). */
     uint8_t        *cur;            /* the picture ON SCREEN; the LVGL descriptor borrows it */
-    uint8_t        *nxt;            /* SRM staging for a slot that is not 720 wide */
+    uint8_t        *nxt;            /* SRM staging for a slot that needs a fit */
     uint8_t        *mix;            /* dissolve output, becomes the next `cur` */
-    uint16_t        cur_h;          /* rows valid in cur; 0 = nothing shown yet */
+    uint16_t        cur_w, cur_h;   /* size of the picture in cur; cur_h 0 = nothing shown yet */
     bool            scratch_failed; /* alloc failed this visit: cut, do not dissolve */
     /* Running dissolve. fade_fg is `nxt` or a ring slot's buffer; both stay
      * alive for the dissolve because ring_free_slot() lands it first. */
     const uint8_t  *fade_fg;
-    uint16_t        fade_h;
+    uint16_t        fade_w, fade_h;
     int64_t         fade_t0;        /* esp_timer us at the start of the dissolve */
     lv_timer_t     *fade_timer;     /* NULL = no dissolve running */
 } image_ring_t;
@@ -2374,7 +2459,7 @@ uint32_t image_page_ring_judge_head(image_page_t *p,
  * INVARIANT, whenever the scratch is available:
  *   no dissolve  -> the descriptor points at `cur`, cur_h rows valid
  *   dissolving   -> the descriptor points at `mix`; `cur` holds the OUTGOING
- *                   picture and fade_fg the INCOMING one, both 720 x fade_h
+ *                   picture and fade_fg the INCOMING one, both fade_w x fade_h
  *
  * A commit is one blend at full alpha (the output is then the foreground
  * exactly — 565 -> 888 -> 565 round trips losslessly) followed by rotating
@@ -2455,7 +2540,9 @@ static bool ring_scratch_ensure(image_page_t *p, image_ring_t *r)
 }
 
 /* Scale a NATIVE-size ring slot up to the panel width into `nxt` with one PPA
- * SRM pass. Returns the rows written, 0 if the hardware refused.
+ * SRM pass. @p out_w and @p out_h get the size of the result, which is the fitted
+ * picture alone: what it leaves free on the panel shows the page's backdrop.
+ * False if the hardware refused.
  *
  * Ring slots are stored at their native size (WMS/RIDGE radar tiles are 600 px
  * or less) because a 720-wide ring costs ~10 MB for a ten-frame radar loop
@@ -2464,23 +2551,20 @@ static bool ring_scratch_ensure(image_page_t *p, image_ring_t *r)
  * and the SRM engine is a different engine from the Blend one. Clouds frames
  * are already 720 wide and never come here at all.
  *
- * Landscape: the whole picture, centred, in a full 1024x600 buffer whose rest is
- * black, so every commit is 600 rows and nothing of a picture of another size
- * stays at the edges. @p native keeps the picture at its own size (landscape
+ * Landscape: the whole picture. @p native keeps it at its own size (landscape
  * only). */
-static int ring_fit_into(image_ring_t *r, const ring_slot_t *s, bool native)
+static bool ring_fit_into(image_ring_t *r, const ring_slot_t *s, bool native,
+                          int *out_w, int *out_h)
 {
     image_fit_t fit;
     uint32_t bx = 0, by = 0, bw = 0, bh = 0;
 #if CONFIG_NINA_FAMILY_LANDSCAPE
-    if (!image_ls_fit(s->w, s->h, screen_w(), screen_h(), native, &fit)) return 0;
-    const uint32_t dst_h = screen_h();
+    if (!image_ls_fit(s->w, s->h, screen_w(), screen_h(), native, &fit)) return false;
 #else
     (void)native;
-    if (!image_fit_pick(s->w, s->h, screen_w(), &fit)) return 0;
-    const uint32_t dst_h = fit.out_h;
+    if (!image_fit_pick(s->w, s->h, screen_w(), &fit)) return false;
 #endif
-    if (!image_fit_logical_to_source(&fit, s->w, s->h, 0, &bx, &by, &bw, &bh)) return 0;
+    if (!image_fit_logical_to_source(&fit, s->w, s->h, 0, &bx, &by, &bw, &bh)) return false;
     ppa_srm_job_t job = {
         .src           = s->buf,
         .src_stride_px = s->w,
@@ -2494,32 +2578,33 @@ static int ring_fit_into(image_ring_t *r, const ring_slot_t *s, bool native)
         .vflip         = false,
         .dst           = r->nxt,
         .dst_buf_size  = RING_SCRATCH_BYTES,
-        .dst_w         = screen_w(),
-        .dst_h         = dst_h,
-        .dst_x         = fit.dst_x,
-        .dst_y         = fit.dst_y,        /* 0 except on landscape */
+        .dst_w         = fit.out_w,
+        .dst_h         = fit.out_h,
         .scale_n16     = fit.n16,
-        .clear_dst     = (fit.out_w < screen_w() || fit.out_h < dst_h),
     };
-    return (ppa_srm_rgb565(&job) == ESP_OK) ? (int)dst_h : 0;
+    if (ppa_srm_rgb565(&job) != ESP_OK) return false;
+    *out_w = (int)fit.out_w;
+    *out_h = (int)fit.out_h;
+    return true;
 }
 
-/* Land @p fg (720 x @p h) in `cur` and on screen. The full-alpha blend IS the
+/* Land @p fg (@p w x @p h) in `cur` and on screen. The full-alpha blend IS the
  * copy — DMA, not a megabyte of memcpy on the LVGL task — and it writes `mix`,
  * so the roles rotate afterwards and the displayed buffer is always `cur`.
  * On a hardware refusal cur_h is cleared so the next show cuts instead of
  * dissolving from a picture that is not the one on screen. Display lock held. */
-static bool ring_commit(image_page_t *p, image_ring_t *r, const uint8_t *fg, int h)
+static bool ring_commit(image_page_t *p, image_ring_t *r, const uint8_t *fg, int w, int h)
 {
-    if (ppa_blend_rgb565(r->cur, fg, r->mix, screen_w(), (uint32_t)h, 255) != ESP_OK) {
+    if (ppa_blend_rgb565(r->cur, fg, r->mix, (uint32_t)w, (uint32_t)h, 255) != ESP_OK) {
         r->cur_h = 0;
         return false;
     }
     uint8_t *t = r->cur;
     r->cur = r->mix;
     r->mix = t;
+    r->cur_w = (uint16_t)w;
     r->cur_h = (uint16_t)h;
-    swap_borrowed_buf(p, (const uint16_t *)r->cur, screen_w(), h);
+    swap_borrowed_buf(p, (const uint16_t *)r->cur, w, h, 256);
     return true;
 }
 
@@ -2530,7 +2615,7 @@ static bool ring_fade_blend(image_ring_t *r, int el)
     uint32_t a = (el <= 0) ? 0u : ((uint32_t)el * 255u) / RADAR_PLAY_FADE_MS;
     if (a > 255u) a = 255u;
     return ppa_blend_rgb565(r->cur, r->fade_fg, r->mix,
-                            screen_w(), r->fade_h, (uint8_t)a) == ESP_OK;
+                            r->fade_w, r->fade_h, (uint8_t)a) == ESP_OK;
 }
 
 /* End a running dissolve NOW, at full alpha: the incoming frame lands in `cur`
@@ -2541,11 +2626,12 @@ static bool ring_fade_blend(image_ring_t *r, int el)
 static void ring_fade_finish(image_page_t *p, image_ring_t *r)
 {
     const uint8_t *fg = r->fade_fg;
+    int w = r->fade_w;
     int h = r->fade_h;
     ring_fade_stop(r);
     /* No LVGL objects (page never built, or torn down): the timer is gone, which
      * is the part that mattered; nothing is on screen to land. */
-    if (fg && h > 0 && p->root) ring_commit(p, r, fg, h);
+    if (fg && h > 0 && p->root) ring_commit(p, r, fg, w, h);
 }
 
 /* Runs on the LVGL task, which holds the display lock. */
@@ -2573,9 +2659,10 @@ static void ring_fade_cb(lv_timer_t *t)
 /* Start a dissolve from `cur` to @p fg. Returns false if the first blend failed,
  * leaving the caller to commit instantly instead. Display lock held; no
  * dissolve may be running. */
-static bool ring_fade_start(image_page_t *p, image_ring_t *r, const uint8_t *fg, int h)
+static bool ring_fade_start(image_page_t *p, image_ring_t *r, const uint8_t *fg, int w, int h)
 {
     r->fade_fg = fg;
+    r->fade_w  = (uint16_t)w;
     r->fade_h  = (uint16_t)h;
     /* Backdated one step so the FIRST painted frame has already moved: starting
      * at alpha 0 would paint a copy of what is already on screen and spend a
@@ -2585,7 +2672,7 @@ static bool ring_fade_start(image_page_t *p, image_ring_t *r, const uint8_t *fg,
         ring_fade_stop(r);
         return false;
     }
-    swap_borrowed_buf(p, (const uint16_t *)r->mix, screen_w(), h);
+    swap_borrowed_buf(p, (const uint16_t *)r->mix, w, h, 256);
     r->fade_timer = lv_timer_create(ring_fade_cb, RING_FADE_STEP_MS, p);
     if (!r->fade_timer) {
         ring_fade_finish(p, r);            /* no timer: land the frame now */
@@ -2602,14 +2689,16 @@ static void ring_play(image_page_t *p, image_ring_t *r, const ring_slot_t *s, bo
      * this one takes over, so `cur` describes what is actually on screen. */
     if (r->fade_timer) ring_fade_finish(p, r);
 
+    const uint16_t slot_scale = soft_scale(p, s->w, s->h);   /* when LVGL must scale the slot */
     if (!ring_scratch_ensure(p, r)) {
-        swap_borrowed_buf(p, (const uint16_t *)s->buf, (int)s->w, (int)s->h);
+        swap_borrowed_buf(p, (const uint16_t *)s->buf, (int)s->w, (int)s->h, slot_scale);
         return;
     }
 
     /* A 720-wide slot IS the foreground — no copy, no scale. Anything else gets
      * one SRM pass into `nxt`. */
     const uint8_t *fg = s->buf;
+    int fg_w = (int)s->w;
     int fg_h = (int)s->h;
 #if CONFIG_NINA_FAMILY_LANDSCAPE
     const bool as_is = s->w == screen_w() && s->h == screen_h();
@@ -2617,20 +2706,20 @@ static void ring_play(image_page_t *p, image_ring_t *r, const ring_slot_t *s, bo
     const bool as_is = s->w == screen_w() && s->h <= screen_h();
 #endif
     if (!as_is) {
-        fg_h = ring_fit_into(r, s, native);
-        if (fg_h <= 0) {
-            swap_borrowed_buf(p, (const uint16_t *)s->buf, (int)s->w, (int)s->h);
+        if (!ring_fit_into(r, s, native, &fg_w, &fg_h)) {
+            swap_borrowed_buf(p, (const uint16_t *)s->buf, (int)s->w, (int)s->h, slot_scale);
             r->cur_h = 0;
             return;
         }
         fg = r->nxt;
     }
 
-    if (fade && r->cur_h == fg_h && ring_fade_start(p, r, fg, fg_h)) return;
+    if (fade && r->cur_w == fg_w && r->cur_h == fg_h &&
+        ring_fade_start(p, r, fg, fg_w, fg_h)) return;
     /* Instant, and the fallback for a hardware refusal: borrow the slot the way
      * playback did before the scratch existed. */
-    if (!ring_commit(p, r, fg, fg_h)) {
-        swap_borrowed_buf(p, (const uint16_t *)s->buf, (int)s->w, (int)s->h);
+    if (!ring_commit(p, r, fg, fg_w, fg_h)) {
+        swap_borrowed_buf(p, (const uint16_t *)s->buf, (int)s->w, (int)s->h, slot_scale);
     }
 }
 
@@ -2681,6 +2770,16 @@ static void ring_show_idx(image_page_t *p, int idx, bool fade)
     ring_play(p, r, s, fade, native);
     r->shown    = s->buf;
     r->play_idx = idx;
+
+    /* One backdrop per loop, in the colour of the newest frame: worked out when
+     * that frame or its crop or dark mode changed, not on every step. */
+    const uint32_t key = (s->hash ^ (s->bake_gen * 2654435761u)) | 1u;
+    if (key != p->back_key && (idx == 0 || p->back_key == 0)) {
+        const lv_image_header_t *shown = p->front_is_a ? &p->dsc_a.header : &p->dsc_b.header;
+        const int scale = (int)lv_image_get_scale(p->img_front);
+        backdrop_follow(p, (const uint16_t *)s->buf, (size_t)s->w * s->h,
+                        (int)shown->w * scale / 256, (int)shown->h * scale / 256, key);
+    }
 
     char label[48];
     image_page_label_at(p, s->stamp, label, sizeof(label));
@@ -3819,6 +3918,7 @@ void image_page_config_apply_live(const app_config_t *prev, const app_config_t *
             image_page_force_redraw(p);
             image_page_render_frame(p);
             bsp_display_unlock();
+            if (s == IMG_SRC_MOON) image_page_wake(p);   /* the sky follows the Moon */
         }
 #endif
 
