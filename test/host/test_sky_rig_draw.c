@@ -27,7 +27,7 @@ typedef struct {
 
 static sky_frame_t frame720(void)
 {
-    sky_frame_t fr = { false, 360.0f, 360.0f, 360.0f, 0.0f, 0.0f, 720.0f, 720.0f, 360.0f, 360.0f };
+    sky_frame_t fr = { false, 360.0f, 360.0f, 360.0f, 0.0f, 0.0f, 720.0f, 720.0f, 360.0f, 360.0f, 0.0f };
     return fr;
 }
 

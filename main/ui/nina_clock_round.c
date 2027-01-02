@@ -717,6 +717,13 @@ static void build_round_blueprint(void)
 /* The round temperature line carries six stations, not ten. */
 #define NET_ROUND_STATIONS 6
 
+/* NOW marker, x from the temperature line's left edge. The sign hangs beside
+ * station 0, above the conditions line; a leader drops from it to the pointer.
+ * The peak ring ends at 25, the pointer's tip is at 28. */
+#define NET_NOW_DX      35   /* centre of the pointer */
+#define NET_NOW_W       65
+#define NET_NOW_H       30
+
 static void network_restyle(const weather_data_t *wd, const struct tm *tm_now,
                             bool red_night, bool is_metric)
 {
@@ -760,6 +767,15 @@ static void network_restyle(const weather_data_t *wd, const struct tm *tm_now,
         int band = (int)(f5 * 4.0f);
         lv_obj_set_style_bg_color(met_tick_b,
             lv_color_hex(met_band_color(band, red_night)), 0);
+    }
+
+    float pos = met_now_update(wd, NET_ROUND_STATIONS);
+    if (pos >= 0.0f) {
+        int drop = (int)(pos * 58.0f + 0.5f);   /* below station 0 */
+        lv_obj_set_pos(met_now_dia, tx + NET_NOW_DX - MET_NOW_DIA / 2,
+                       cy - 30 + drop - MET_NOW_DIA / 2);
+        /* From the middle of the sign, so a short one stays behind it */
+        lv_obj_set_height(met_now_stem, drop + 1);
     }
 }
 
@@ -839,8 +855,9 @@ static void build_round_network(void)
      * temperature line (x cy+133) and station 1's dot; deviation: HI, LO, RH,
      * DEW sit left of the line at a 115 px pitch and W sits alone to its
      * right, each row content-sized so its widest string ("DEW -10", "W NNW
-     * 12") never clips. */
-    static const int16_t c_dx[MET_CSTATIONS] = { -282, -167, -52, 62, 225 };
+     * 12") never clips. W is far enough right to leave the NOW leader its
+     * lane (cy+161 to cy+175) beside the temperature line. */
+    static const int16_t c_dx[MET_CSTATIONS] = { -282, -167, -52, 62, 245 };
     static const char *c_caps[MET_CSTATIONS] = { "HI", "LO", "RH", "DEW", "W" };
     lv_obj_t *c_vals[MET_CSTATIONS];
     for (int k = 0; k < MET_CSTATIONS; k++) {
@@ -904,6 +921,13 @@ static void build_round_network(void)
     met_peak_core = make_bg_rect(forecast_row, tx + 1, cy - 36, 12, 12,
                                  0xFFFFFF);
     lv_obj_set_style_radius(met_peak_core, LV_RADIUS_CIRCLE, 0);
+
+    /* NOW sign and leader: fixed top, the hook sets the length */
+    met_now_stem = make_bg_rect(forecast_row, tx + NET_NOW_DX - 1, cy - 30, 3, 1,
+                                MET_INK);
+    lv_obj_add_flag(met_now_stem, LV_OBJ_FLAG_HIDDEN);
+    make_now_marker(&lv_font_overpass_27, NET_NOW_W, NET_NOW_H);
+    lv_obj_set_pos(met_now_tag, tx + NET_NOW_DX - 1, cy - 30 - NET_NOW_H / 2);
 
     clock_round_restyle = network_restyle;
 }

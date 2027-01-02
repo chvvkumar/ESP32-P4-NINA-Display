@@ -34,6 +34,17 @@ static inline int ui_page_root_size(void)
     return screen_size() - 2 * ui_page_inset();
 }
 
+/* Root width and height of an inset page: 992 x 568 on the 1024x600 panel. */
+static inline int ui_page_root_w(void)
+{
+    return screen_w() - 2 * ui_page_inset();
+}
+
+static inline int ui_page_root_h(void)
+{
+    return screen_h() - 2 * ui_page_inset();
+}
+
 /* Rim radius Rs = 0.985 R: 354 at 720, 394 at 800. 0 on square. */
 static inline int ui_rim_radius(void)
 {

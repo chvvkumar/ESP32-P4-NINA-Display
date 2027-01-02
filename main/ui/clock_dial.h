@@ -100,3 +100,34 @@ static inline int clock_dial_blocks(const uint8_t *hours, int n,
     }
     return cnt;
 }
+
+/**
+ * @brief Where the current time falls on a line of forecast stations.
+ *
+ * Entry 0 is the clock hour the forecast was fetched in, so the current time is
+ * past it by up to one refresh. The result is read against the two stations it
+ * lies between: 0.5 is halfway from entry 0 to entry 1, whatever the gap in
+ * hours. An entry behind its predecessor (the stale OpenWeatherMap grid slot)
+ * keeps its own hour, so the two neighbours always bracket the current time.
+ *
+ * @param hours    forecast hours, 0..23 (weather_data_t.hourly_hours)
+ * @param n        number of stations drawn
+ * @param now_min  local minutes since midnight
+ * @return 0 up to but not including n - 1, or -1 when the current time is past
+ *         the last station or the array holds no forecast
+ */
+static inline float clock_now_station(const uint8_t *hours, int n, int now_min)
+{
+    int e = now_min - (int)hours[0] * 60;
+    if (e < 0) e += 24 * 60;
+
+    int a = 0;   /* minutes from entry 0 to entry i */
+    for (int i = 0; i + 1 < n; i++) {
+        int b = a + 60 * clock_dial_delta(hours[i], hours[i + 1]);
+        if (e >= a && e < b) {
+            return (float)i + (float)(e - a) / (float)(b - a);
+        }
+        a = b;
+    }
+    return -1.0f;
+}

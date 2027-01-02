@@ -10,6 +10,7 @@
  */
 
 #include "allsky_client.h"
+#include "demo_data.h"          /* demo_data_owns_allsky */
 #include "http_fetch.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -327,6 +328,9 @@ static void mark_poll_failed(allsky_data_t *data) {
 
 void allsky_client_poll(const char *hostname, const char *field_config_json, allsky_data_t *data) {
     if (!hostname || hostname[0] == '\0' || !data) {
+        return;
+    }
+    if (demo_data_owns_allsky()) {
         return;
     }
 

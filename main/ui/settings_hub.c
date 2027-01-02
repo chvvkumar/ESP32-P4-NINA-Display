@@ -24,10 +24,14 @@
 #include "app_config.h"
 #include "themes.h"
 #include "ui_helpers.h"
+#include "ui_land_geom.h"
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "ui_landscape.h"
+#endif
 #include "ui_styles.h"
 #include "nina_toast.h"                /* demo-mode state feedback */
 #include "display_defs.h"              /* screen_size(), display_rotation_apply */
-#include "wifi_join.h"                 /* notify-cb deregistration on leaving the WiFi family */
+#include "wifi_join.h"                 /* scan state, notify-cb deregistration */
 #include "tasks.h"                     /* data_task_handle — demo tile wake */
 #include "power_mgmt.h"                /* app_reboot — single logged restart path */
 #include "ota_github.h"                /* firmware version for the More info block */
@@ -54,7 +58,6 @@
 #define HUB_CARD_W      214   /* theme cards: 3 x 214 + 2 x 17 gap + 2 x 6 pad = 688 */
 #define HUB_CARD_H      196   /* 72 header + 3 x 196 + 2 x 14 row gap = 688 exactly */
 #define HUB_BTN_SZ       96   /* brightness +/- buttons */
-#define HUB_DANGER_COLOR 0xB02A2A
 
 /* ── Static state ────────────────────────────────────────────────────── */
 static lv_obj_t     *s_root    = NULL;  /* hub root container (lives in main_cont) */
@@ -69,22 +72,22 @@ lv_obj_t *hub_header_obj = NULL;
 lv_obj_t *hub_grid_obj   = NULL;
 
 /* Brightness screen */
-static lv_obj_t *s_bl_slider = NULL;
-static lv_obj_t *s_bl_val    = NULL;
-static lv_obj_t *s_tb_slider = NULL;
-static lv_obj_t *s_tb_val    = NULL;
+lv_obj_t *hub_bl_slider = NULL;
+lv_obj_t *hub_bl_val    = NULL;
+lv_obj_t *hub_tb_slider = NULL;
+lv_obj_t *hub_tb_val    = NULL;
 
 /* Pages screen */
-static lv_obj_t *s_seg_mode    = NULL;
+lv_obj_t *hub_seg_mode  = NULL;
 static lv_obj_t *s_home_picker = NULL;  /* full-screen Home Page picker overlay */
-static lv_obj_t *s_cycle_val   = NULL;  /* CYCLE on/off row value label */
-static int       s_pages_tab   = -1;    /* 0 MANUAL / 1 HOME PAGE / 2 CYCLE; -1 = derive
+lv_obj_t *hub_cycle_val = NULL;         /* CYCLE on/off row value label */
+int       hub_pages_tab = -1;           /* 0 MANUAL / 1 HOME PAGE / 2 CYCLE; -1 = derive
                                            from config on next build (per hub session) */
 
 /* More screen */
-static lv_obj_t   *s_rotate_val   = NULL;
-static lv_obj_t   *s_mute_val     = NULL;
-static lv_obj_t   *s_reboot_lbl   = NULL;
+lv_obj_t *hub_rotate_val = NULL;
+lv_obj_t *hub_mute_val   = NULL;
+lv_obj_t *hub_reboot_lbl = NULL;
 static bool        s_reboot_armed = false;
 static lv_timer_t *s_arm_timer    = NULL;  /* disarms the two-tap reboot confirm */
 static lv_obj_t   *s_fr_overlay   = NULL;  /* factory-reset full-screen confirm */
@@ -92,42 +95,23 @@ static lv_obj_t   *s_fr_yes       = NULL;
 static lv_timer_t *s_fr_timer     = NULL;  /* 3 s enable gate on the destructive button */
 
 /* Pages segmented map (buttonmatrix) */
-static const char *s_seg_map[] = {"MANUAL", SCREEN_ROUND ? "HOME" : "HOME PAGE", "CYCLE", ""};
+const char *hub_seg_map[] = {"MANUAL", SCREEN_ROUND ? "HOME" : "HOME PAGE", "CYCLE", ""};
 
 /* ── Forward declarations ────────────────────────────────────────────── */
+#if !CONFIG_NINA_FAMILY_LANDSCAPE   /* landscape: settings_hub_landscape.c */
 static void build_hub_screen(lv_obj_t *parent);
 static void build_theme_screen(lv_obj_t *parent);
 static void build_brightness_screen(lv_obj_t *parent);
 static void build_pages_screen(lv_obj_t *parent);
 static void build_more_screen(lv_obj_t *parent);
-static void hub_back_cb(lv_event_t *e);
-static void hub_tile_theme_cb(lv_event_t *e);
-static void hub_tile_brightness_cb(lv_event_t *e);
-static void hub_tile_wifi_cb(lv_event_t *e);
-static void hub_tile_pages_cb(lv_event_t *e);
-static void hub_tile_more_cb(lv_event_t *e);
-static void hub_tile_demo_cb(lv_event_t *e);
-static void theme_card_cb(lv_event_t *e);
-static void bl_slider_cb(lv_event_t *e);
-static void bl_step_cb(lv_event_t *e);
-static void tb_slider_cb(lv_event_t *e);
-static void tb_step_cb(lv_event_t *e);
-static void pages_mode_cb(lv_event_t *e);
-static void pages_home_row_cb(lv_event_t *e);
-static void home_pick_row_cb(lv_event_t *e);
-static void home_pick_cancel_cb(lv_event_t *e);
-static void cycle_toggle_cb(lv_event_t *e);
-static void cycle_chip_cb(lv_event_t *e);
-static void more_rotate_cb(lv_event_t *e);
-static void more_mute_cb(lv_event_t *e);
-static void more_reboot_cb(lv_event_t *e);
-static void more_factory_cb(lv_event_t *e);
-static void fr_cancel_cb(lv_event_t *e);
-static void fr_confirm_cb(lv_event_t *e);
-static void reboot_disarm_timer_cb(lv_timer_t *t);
-static void fr_enable_timer_cb(lv_timer_t *t);
 static lv_obj_t *hub_make_more_row(lv_obj_t *parent, const char *title,
                                    lv_obj_t **out_value, lv_event_cb_t cb);
+static void pages_home_row_cb(lv_event_t *e);
+static void home_pick_cancel_cb(lv_event_t *e);
+#endif
+static void theme_card_cb(lv_event_t *e);
+static void reboot_disarm_timer_cb(lv_timer_t *t);
+static void fr_enable_timer_cb(lv_timer_t *t);
 
 /* ════════════════════════════════════════════════════════════════════════
  *  Persistence helpers — PSRAM snapshot pattern
@@ -151,6 +135,9 @@ static void hub_snap_commit(app_config_t *snap)
     app_config_save_deferred(snap);   /* commits to RAM now (validate + normalize),
                                          NVS write debounced */
     heap_caps_free(snap);             /* safe: commit copies before return */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    settings_hub_landscape_rail_refresh();
+#endif
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -169,7 +156,7 @@ static int hub_order2_count(const uint8_t *order)
     return n;
 }
 
-static bool hub_order2_contains(const uint8_t *order, uint8_t id)
+bool hub_order2_contains(const uint8_t *order, uint8_t id)
 {
     for (int i = 0; i < ARP_ORDER_CAPACITY; i++) {
         if (order[i] == id) {
@@ -258,19 +245,19 @@ static void hub_reset_screen_state(void)
         lv_timer_delete(s_fr_timer);
         s_fr_timer = NULL;
     }
-    s_reboot_armed = false;
-    s_reboot_lbl   = NULL;
-    s_fr_overlay   = NULL;
-    s_fr_yes       = NULL;
-    s_rotate_val   = NULL;
-    s_mute_val     = NULL;
-    s_bl_slider    = NULL;
-    s_bl_val       = NULL;
-    s_tb_slider    = NULL;
-    s_tb_val       = NULL;
-    s_seg_mode     = NULL;
-    s_home_picker  = NULL;
-    s_cycle_val    = NULL;
+    s_reboot_armed   = false;
+    hub_reboot_lbl   = NULL;
+    s_fr_overlay     = NULL;
+    s_fr_yes         = NULL;
+    hub_rotate_val   = NULL;
+    hub_mute_val     = NULL;
+    hub_bl_slider    = NULL;
+    hub_bl_val       = NULL;
+    hub_tb_slider    = NULL;
+    hub_tb_val       = NULL;
+    hub_seg_mode     = NULL;
+    s_home_picker    = NULL;
+    hub_cycle_val    = NULL;
 }
 
 void settings_hub_goto(hub_screen_t screen)
@@ -278,6 +265,12 @@ void settings_hub_goto(hub_screen_t screen)
     if (!s_root) {
         return;
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The section list is always on screen, so there is no tile hub. */
+    if (screen == HUB_SCREEN_HUB) {
+        screen = HUB_SCREEN_THEME;
+    }
+#endif
 
     /* Leaving the WiFi family: stop join notifications from reaching a screen
      * that no longer exists. settings_wifi.c re-registers on entry. */
@@ -300,6 +293,13 @@ void settings_hub_goto(hub_screen_t screen)
     hub_header_obj = NULL;
     hub_grid_obj   = NULL;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (screen_is_wifi(screen)) {
+        settings_wifi_build(s_screen, screen);
+    } else {
+        settings_hub_landscape_build(s_screen, screen);
+    }
+#else
     switch (screen) {
     case HUB_SCREEN_THEME:
         build_theme_screen(s_screen);
@@ -324,6 +324,7 @@ void settings_hub_goto(hub_screen_t screen)
         build_hub_screen(s_screen);
         break;
     }
+#endif
 
     /* One dispatch point for every settings screen, hub and WiFi alike: the
      * round pass re-places what the builder above produced. */
@@ -341,9 +342,18 @@ hub_screen_t settings_hub_current(void)
  *  Shared header (72 px, BACK 96x72)
  * ════════════════════════════════════════════════════════════════════════ */
 
-static void hub_back_cb(lv_event_t *e)
+void hub_back_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Every section is one tap away in the rail, so BACK leaves Settings. The
+     * password screen has no rail and returns to the network list. */
+    if (s_current == HUB_SCREEN_WIFI_PASSWORD) {
+        settings_hub_goto(HUB_SCREEN_WIFI_SCAN);
+    } else {
+        nina_dashboard_show_page(SYSINFO_PAGE_IDX(page_count), total_page_count);
+    }
+#else
     switch (s_current) {
     case HUB_SCREEN_HUB:
         /* Same exit as the old tabview back button: navigate to Sysinfo,
@@ -360,6 +370,7 @@ static void hub_back_cb(lv_event_t *e)
         settings_hub_goto(HUB_SCREEN_HUB);
         break;
     }
+#endif
 }
 
 lv_obj_t *settings_hub_make_header(lv_obj_t *parent, const char *title)
@@ -437,16 +448,16 @@ lv_obj_t *settings_hub_make_tile(lv_obj_t *parent, const char *name,
     return tile;
 }
 
-static void hub_tile_theme_cb(lv_event_t *e)      { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_THEME); }
-static void hub_tile_brightness_cb(lv_event_t *e) { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_BRIGHTNESS); }
-static void hub_tile_wifi_cb(lv_event_t *e)       { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_WIFI_HOME); }
-static void hub_tile_pages_cb(lv_event_t *e)      { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_PAGES); }
-static void hub_tile_more_cb(lv_event_t *e)       { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_MORE); }
+void hub_tile_theme_cb(lv_event_t *e)      { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_THEME); }
+void hub_tile_brightness_cb(lv_event_t *e) { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_BRIGHTNESS); }
+void hub_tile_wifi_cb(lv_event_t *e)       { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_WIFI_HOME); }
+void hub_tile_pages_cb(lv_event_t *e)      { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_PAGES); }
+void hub_tile_more_cb(lv_event_t *e)       { LV_UNUSED(e); settings_hub_goto(HUB_SCREEN_MORE); }
 
 /* DEMO tile IS the control: no sub-screen, no confirm. Save + wake the data
  * task (its main loop reconciles demo_mode vs demo_data_is_running within a
  * cycle), then rebuild the hub so the tile and header ring restyle now. */
-static void hub_tile_demo_cb(lv_event_t *e)
+void hub_tile_demo_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     bool want = !app_config_get()->demo_mode;
@@ -466,10 +477,86 @@ static void hub_tile_demo_cb(lv_event_t *e)
         ? "Demo mode on - simulated data in a few seconds. No reboot needed."
         : "Demo mode off - live data resumes.");
 
-    /* LAST statement: the rebuild deletes this tile — no widget access after. */
+    /* LAST statement: the rebuild deletes this tile, no widget access after.
+     * Landscape stays on the section that is open next to the rail. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    settings_hub_goto(s_current);
+#else
     settings_hub_goto(HUB_SCREEN_HUB);
+#endif
 }
 
+/* The radio answers one request at a time, so a request during a scan would
+ * hold up the panel until the scan ends: keep the last answer then. */
+const wifi_ap_record_t *hub_wifi_link(void)
+{
+    static wifi_ap_record_t s_ap;   /* empty name = not connected */
+    if (!wifi_join_scan_running() &&
+        esp_wifi_sta_get_ap_info(&s_ap) != ESP_OK) {
+        s_ap = (wifi_ap_record_t){0};
+    }
+    return &s_ap;
+}
+
+void hub_status_text(hub_screen_t section, char *buf, size_t n)
+{
+    const app_config_t *cfg = app_config_get();
+
+    switch (section) {
+    case HUB_SCREEN_THEME: {
+        const theme_t *th = themes_get(cfg->theme_index);
+        snprintf(buf, n, "%s", th ? th->name : "--");
+        break;
+    }
+    case HUB_SCREEN_BRIGHTNESS:
+        /* Round board 8's shortened status ("60% / 100%" style): the two-value
+         * line at 28 px only fits the narrower round A-row box next to the "%"
+         * digits, not next to "SCREEN"/"TEXT". */
+        snprintf(buf, n, SCREEN_ROUND ? "%d%% / %d%%" : "SCREEN %d%%  TEXT %d%%",
+                 cfg->brightness, cfg->color_brightness);
+        break;
+    case HUB_SCREEN_WIFI_HOME: {
+        /* Live SSID + RSSI when the station link is up. Round drops the RSSI
+         * (the SSID alone already reaches the tile's dotted-name bound), and
+         * the landscape rail draws it in a label of its own. */
+        const wifi_ap_record_t *ap = hub_wifi_link();
+        if (ap->ssid[0] == '\0') {
+            snprintf(buf, n, "Not connected");
+        } else if (SCREEN_ROUND || screen_is_landscape()) {
+            snprintf(buf, n, "%.32s", (const char *)ap->ssid);
+        } else {
+            snprintf(buf, n, "%.32s  %d dBm", (const char *)ap->ssid, (int)ap->rssi);
+        }
+        break;
+    }
+    case HUB_SCREEN_PAGES:
+        /* Nav mode summary. Round board 8 drops "pages" off CYCLE and shortens
+         * the HOME PAGE label preview. */
+        if (cfg->auto_rotate_enabled) {
+            snprintf(buf, n, SCREEN_ROUND ? "Cycle: %d" : "Cycle: %d pages",
+                     hub_order2_count(cfg->auto_rotate_order2));
+        } else if (hub_pages_tab == 0) {
+            /* MANUAL was chosen this hub session (both non-cycle tabs persist as
+             * auto_rotate off; the tab choice itself is session state). */
+            snprintf(buf, n, "Manual");
+        } else {
+            const page_ref_entry_t *pe = page_ref_by_id((page_ref_t)cfg->active_page_override);
+            snprintf(buf, n, SCREEN_ROUND ? "Home: %.10s" : "Home: %.24s",
+                     pe ? pe->label : "Summary");
+        }
+        break;
+    case HUB_SCREEN_MORE:
+        /* Round drops "/ info" (board 8). */
+        snprintf(buf, n, "%s", SCREEN_ROUND ? "rotate / reboot" : "rotate / reboot / info");
+        break;
+    case HUB_SCREEN_HUB:   /* the demo mode entry has no screen of its own */
+    default:
+        snprintf(buf, n, "%s", cfg->demo_mode ? "Tap to exit" : "OFF");
+        break;
+    }
+}
+
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void build_hub_screen(lv_obj_t *parent)
 {
     const app_config_t *cfg = app_config_get();
@@ -500,7 +587,8 @@ static void build_hub_screen(lv_obj_t *parent)
 
     /* THEME — current theme name + 4-swatch strip */
     const theme_t *th = themes_get(cfg->theme_index);
-    lv_obj_t *tile_theme = settings_hub_make_tile(grid, "THEME", th ? th->name : "--",
+    hub_status_text(HUB_SCREEN_THEME, buf, sizeof(buf));
+    lv_obj_t *tile_theme = settings_hub_make_tile(grid, "THEME", buf,
                                                   hub_tile_theme_cb, HUB_TILE_W, HUB_TILE_H);
     if (th) {
         lv_obj_t *strip = lv_obj_create(tile_theme);
@@ -508,12 +596,14 @@ static void build_hub_screen(lv_obj_t *parent)
         lv_obj_set_size(strip, LV_SIZE_CONTENT, 12);
         lv_obj_set_flex_flow(strip, LV_FLEX_FLOW_ROW);
         lv_obj_set_style_pad_column(strip, 4, 0);
-        lv_obj_clear_flag(strip, LV_OBJ_FLAG_SCROLLABLE);
+        /* Strip and swatches let taps through to the tile. */
+        lv_obj_clear_flag(strip, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
         const uint32_t swatches[4] = { th->bg_main, th->bento_bg,
                                        th->progress_color, th->text_color };
         for (int i = 0; i < 4; i++) {
             lv_obj_t *sw = lv_obj_create(strip);
             lv_obj_remove_style_all(sw);
+            lv_obj_remove_flag(sw, LV_OBJ_FLAG_CLICKABLE);
             lv_obj_set_size(sw, 24, 12);
             lv_obj_set_style_radius(sw, 3, 0);
             lv_obj_set_style_bg_opa(sw, LV_OPA_COVER, 0);
@@ -521,55 +611,24 @@ static void build_hub_screen(lv_obj_t *parent)
         }
     }
 
-    /* BRIGHTNESS. Round board 8's shortened status ("60% / 100%" style): the
-     * two-value line at 28 px only fits the narrower round A-row box next to
-     * the "%" digits, not next to "SCREEN"/"TEXT". Square is the shipped
-     * literal, unchanged. */
-    snprintf(buf, sizeof(buf), SCREEN_ROUND ? "%d%% / %d%%" : "SCREEN %d%%  TEXT %d%%",
-             cfg->brightness, cfg->color_brightness);
+    hub_status_text(HUB_SCREEN_BRIGHTNESS, buf, sizeof(buf));
     settings_hub_make_tile(grid, "BRIGHTNESS", buf, hub_tile_brightness_cb, HUB_TILE_W, HUB_TILE_H);
 
-    /* WIFI: live SSID + RSSI when the station link is up. Round board 8
-     * drops the RSSI (the SSID alone already reaches the tile's dotted-name
-     * bound); the two formats take a different argument count, so this is an
-     * if, not a format-string ternary. Square path is the shipped call,
-     * unchanged. */
-    wifi_ap_record_t ap = {0};
-    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
-        if (SCREEN_ROUND) {
-            snprintf(buf, sizeof(buf), "%.32s", (const char *)ap.ssid);
-        } else {
-            snprintf(buf, sizeof(buf), "%.32s  %d dBm", (const char *)ap.ssid, (int)ap.rssi);
-        }
-    } else {
-        snprintf(buf, sizeof(buf), "Not connected");
-    }
+    hub_status_text(HUB_SCREEN_WIFI_HOME, buf, sizeof(buf));
     settings_hub_make_tile(grid, "WIFI", buf, hub_tile_wifi_cb, HUB_TILE_W, HUB_TILE_H);
 
-    /* PAGES: nav mode summary. Round board 8 drops "pages" off CYCLE and
-     * shortens the HOME PAGE label preview; square strings unchanged. */
-    if (cfg->auto_rotate_enabled) {
-        snprintf(buf, sizeof(buf), SCREEN_ROUND ? "Cycle: %d" : "Cycle: %d pages",
-                 hub_order2_count(cfg->auto_rotate_order2));
-    } else if (s_pages_tab == 0) {
-        /* MANUAL was chosen this hub session (both non-cycle tabs persist as
-         * auto_rotate off; the tab choice itself is session state). */
-        snprintf(buf, sizeof(buf), "Manual");
-    } else {
-        const page_ref_entry_t *pe = page_ref_by_id((page_ref_t)cfg->active_page_override);
-        snprintf(buf, sizeof(buf), SCREEN_ROUND ? "Home: %.10s" : "Home: %.24s",
-                 pe ? pe->label : "Summary");
-    }
+    hub_status_text(HUB_SCREEN_PAGES, buf, sizeof(buf));
     settings_hub_make_tile(grid, "PAGES", buf, hub_tile_pages_cb, HUB_TILE_W, HUB_TILE_H);
 
     /* DEMO MODE: the tile is the toggle; the ON state must be unmistakable.
      * Round board 8 names the tile "DEMO" in either state (the status line
      * below already carries "OFF" / "Tap to exit", and the active header
      * ring is the unmistakable cue); square keeps its two shipped literals. */
+    hub_status_text(HUB_SCREEN_HUB, buf, sizeof(buf));
     lv_obj_t *tile_demo = settings_hub_make_tile(grid,
                                                  SCREEN_ROUND ? "DEMO"
                                                      : (cfg->demo_mode ? "DEMO MODE ON" : "DEMO MODE"),
-                                                 cfg->demo_mode ? "Tap to exit" : "OFF",
+                                                 buf,
                                                  hub_tile_demo_cb, HUB_TILE_W, HUB_TILE_H);
     if (cfg->demo_mode && current_theme) {
         lv_obj_set_style_bg_color(tile_demo, lv_color_hex(current_theme->progress_color), 0);
@@ -581,11 +640,10 @@ static void build_hub_screen(lv_obj_t *parent)
         }
     }
 
-    /* MORE. Round drops "/ info" (board 8); square keeps the shipped literal. */
-    settings_hub_make_tile(grid, "MORE",
-                           SCREEN_ROUND ? "rotate / reboot" : "rotate / reboot / info",
-                           hub_tile_more_cb, HUB_TILE_W, HUB_TILE_H);
+    hub_status_text(HUB_SCREEN_MORE, buf, sizeof(buf));
+    settings_hub_make_tile(grid, "MORE", buf, hub_tile_more_cb, HUB_TILE_W, HUB_TILE_H);
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  Theme picker — 3x3 grid of miniature theme cards
@@ -613,13 +671,16 @@ static void theme_card_cb(lv_event_t *e)
  * with the card height so a shorter card still holds all four rows: at
  * h == HUB_CARD_H these resolve to the shipped 40, 26 and montserrat_24, and
  * at the round picker's 140 they give 28, 18 and a 28 px name, which also
- * clears the 27 px round text floor. */
+ * clears the 27 px round text floor. Landscape places the same four parts at
+ * fixed offsets instead, and draws the check mark inside the upper box. */
 lv_obj_t *settings_hub_make_theme_card(lv_obj_t *parent, int idx, int active,
                                        bool red_only, int w, int h)
 {
     int r1_h = h * 40 / HUB_CARD_H;
     int r2_h = h * 26 / HUB_CARD_H;
-    const lv_font_t *name_font = (h < HUB_CARD_H) ? &lv_font_montserrat_28
+    const bool land = screen_is_landscape();
+    const lv_font_t *name_font = land ? &lv_font_montserrat_22
+                               : (h < HUB_CARD_H) ? &lv_font_montserrat_28
                                                   : &lv_font_montserrat_24;
 
     const theme_t *t = themes_get(idx);
@@ -671,9 +732,14 @@ lv_obj_t *settings_hub_make_theme_card(lv_obj_t *parent, int idx, int active,
     lv_obj_set_style_bg_opa(r2, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(r2, hub_card_color(t->bento_border, red_only), 0);
 
+    /* The parts are plain objects, clickable by default: let taps through. */
+    lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(r1, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(r2, LV_OBJ_FLAG_CLICKABLE);
+
     /* Name label in that theme's text color; check glyph on the active card */
     lv_obj_t *name = lv_label_create(card);
-    if (idx == active) {
+    if (idx == active && !land) {
         lv_label_set_text_fmt(name, "%s %s", t->name, LV_SYMBOL_OK);
     } else {
         lv_label_set_text(name, t->name);
@@ -684,11 +750,35 @@ lv_obj_t *settings_hub_make_theme_card(lv_obj_t *parent, int idx, int active,
     lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
 
+    if (land) {
+        /* 13 px from the card edge whatever the border width: LVGL counts the
+         * border in the child offset. */
+        const int in = 13;
+        const int cw = w - 2 * in;
+        lv_obj_set_layout(card, LV_LAYOUT_NONE);
+        lv_obj_set_style_pad_all(card, in - (idx == active ? 4 : 1), 0);
+        lv_obj_set_pos(bar, 0, 0);
+        lv_obj_set_pos(r1, 0, 33 - in);
+        lv_obj_set_height(r1, 52);
+        lv_obj_set_pos(r2, 42 - in, 98 - in);
+        lv_obj_set_size(r2, cw * 7 / 10 + 1, 30);
+        lv_obj_set_pos(name, 0, ui_land_label_y(162, name_font->line_height,
+                                                name_font->base_line) - in);
+        if (idx == active) {
+            lv_obj_t *check = lv_label_create(r1);
+            lv_label_set_text(check, LV_SYMBOL_OK);
+            lv_obj_set_style_text_font(check, &lv_font_montserrat_28, 0);
+            lv_obj_set_style_text_color(check, hub_card_color(t->text_color, red_only), 0);
+            lv_obj_center(check);
+        }
+    }
+
     lv_obj_add_event_cb(card, theme_card_cb, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
 
     return card;
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void build_theme_screen(lv_obj_t *parent)
 {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
@@ -721,11 +811,13 @@ static void build_theme_screen(lv_obj_t *parent)
         settings_hub_make_theme_card(grid, i, active, red_only, HUB_CARD_W, HUB_CARD_H);
     }
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  Brightness — two giant slider rows
  * ════════════════════════════════════════════════════════════════════════ */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* One brightness row: name + big value label above [-][slider][+]. Sliders
  * range 5..100 (floor clamp so you cannot black yourself out). Step buttons
  * carry (+/-5) in user_data. */
@@ -817,6 +909,7 @@ static lv_obj_t *hub_make_bright_row(lv_obj_t *parent, const char *name, int val
     }
     return cont;
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 static int hub_clamp_pct(int v)
 {
@@ -831,15 +924,15 @@ static int hub_clamp_pct(int v)
 
 /* SCREEN backlight: hardware call is cheap — apply per drag tick, persist on
  * release only (NVS blob save is ~350 ms; the deferred path debounces). */
-static void bl_slider_cb(lv_event_t *e)
+void hub_bl_slider_cb(lv_event_t *e)
 {
-    if (!s_bl_slider) {
+    if (!hub_bl_slider) {
         return;
     }
-    int v = lv_slider_get_value(s_bl_slider);
+    int v = lv_slider_get_value(hub_bl_slider);
     bsp_display_brightness_set(v);
-    if (s_bl_val) {
-        lv_label_set_text_fmt(s_bl_val, "%d%%", v);
+    if (hub_bl_val) {
+        lv_label_set_text_fmt(hub_bl_val, "%d%%", v);
     }
     if (lv_event_get_code(e) == LV_EVENT_RELEASED) {
         app_config_t *snap = hub_snap_begin();
@@ -850,16 +943,16 @@ static void bl_slider_cb(lv_event_t *e)
     }
 }
 
-static void bl_step_cb(lv_event_t *e)
+void hub_bl_step_cb(lv_event_t *e)
 {
     int step = (int)(intptr_t)lv_event_get_user_data(e);
     int v = hub_clamp_pct(app_config_get()->brightness + step);
-    if (s_bl_slider) {
-        lv_slider_set_value(s_bl_slider, v, LV_ANIM_OFF);
+    if (hub_bl_slider) {
+        lv_slider_set_value(hub_bl_slider, v, LV_ANIM_OFF);
     }
     bsp_display_brightness_set(v);
-    if (s_bl_val) {
-        lv_label_set_text_fmt(s_bl_val, "%d%%", v);
+    if (hub_bl_val) {
+        lv_label_set_text_fmt(hub_bl_val, "%d%%", v);
     }
     app_config_t *snap = hub_snap_begin();
     if (snap) {
@@ -871,15 +964,15 @@ static void bl_step_cb(lv_event_t *e)
 /* TEXT brightness: label only during drag (a full re-theme per tick
  * stutters); on release persist FIRST, then apply LAST — the re-theme
  * re-enters settings_hub_apply_theme and rebuilds this screen. */
-static void tb_slider_cb(lv_event_t *e)
+void hub_tb_slider_cb(lv_event_t *e)
 {
-    if (!s_tb_slider) {
+    if (!hub_tb_slider) {
         return;
     }
-    int v = lv_slider_get_value(s_tb_slider);
+    int v = lv_slider_get_value(hub_tb_slider);
     if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
-        if (s_tb_val) {
-            lv_label_set_text_fmt(s_tb_val, "%d%%", v);
+        if (hub_tb_val) {
+            lv_label_set_text_fmt(hub_tb_val, "%d%%", v);
         }
         return;
     }
@@ -894,7 +987,7 @@ static void tb_slider_cb(lv_event_t *e)
     nina_dashboard_apply_theme(theme_idx);
 }
 
-static void tb_step_cb(lv_event_t *e)
+void hub_tb_step_cb(lv_event_t *e)
 {
     int step = (int)(intptr_t)lv_event_get_user_data(e);
     int v = hub_clamp_pct(app_config_get()->color_brightness + step);
@@ -908,6 +1001,7 @@ static void tb_step_cb(lv_event_t *e)
     nina_dashboard_apply_theme(theme_idx);
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void build_brightness_screen(lv_obj_t *parent)
 {
     const app_config_t *cfg = app_config_get();
@@ -919,13 +1013,14 @@ static void build_brightness_screen(lv_obj_t *parent)
 
     int bl = hub_clamp_pct(cfg->brightness);
     int tb = hub_clamp_pct(cfg->color_brightness);
-    hub_make_bright_row(parent, "SCREEN", bl, &s_bl_slider, &s_bl_val, bl_slider_cb, bl_step_cb);
-    hub_make_bright_row(parent, "TEXT", tb, &s_tb_slider, &s_tb_val, tb_slider_cb, tb_step_cb);
+    hub_make_bright_row(parent, "SCREEN", bl, &hub_bl_slider, &hub_bl_val, hub_bl_slider_cb, hub_bl_step_cb);
+    hub_make_bright_row(parent, "TEXT", tb, &hub_tb_slider, &hub_tb_val, hub_tb_slider_cb, hub_tb_step_cb);
 
     lv_obj_t *hint = ui_label(parent, "Live preview: the panel shows the change as you drag",
                               &lv_font_montserrat_24, UI_THEME_COLOR(label_color));
     lv_obj_set_style_pad_left(hint, 4, 0);
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  Pages — MANUAL / HOME PAGE / CYCLE tabs under one segmented control
@@ -934,7 +1029,7 @@ static void build_brightness_screen(lv_obj_t *parent)
 /* True if a registry entry belongs in the Home Page picker and the Cycle
  * chip grid (same filter as the web UI: targetable pages and image sources,
  * no overlays/settings). */
-static bool home_entry_is_listed(const page_ref_entry_t *e)
+bool home_entry_is_listed(const page_ref_entry_t *e)
 {
     if (e == NULL || !e->targetable) {
         return false;
@@ -943,13 +1038,13 @@ static bool home_entry_is_listed(const page_ref_entry_t *e)
             e->kind == PAGE_REF_KIND_IMAGE_SOURCE);
 }
 
-static void pages_mode_cb(lv_event_t *e)
+void hub_pages_mode_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
-    if (!s_seg_mode) {
+    if (!hub_seg_mode) {
         return;
     }
-    uint32_t sel = lv_buttonmatrix_get_selected_button(s_seg_mode);
+    uint32_t sel = lv_buttonmatrix_get_selected_button(hub_seg_mode);
     if (sel > 2) {
         return;
     }
@@ -975,7 +1070,7 @@ static void pages_mode_cb(lv_event_t *e)
         page_ref_navigate((page_ref_t)app_config_get()->active_page_override);
     }
 
-    s_pages_tab = (int)sel;
+    hub_pages_tab = (int)sel;
     /* LAST statement: the rebuild deletes the buttonmatrix this event came
      * from — no widget access after. Rebuild also re-checks the selected
      * segment, so no manual one-checked enforcement is needed. */
@@ -984,14 +1079,16 @@ static void pages_mode_cb(lv_event_t *e)
 
 /* ── HOME PAGE tab: tappable current-value row + full-screen picker ── */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void home_pick_cancel_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     /* LAST statement — the rebuild deletes the picker overlay. */
     settings_hub_goto(HUB_SCREEN_PAGES);
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
-static void home_pick_row_cb(lv_event_t *e)
+void hub_home_pick_row_cb(lv_event_t *e)
 {
     int id = (int)(intptr_t)lv_event_get_user_data(e);
 
@@ -1008,6 +1105,7 @@ static void home_pick_row_cb(lv_event_t *e)
     settings_hub_goto(HUB_SCREEN_PAGES);
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void pages_home_row_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
@@ -1098,13 +1196,14 @@ static void pages_home_row_cb(lv_event_t *e)
         if ((int)pe->id == current) {
             ui_label(row, LV_SYMBOL_OK, &lv_font_montserrat_28, UI_THEME_COLOR(header_text_color));
         }
-        lv_obj_add_event_cb(row, home_pick_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pe->id);
+        lv_obj_add_event_cb(row, hub_home_pick_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pe->id);
     }
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ── CYCLE tab: on/off row + membership chip grid ── */
 
-static void cycle_toggle_cb(lv_event_t *e)
+void hub_cycle_toggle_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     bool want = !app_config_get()->auto_rotate_enabled;
@@ -1118,12 +1217,12 @@ static void cycle_toggle_cb(lv_event_t *e)
         /* Commit runs app_config_normalize_nav_exclusivity — no manual call. */
         hub_snap_commit(snap);
     }
-    if (s_cycle_val) {
-        lv_label_set_text(s_cycle_val, want ? "ON" : "OFF");
+    if (hub_cycle_val) {
+        lv_label_set_text(hub_cycle_val, want ? "ON" : "OFF");
     }
 }
 
-static void cycle_chip_cb(lv_event_t *e)
+void hub_cycle_chip_cb(lv_event_t *e)
 {
     lv_obj_t *chip = lv_event_get_target(e);
     int id = (int)(intptr_t)lv_event_get_user_data(e);
@@ -1139,15 +1238,90 @@ static void cycle_chip_cb(lv_event_t *e)
      * live with no notify call. */
 }
 
+void hub_style_segmented(lv_obj_t *seg)
+{
+    if (!current_theme) {
+        return;
+    }
+    int gb = app_config_get()->color_brightness;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const lv_font_t *font = &lv_font_montserrat_24;
+    const int radius = 16, item_radius = 12, pad = 5, gap = 6, chk_border = 3;
+    uint32_t accent = app_config_apply_brightness(current_theme->progress_color, gb);
+    lv_color_t chk_bg = ui_land_tint(accent, 32);
+#else
+    const lv_font_t *font = &lv_font_montserrat_28;
+    const int radius = 10, item_radius = 8, pad = 4, gap = 4, chk_border = 0;
+    uint32_t accent = current_theme->progress_color;
+    lv_color_t chk_bg = lv_color_hex(accent);
+#endif
+
+    /* Main container (the background strip) */
+    lv_obj_set_style_bg_color(seg, lv_color_hex(current_theme->bento_border), 0);
+    lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(seg, radius, 0);
+    lv_obj_set_style_border_width(seg, 0, 0);
+    lv_obj_set_style_outline_width(seg, 0, 0);
+    lv_obj_set_style_pad_all(seg, pad, 0);
+    lv_obj_set_style_pad_gap(seg, gap, 0);
+    lv_obj_set_style_text_font(seg, font, 0);
+
+    /* Unchecked items: transparent bg, theme text color */
+    lv_obj_set_style_bg_opa(seg, LV_OPA_TRANSP, LV_PART_ITEMS);
+    lv_obj_set_style_border_width(seg, 0, LV_PART_ITEMS);
+    lv_obj_set_style_shadow_width(seg, 0, LV_PART_ITEMS);
+    lv_obj_set_style_outline_width(seg, 0, LV_PART_ITEMS);
+    lv_obj_set_style_radius(seg, item_radius, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(seg,
+        lv_color_hex(app_config_apply_brightness(current_theme->text_color, gb)), LV_PART_ITEMS);
+    lv_obj_set_style_text_font(seg, font, LV_PART_ITEMS);
+
+    /* Checked item */
+    lv_obj_set_style_bg_color(seg, chk_bg, LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(seg,
+        lv_color_hex(app_config_apply_brightness(current_theme->text_color, gb)),
+        LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_border_width(seg, chk_border, LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_border_color(seg, lv_color_hex(accent), LV_PART_ITEMS | LV_STATE_CHECKED);
+
+    /* Checked must stay visible through interaction: LVGL picks the
+     * style whose state has the numerically HIGHER value, so any of
+     * PRESSED/FOCUSED/FOCUS_KEY ORed onto CHECKED outranks the plain
+     * CHECKED style above. Restate the accent cover for each combo, and the
+     * border for the two states that clear it below. */
+    lv_obj_set_style_bg_color(seg, chk_bg, LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(seg, chk_bg, LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUSED);
+    lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUSED);
+    lv_obj_set_style_bg_color(seg, chk_bg, LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_border_width(seg, chk_border,
+                                  LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUSED);
+    lv_obj_set_style_border_width(seg, chk_border,
+                                  LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUS_KEY);
+
+    /* Suppress all other visual states that could show a false highlight */
+    lv_obj_set_style_bg_opa(seg, LV_OPA_TRANSP, LV_PART_ITEMS | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_width(seg, 0, LV_PART_ITEMS | LV_STATE_FOCUSED);
+    lv_obj_set_style_border_width(seg, 0, LV_PART_ITEMS | LV_STATE_FOCUSED);
+    lv_obj_set_style_bg_opa(seg, LV_OPA_TRANSP, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_outline_width(seg, 0, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_border_width(seg, 0, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
+    lv_obj_set_style_bg_opa(seg, LV_OPA_TRANSP, LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_outline_width(seg, 0, LV_PART_ITEMS | LV_STATE_PRESSED);
+}
+
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void build_pages_screen(lv_obj_t *parent)
 {
     const app_config_t *cfg = app_config_get();
     int gb = cfg->color_brightness;
 
-    if (s_pages_tab < 0 || s_pages_tab > 2) {
+    if (hub_pages_tab < 0 || hub_pages_tab > 2) {
         /* First visit this hub session: cycling or pinned Home Page
          * (MANUAL is never the derived initial tab). */
-        s_pages_tab = cfg->auto_rotate_enabled ? 2 : 1;
+        hub_pages_tab = cfg->auto_rotate_enabled ? 2 : 1;
     }
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
@@ -1156,87 +1330,30 @@ static void build_pages_screen(lv_obj_t *parent)
     settings_hub_make_header(parent, "PAGES");
 
     /* ── Segmented tab selector (buttonmatrix, one row, 96 px) ── */
-    s_seg_mode = lv_buttonmatrix_create(parent);
-    lv_buttonmatrix_set_map(s_seg_mode, s_seg_map);
-    lv_obj_set_width(s_seg_mode, LV_PCT(100));
-    lv_obj_set_height(s_seg_mode, HUB_ROW_H);
+    hub_seg_mode = lv_buttonmatrix_create(parent);
+    lv_buttonmatrix_set_map(hub_seg_mode, hub_seg_map);
+    lv_obj_set_width(hub_seg_mode, LV_PCT(100));
+    lv_obj_set_height(hub_seg_mode, HUB_ROW_H);
     /* Never let the matrix take FOCUSED: LVGL style lookup prefers the
      * numerically higher state, so the ITEMS|FOCUSED suppression styles
      * below would outrank ITEMS|CHECKED and blank the selected pill the
      * moment the user taps. */
-    lv_obj_clear_flag(s_seg_mode, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_clear_flag(hub_seg_mode, LV_OBJ_FLAG_CLICK_FOCUSABLE);
 
-    if (current_theme) {
-        /* Main container (the background strip) */
-        lv_obj_set_style_bg_color(s_seg_mode, lv_color_hex(current_theme->bento_border), 0);
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(s_seg_mode, 10, 0);
-        lv_obj_set_style_border_width(s_seg_mode, 0, 0);
-        lv_obj_set_style_outline_width(s_seg_mode, 0, 0);
-        lv_obj_set_style_pad_all(s_seg_mode, 4, 0);
-        lv_obj_set_style_pad_gap(s_seg_mode, 4, 0);
-        lv_obj_set_style_text_font(s_seg_mode, &lv_font_montserrat_28, 0);
-
-        /* Unchecked items — transparent bg, theme text color */
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_TRANSP, LV_PART_ITEMS);
-        lv_obj_set_style_border_width(s_seg_mode, 0, LV_PART_ITEMS);
-        lv_obj_set_style_shadow_width(s_seg_mode, 0, LV_PART_ITEMS);
-        lv_obj_set_style_outline_width(s_seg_mode, 0, LV_PART_ITEMS);
-        lv_obj_set_style_radius(s_seg_mode, 8, LV_PART_ITEMS);
-        lv_obj_set_style_text_color(s_seg_mode,
-            lv_color_hex(app_config_apply_brightness(current_theme->text_color, gb)), LV_PART_ITEMS);
-        lv_obj_set_style_text_font(s_seg_mode, &lv_font_montserrat_28, LV_PART_ITEMS);
-
-        /* Checked item — progress_color bg */
-        lv_obj_set_style_bg_color(s_seg_mode, lv_color_hex(current_theme->progress_color),
-                                  LV_PART_ITEMS | LV_STATE_CHECKED);
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_COVER,
-                                LV_PART_ITEMS | LV_STATE_CHECKED);
-        lv_obj_set_style_text_color(s_seg_mode,
-            lv_color_hex(app_config_apply_brightness(current_theme->text_color, gb)),
-            LV_PART_ITEMS | LV_STATE_CHECKED);
-        lv_obj_set_style_border_width(s_seg_mode, 0, LV_PART_ITEMS | LV_STATE_CHECKED);
-
-        /* Checked must stay visible through interaction: LVGL picks the
-         * style whose state has the numerically HIGHER value, so any of
-         * PRESSED/FOCUSED/FOCUS_KEY ORed onto CHECKED outranks the plain
-         * CHECKED style above. Restate the accent cover for each combo. */
-        lv_obj_set_style_bg_color(s_seg_mode, lv_color_hex(current_theme->progress_color),
-                                  LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_COVER,
-                                LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_PRESSED);
-        lv_obj_set_style_bg_color(s_seg_mode, lv_color_hex(current_theme->progress_color),
-                                  LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUSED);
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_COVER,
-                                LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUSED);
-        lv_obj_set_style_bg_color(s_seg_mode, lv_color_hex(current_theme->progress_color),
-                                  LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUS_KEY);
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_COVER,
-                                LV_PART_ITEMS | LV_STATE_CHECKED | LV_STATE_FOCUS_KEY);
-
-        /* Suppress all other visual states that could show a false highlight */
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_TRANSP, LV_PART_ITEMS | LV_STATE_FOCUSED);
-        lv_obj_set_style_outline_width(s_seg_mode, 0, LV_PART_ITEMS | LV_STATE_FOCUSED);
-        lv_obj_set_style_border_width(s_seg_mode, 0, LV_PART_ITEMS | LV_STATE_FOCUSED);
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_TRANSP, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
-        lv_obj_set_style_outline_width(s_seg_mode, 0, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
-        lv_obj_set_style_border_width(s_seg_mode, 0, LV_PART_ITEMS | LV_STATE_FOCUS_KEY);
-        lv_obj_set_style_bg_opa(s_seg_mode, LV_OPA_TRANSP, LV_PART_ITEMS | LV_STATE_PRESSED);
-        lv_obj_set_style_outline_width(s_seg_mode, 0, LV_PART_ITEMS | LV_STATE_PRESSED);
-    }
-    lv_obj_add_event_cb(s_seg_mode, pages_mode_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_buttonmatrix_set_button_ctrl(s_seg_mode, (uint32_t)s_pages_tab,
+    hub_style_segmented(hub_seg_mode);
+    lv_obj_add_event_cb(hub_seg_mode, hub_pages_mode_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_buttonmatrix_set_button_ctrl(hub_seg_mode, (uint32_t)hub_pages_tab,
                                     LV_BUTTONMATRIX_CTRL_CHECKED);
 
     /* ── Tab content ── */
-    if (s_pages_tab == 0) {
+    if (hub_pages_tab == 0) {
         /* MANUAL */
         lv_obj_t *info = ui_label(parent,
             "Pages change only when you swipe or use the button.",
             &lv_font_montserrat_28, UI_THEME_COLOR(text_color));
         lv_obj_set_width(info, LV_PCT(100));
         lv_obj_set_style_pad_left(info, 4, 0);
-    } else if (s_pages_tab == 1) {
+    } else if (hub_pages_tab == 1) {
         /* HOME PAGE — tappable current value opens the full-screen picker */
         const page_ref_entry_t *pe = page_ref_by_id((page_ref_t)cfg->active_page_override);
         lv_obj_t *val = NULL;
@@ -1252,8 +1369,8 @@ static void build_pages_screen(lv_obj_t *parent)
         lv_obj_set_style_pad_left(hint, 4, 0);
     } else {
         /* CYCLE — on/off row + membership chips */
-        hub_make_more_row(parent, "CYCLE PAGES", &s_cycle_val, cycle_toggle_cb);
-        lv_label_set_text(s_cycle_val, cfg->auto_rotate_enabled ? "ON" : "OFF");
+        hub_make_more_row(parent, "CYCLE PAGES", &hub_cycle_val, hub_cycle_toggle_cb);
+        lv_label_set_text(hub_cycle_val, cfg->auto_rotate_enabled ? "ON" : "OFF");
 
         lv_obj_t *chips = lv_obj_create(parent);
         lv_obj_remove_style_all(chips);
@@ -1299,7 +1416,7 @@ static void build_pages_screen(lv_obj_t *parent)
             lv_label_set_text(cl, pe->label);
             lv_obj_set_style_text_font(cl, &lv_font_montserrat_24, 0);
             lv_obj_center(cl);
-            lv_obj_add_event_cb(chip, cycle_chip_cb, LV_EVENT_VALUE_CHANGED,
+            lv_obj_add_event_cb(chip, hub_cycle_chip_cb, LV_EVENT_VALUE_CHANGED,
                                 (void *)(intptr_t)pe->id);
         }
 
@@ -1308,11 +1425,13 @@ static void build_pages_screen(lv_obj_t *parent)
         lv_obj_set_style_pad_left(hint, 4, 0);
     }
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  More — rotate, reboot, factory reset, info, web handoff
  * ════════════════════════════════════════════════════════════════════════ */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* One 96 px action row: title label left, optional value label right.
  * Returns the row button; *out_value receives the right-hand label. */
 static lv_obj_t *hub_make_more_row(lv_obj_t *parent, const char *title,
@@ -1346,11 +1465,13 @@ static lv_obj_t *hub_make_more_row(lv_obj_t *parent, const char *title,
     }
     return row;
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
-static void more_rotate_cb(lv_event_t *e)
+void hub_more_rotate_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
-    int v = (app_config_get()->screen_rotation + 1) % 4;
+    int cur = screen_rotation_normalize(app_config_get()->screen_rotation);
+    int v = (cur + screen_rotation_step()) % 4;
 
     app_config_t *snap = hub_snap_begin();
     if (snap) {
@@ -1359,14 +1480,14 @@ static void more_rotate_cb(lv_event_t *e)
     }
     /* Already on the LVGL port task with the display lock held — do not re-take. */
     display_rotation_apply(v);
-    if (s_rotate_val) {
-        lv_label_set_text_fmt(s_rotate_val, "%d\xc2\xb0", v * 90);
+    if (hub_rotate_val) {
+        lv_label_set_text_fmt(hub_rotate_val, "%d\xc2\xb0", v * 90);
     }
 }
 
 /* MUTE ALL SOUNDS — this row only owns the audio_muted config field; the
  * structural playback gate lives in audio_alert's enqueue(). */
-static void more_mute_cb(lv_event_t *e)
+void hub_more_mute_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     bool want = !app_config_get()->audio_muted;
@@ -1376,8 +1497,8 @@ static void more_mute_cb(lv_event_t *e)
         snap->audio_muted = want;
         hub_snap_commit(snap);
     }
-    if (s_mute_val) {
-        lv_label_set_text(s_mute_val, want ? "ON" : "OFF");
+    if (hub_mute_val) {
+        lv_label_set_text(hub_mute_val, want ? "ON" : "OFF");
     }
 }
 
@@ -1386,19 +1507,25 @@ static void reboot_disarm_timer_cb(lv_timer_t *t)
     LV_UNUSED(t);
     s_arm_timer = NULL;
     s_reboot_armed = false;
-    if (s_reboot_lbl) {
-        lv_label_set_text(s_reboot_lbl, "");
+    if (hub_reboot_lbl) {
+        lv_label_set_text(hub_reboot_lbl, "");
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        settings_hub_landscape_reboot_armed(false);
+#endif
     }
 }
 
-static void more_reboot_cb(lv_event_t *e)
+void hub_more_reboot_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     if (!s_reboot_armed) {
         /* First tap arms a 5 s confirm window on the row itself. */
         s_reboot_armed = true;
-        if (s_reboot_lbl) {
-            lv_label_set_text(s_reboot_lbl, "Tap again to reboot");
+        if (hub_reboot_lbl) {
+            lv_label_set_text(hub_reboot_lbl, "Tap again to reboot");
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+            settings_hub_landscape_reboot_armed(true);
+#endif
         }
         if (s_arm_timer) {
             lv_timer_delete(s_arm_timer);
@@ -1421,7 +1548,7 @@ static void fr_enable_timer_cb(lv_timer_t *t)
     }
 }
 
-static void fr_cancel_cb(lv_event_t *e)
+void hub_fr_cancel_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     if (s_fr_timer) {
@@ -1435,64 +1562,78 @@ static void fr_cancel_cb(lv_event_t *e)
     }
 }
 
-static void fr_confirm_cb(lv_event_t *e)
+void hub_fr_confirm_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     app_config_factory_reset();
     app_reboot("panel factory reset");
 }
 
-static void more_factory_cb(lv_event_t *e)
+void hub_factory_confirm_arm(lv_obj_t *overlay, lv_obj_t *yes)
+{
+    s_fr_overlay = overlay;
+    s_fr_yes     = yes;
+    lv_obj_add_state(yes, LV_STATE_DISABLED);   /* the timer below enables it */
+    if (s_fr_timer) {
+        lv_timer_delete(s_fr_timer);
+    }
+    s_fr_timer = lv_timer_create(fr_enable_timer_cb, 3000, NULL);
+    lv_timer_set_repeat_count(s_fr_timer, 1);
+}
+
+void hub_more_factory_cb(lv_event_t *e)
 {
     LV_UNUSED(e);
     if (s_fr_overlay || !s_screen) {
         return;
     }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    settings_hub_landscape_factory(s_screen);
+#else
     /* Full-screen confirm sub-state over the More screen. */
-    s_fr_overlay = lv_obj_create(s_screen);
-    lv_obj_remove_style_all(s_fr_overlay);
-    lv_obj_set_size(s_fr_overlay, LV_PCT(100), LV_PCT(100));
-    lv_obj_set_style_bg_opa(s_fr_overlay, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_fr_overlay,
+    lv_obj_t *overlay = lv_obj_create(s_screen);
+    lv_obj_remove_style_all(overlay);
+    lv_obj_set_size(overlay, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(overlay,
         lv_color_hex(current_theme ? current_theme->bg_main : 0x000000), 0);
-    lv_obj_add_flag(s_fr_overlay, LV_OBJ_FLAG_CLICKABLE);   /* swallow taps */
+    lv_obj_add_flag(overlay, LV_OBJ_FLAG_CLICKABLE);   /* swallow taps */
     /* The More screen is a flex column — float the overlay out of the flow. */
-    lv_obj_add_flag(s_fr_overlay, LV_OBJ_FLAG_FLOATING);
-    lv_obj_align(s_fr_overlay, LV_ALIGN_TOP_LEFT, 0, 0);
-    lv_obj_clear_flag(s_fr_overlay, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_flex_flow(s_fr_overlay, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_fr_overlay, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_fr_overlay, 28, 0);
-    lv_obj_set_style_pad_all(s_fr_overlay, 24, 0);
+    lv_obj_add_flag(overlay, LV_OBJ_FLAG_FLOATING);
+    lv_obj_align(overlay, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_clear_flag(overlay, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(overlay, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(overlay, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(overlay, 28, 0);
+    lv_obj_set_style_pad_all(overlay, 24, 0);
 
-    lv_obj_t *title = lv_label_create(s_fr_overlay);
+    lv_obj_t *title = lv_label_create(overlay);
     lv_label_set_text(title, "FACTORY RESET");
     lv_obj_set_style_text_font(title, &lv_font_montserrat_36, 0);
     lv_obj_set_style_text_color(title, lv_color_hex(HUB_DANGER_COLOR), 0);
 
-    lv_obj_t *warn = ui_label(s_fr_overlay,
+    lv_obj_t *warn = ui_label(overlay,
                               "This erases ALL settings\nand reboots the device.",
                               &lv_font_montserrat_28, UI_THEME_COLOR(text_color));
     lv_obj_set_style_text_align(warn, LV_TEXT_ALIGN_CENTER, 0);
 
-    s_fr_yes = lv_button_create(s_fr_overlay);
-    lv_obj_set_size(s_fr_yes, LV_PCT(90), HUB_ROW_H);
-    lv_obj_set_style_radius(s_fr_yes, 14, 0);
-    lv_obj_set_style_bg_opa(s_fr_yes, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_fr_yes, lv_color_hex(HUB_DANGER_COLOR), 0);
-    lv_obj_set_style_bg_opa(s_fr_yes, LV_OPA_40, LV_STATE_DISABLED);
-    lv_obj_set_style_border_width(s_fr_yes, 0, 0);
-    lv_obj_set_style_shadow_width(s_fr_yes, 0, 0);
-    lv_obj_t *yes_lbl = lv_label_create(s_fr_yes);
+    lv_obj_t *yes = lv_button_create(overlay);
+    lv_obj_set_size(yes, LV_PCT(90), HUB_ROW_H);
+    lv_obj_set_style_radius(yes, 14, 0);
+    lv_obj_set_style_bg_opa(yes, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(yes, lv_color_hex(HUB_DANGER_COLOR), 0);
+    lv_obj_set_style_bg_opa(yes, LV_OPA_40, LV_STATE_DISABLED);
+    lv_obj_set_style_border_width(yes, 0, 0);
+    lv_obj_set_style_shadow_width(yes, 0, 0);
+    lv_obj_t *yes_lbl = lv_label_create(yes);
     lv_label_set_text(yes_lbl, "YES, ERASE EVERYTHING");
     lv_obj_set_style_text_font(yes_lbl, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(yes_lbl, lv_color_white(), 0);
     lv_obj_center(yes_lbl);
-    lv_obj_add_state(s_fr_yes, LV_STATE_DISABLED);   /* 3 s gate below enables it */
-    lv_obj_add_event_cb(s_fr_yes, fr_confirm_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(yes, hub_fr_confirm_cb, LV_EVENT_CLICKED, NULL);
 
-    lv_obj_t *cancel = lv_button_create(s_fr_overlay);
+    lv_obj_t *cancel = lv_button_create(overlay);
     lv_obj_set_size(cancel, LV_PCT(90), HUB_ROW_H);
     lv_obj_set_style_radius(cancel, 14, 0);
     lv_obj_set_style_bg_opa(cancel, LV_OPA_COVER, 0);
@@ -1504,15 +1645,47 @@ static void more_factory_cb(lv_event_t *e)
     lv_obj_t *cancel_lbl = ui_label(cancel, "CANCEL", &lv_font_montserrat_28,
                                     UI_THEME_COLOR(text_color));
     lv_obj_center(cancel_lbl);
-    lv_obj_add_event_cb(cancel, fr_cancel_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(cancel, hub_fr_cancel_cb, LV_EVENT_CLICKED, NULL);
 
-    if (s_fr_timer) {
-        lv_timer_delete(s_fr_timer);
-    }
-    s_fr_timer = lv_timer_create(fr_enable_timer_cb, 3000, NULL);
-    lv_timer_set_repeat_count(s_fr_timer, 1);
+    hub_factory_confirm_arm(overlay, yes);
+#endif
 }
 
+void hub_info_text(hub_info_t what, char *buf, size_t n)
+{
+    const app_config_t *cfg = app_config_get();
+    const char *host = cfg->hostname[0] ? cfg->hostname : "NINA-DISPLAY";
+
+    switch (what) {
+    case HUB_INFO_HOSTNAME:
+        snprintf(buf, n, "%s", host);
+        break;
+    case HUB_INFO_IP: {
+        esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        esp_netif_ip_info_t ip_info;
+        if (sta && esp_netif_get_ip_info(sta, &ip_info) == ESP_OK && ip_info.ip.addr != 0) {
+            snprintf(buf, n, IPSTR, IP2STR(&ip_info.ip));
+        } else {
+            snprintf(buf, n, "Not connected");
+        }
+        break;
+    }
+    case HUB_INFO_RSSI: {
+        const wifi_ap_record_t *ap = hub_wifi_link();
+        if (ap->ssid[0] != '\0') {
+            snprintf(buf, n, "%d dBm", (int)ap->rssi);
+        } else {
+            snprintf(buf, n, "--");
+        }
+        break;
+    }
+    case HUB_INFO_URL:
+        snprintf(buf, n, "http://%.32s.lan/config", host);
+        break;
+    }
+}
+
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* Compact read-only "KEY   value" info row for the More screen. */
 static void hub_make_info_row(lv_obj_t *parent, const char *key, const char *value)
 {
@@ -1551,59 +1724,42 @@ static void build_more_screen(lv_obj_t *parent)
 
     settings_hub_make_header(parent, "MORE");
 
-    /* ROTATE SCREEN — tap cycles 0/90/180/270, applies live */
-    hub_make_more_row(parent, "ROTATE SCREEN", &s_rotate_val, more_rotate_cb);
-    lv_label_set_text_fmt(s_rotate_val, "%d\xc2\xb0", (int)cfg->screen_rotation * 90);
+    /* ROTATE SCREEN: tap cycles 0/90/180/270 (landscape: 0/180), applies live */
+    hub_make_more_row(parent, "ROTATE SCREEN", &hub_rotate_val, hub_more_rotate_cb);
+    lv_label_set_text_fmt(hub_rotate_val, "%d\xc2\xb0", screen_rotation_normalize(cfg->screen_rotation) * 90);
 
     /* REBOOT — two-tap inline confirm */
-    hub_make_more_row(parent, "REBOOT", &s_reboot_lbl, more_reboot_cb);
+    hub_make_more_row(parent, "REBOOT", &hub_reboot_lbl, hub_more_reboot_cb);
 
     /* MUTE ALL SOUNDS — toggle, reflects cfg->audio_muted */
-    hub_make_more_row(parent, "MUTE ALL SOUNDS", &s_mute_val, more_mute_cb);
-    lv_label_set_text(s_mute_val, cfg->audio_muted ? "ON" : "OFF");
+    hub_make_more_row(parent, "MUTE ALL SOUNDS", &hub_mute_val, hub_more_mute_cb);
+    lv_label_set_text(hub_mute_val, cfg->audio_muted ? "ON" : "OFF");
 
     /* FACTORY RESET — danger color, full-screen confirm with 3 s gate */
-    lv_obj_t *fr_row = hub_make_more_row(parent, "FACTORY RESET", NULL, more_factory_cb);
+    lv_obj_t *fr_row = hub_make_more_row(parent, "FACTORY RESET", NULL, hub_more_factory_cb);
     lv_obj_t *fr_lbl = lv_obj_get_child(fr_row, 0);
     if (fr_lbl) {
-        lv_obj_set_style_text_color(fr_lbl, lv_color_hex(0xE05555), 0);
+        lv_obj_set_style_text_color(fr_lbl, lv_color_hex(HUB_DANGER_TEXT_COLOR), 0);
     }
 
     /* ── Read-only info block ── */
-    const char *host = cfg->hostname[0] ? cfg->hostname : "NINA-DISPLAY";
-    hub_make_info_row(parent, "HOSTNAME", host);
-
-    {
-        esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-        esp_netif_ip_info_t ip_info;
-        if (sta && esp_netif_get_ip_info(sta, &ip_info) == ESP_OK && ip_info.ip.addr != 0) {
-            snprintf(buf, sizeof(buf), IPSTR, IP2STR(&ip_info.ip));
-        } else {
-            snprintf(buf, sizeof(buf), "Not connected");
-        }
-        hub_make_info_row(parent, "IP", buf);
-    }
-
+    hub_info_text(HUB_INFO_HOSTNAME, buf, sizeof(buf));
+    hub_make_info_row(parent, "HOSTNAME", buf);
+    hub_info_text(HUB_INFO_IP, buf, sizeof(buf));
+    hub_make_info_row(parent, "IP", buf);
     hub_make_info_row(parent, "VERSION", ota_github_get_current_version());
-
-    {
-        wifi_ap_record_t ap = {0};
-        if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
-            snprintf(buf, sizeof(buf), "%d dBm", (int)ap.rssi);
-        } else {
-            snprintf(buf, sizeof(buf), "--");
-        }
-        hub_make_info_row(parent, "WIFI RSSI", buf);
-    }
+    hub_info_text(HUB_INFO_RSSI, buf, sizeof(buf));
+    hub_make_info_row(parent, "WIFI RSSI", buf);
 
     /* ── Web UI handoff — everything not on the panel lives there ── */
     lv_obj_t *hand = ui_label(parent, "Everything else:", &lv_font_montserrat_24,
                               UI_THEME_COLOR(label_color));
     lv_obj_set_style_pad_left(hand, 24, 0);
-    snprintf(buf, sizeof(buf), "http://%.32s.lan/config", host);
+    hub_info_text(HUB_INFO_URL, buf, sizeof(buf));
     lv_obj_t *url = ui_label(parent, buf, &lv_font_montserrat_32, UI_THEME_COLOR(header_text_color));
     lv_obj_set_style_pad_left(url, 24, 0);
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ════════════════════════════════════════════════════════════════════════
  *  Dashboard contract — create / destroy / refresh / apply theme
@@ -1613,12 +1769,16 @@ lv_obj_t *settings_hub_create(lv_obj_t *parent)
 {
     s_current   = HUB_SCREEN_HUB;
     s_screen    = NULL;
-    s_pages_tab = -1;   /* re-derive the Pages tab from config each session */
+    hub_pages_tab = -1;   /* re-derive the Pages tab from config each session */
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    s_root = ui_land_root(parent);
+#else
     s_root = lv_obj_create(parent);
     lv_obj_remove_style_all(s_root);
     lv_obj_set_size(s_root, HUB_ROOT_SIZE, HUB_ROOT_SIZE);
     lv_obj_clear_flag(s_root, LV_OBJ_FLAG_SCROLLABLE);
+#endif
 
     settings_hub_goto(HUB_SCREEN_HUB);
     return s_root;

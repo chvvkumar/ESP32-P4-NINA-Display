@@ -158,6 +158,7 @@ typedef enum {
     FETCH_INFO_FILTER,
     FETCH_INFO_IMAGESTATS,
     FETCH_INFO_AUTOFOCUS,
+    FETCH_SUMMARY_SHOT,     /* Summary row picture, landscape only; result as FETCH_THUMBNAIL */
 } fetch_type_t;
 
 /** Fetch request — posted to s_fetch_queue by data_update_task */
@@ -167,6 +168,8 @@ typedef struct {
     char         url[128];         /* API base URL */
     int          max_points;       /* For graph requests */
     nina_client_t *client;         /* For ring buffer reads (FETCH_GRAPH_HFR_RING) */
+    uint16_t     req_w, req_h;     /* Picture size sent to NINA; 0 = panel size */
+    bool         full_view;        /* FETCH_THUMBNAIL: large enough for the full-screen picture */
 } fetch_request_t;
 
 /** Fetch result — posted to s_fetch_result_queue by fetch worker */
@@ -178,6 +181,7 @@ typedef struct {
         struct {
             uint8_t *rgb565_data;
             uint32_t w, h, data_size;
+            bool full_view;   /* copied from the request */
         } thumbnail;
         void *data;   /* graph_rms_data_t*, graph_hfr_data_t*, or overlay data */
     };

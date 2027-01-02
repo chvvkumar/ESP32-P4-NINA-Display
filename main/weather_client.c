@@ -309,7 +309,7 @@ static bool fetch_open_meteo(const app_config_t *cfg, weather_data_t *out) {
              "&current=temperature_2m,relative_humidity_2m,weather_code,"
              "wind_speed_10m,wind_direction_10m,dew_point_2m"
              "&hourly=temperature_2m,uv_index"
-             "&temperature_unit=%s&wind_speed_unit=%s&forecast_days=2",
+             "&temperature_unit=%s&wind_speed_unit=%s&forecast_days=2&timezone=auto",
              cfg->weather_lat, cfg->weather_lon, temp_unit, wind_unit);
 
     char *body = http_get_body(url);

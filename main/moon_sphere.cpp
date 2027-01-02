@@ -479,6 +479,89 @@ extern "C" void moon_sphere_set_ortho(float ortho_r)
     s_ortho_r = (ortho_r >= 0.5f && ortho_r <= 4.0f) ? ortho_r : MOON_SPHERE_ORTHO_DEFAULT;
 }
 
+/* Where the picture sits in the panel's sky, see moon_sphere_set_sky(). Same
+ * ownership as s_ortho_r. size 0 = not set. */
+static struct { int w, h, x, y, size; } s_sky;
+
+/* Black base, then the stars and the glow that @p bg_style asks for.
+ *
+ * @p buf is a w x h view of a sky_w x sky_h panel: its left edge is panel column
+ * @p ox, its top edge row @p oy, and its width spans @p span panel pixels (more
+ * than w for the small drag render, which is enlarged afterwards). The stars have
+ * panel positions, so views of different place and scale agree. The glow is a
+ * ring around (cx, cy) from r_disc to r_disc * 1.35, in buffer pixels. */
+static void draw_background(uint16_t *buf, int w, int h, int sky_w, int sky_h,
+                            int ox, int oy, int span,
+                            float cx, float cy, float r_disc, uint8_t bg_style)
+{
+    memset(buf, 0, (size_t)w * (size_t)h * sizeof(uint16_t));
+
+    /* Deterministic starfield (fixed LCG seed for frame-stable stars). */
+    if (bg_style & 1) {
+        uint32_t seed = 1234567u;
+        int nstars = (sky_w * sky_h) / 900;
+        for (int i = 0; i < nstars; i++) {
+            seed = seed * 1103515245u + 12345u;
+            int sx = (int)((seed >> 8) % (uint32_t)sky_w) - ox;
+            seed = seed * 1103515245u + 12345u;
+            int sy = (int)((seed >> 8) % (uint32_t)sky_h) - oy;
+            int br = 120 + (int)((seed >> 4) & 0x7F);
+            if (sx < 0 || sy < 0) continue;
+            sx = sx * w / span;
+            sy = sy * w / span;
+            if (sx >= w || sy >= h) continue;
+            buf[(size_t)sy * w + sx] = pack565(br, br, br);
+        }
+    }
+
+    /* Soft warm glow halo, additive, linear from the disc edge to nothing. */
+    if (bg_style & 2) {
+        const float r_disc2 = r_disc * r_disc;
+        const float r_out   = r_disc * 1.35f;
+        const float r_out2  = r_out * r_out;
+        const float inv_band = 1.0f / (r_disc * 0.35f);
+        for (int py = 0; py < h; py++) {
+            float dy = (float)py - cy;
+            uint16_t *row = buf + (size_t)py * w;
+            for (int px = 0; px < w; px++) {
+                float dx = (float)px - cx;
+                float r2 = dx * dx + dy * dy;
+                if (r2 <= r_disc2 || r2 >= r_out2) continue;
+                float dist = sqrtf(r2);
+                float t = 1.0f - (dist - r_disc) * inv_band;   /* 1 at disc edge -> 0 */
+                int add = (int)(40.0f * t);
+                uint16_t c = row[px];
+                int r = ((c >> 11) & 0x1F) * 255 / 31 + add;
+                int g = ((c >> 5)  & 0x3F) * 255 / 63 + add * 9 / 10;   /* warm */
+                int b = ( c        & 0x1F) * 255 / 31 + add * 7 / 10;   /* warm */
+                /* Ordered dither fills RGB565 truncation slack (kills rings). */
+                int dr = s_bayer4[py & 3][px & 3] >> 1;   /* 0..7 */
+                int dg = s_bayer4[py & 3][px & 3] >> 2;   /* 0..3 */
+                int db = dr;
+                row[px] = pack565(r + dr, g + dg, b + db);
+            }
+        }
+    }
+}
+
+extern "C" void moon_sphere_set_sky(int panel_w, int panel_h, int x, int y, int size)
+{
+    s_sky.w = panel_w;
+    s_sky.h = panel_h;
+    s_sky.x = x;
+    s_sky.y = y;
+    s_sky.size = (panel_w > 0 && panel_h > 0) ? size : 0;
+}
+
+extern "C" void moon_sphere_draw_sky(uint16_t *buf, uint8_t bg_style)
+{
+    if (!buf || s_sky.size <= 0) return;
+    const float mid = (float)(s_sky.size - 1) * 0.5f;
+    draw_background(buf, s_sky.w, s_sky.h, s_sky.w, s_sky.h, 0, 0, s_sky.w,
+                    (float)s_sky.x + mid, (float)s_sky.y + mid,
+                    (float)s_sky.size * 0.5f / s_ortho_r, bg_style);
+}
+
 static uint16_t *moon_sphere_render_core(int w, int h, const moon_state_t *st,
                                          int nb_sectors, int nb_stacks,
                                          uint8_t bg_style,
@@ -487,9 +570,6 @@ static uint16_t *moon_sphere_render_core(int w, int h, const moon_state_t *st,
                                          float explore_mix,
                                          uint16_t *color_buf, uint16_t *zbuf)
 {
-    const size_t npix      = (size_t)w * (size_t)h;
-    const size_t color_sz  = npix * sizeof(uint16_t);
-
     /* Live orientation config, read once. Controls the runtime texture flips and
      * the roll/yaw/pitch offsets applied below. Defaults are all 0 so default
      * behavior matches the pre-config render exactly. */
@@ -511,58 +591,13 @@ static uint16_t *moon_sphere_render_core(int w, int h, const moon_state_t *st,
      * Single precision. */
     Image<RGB565> im(color_buf, w, h, w);
 
-    /* 1. Black base. */
-    memset(color_buf, 0, color_sz);   /* RGB565 0x0000 */
-
-    /* 2. Deterministic starfield (fixed LCG seed for frame-stable stars). */
-    if (bg_style & 1) {
-        uint32_t seed = 1234567u;
-        int nstars = (w * h) / 900;
-        for (int i = 0; i < nstars; i++) {
-            seed = seed * 1103515245u + 12345u;
-            int sx = (int)((seed >> 8) % (uint32_t)w);
-            seed = seed * 1103515245u + 12345u;
-            int sy = (int)((seed >> 8) % (uint32_t)h);
-            int br = 120 + (int)((seed >> 4) & 0x7F);
-            color_buf[(size_t)sy * w + sx] = pack565(br, br, br);
-        }
-    }
-
-    /* 3. Soft warm glow halo: additive ring in [R_disc, R_disc*1.35].
-     * Disc geometry: the sphere is unit radius and setOrtho uses half-extent
-     * ORTHO_R (defined below as 1.08f), so the disc pixel radius is
-     * (1.0/ORTHO_R) * 0.5 * min(w,h). */
-    if (bg_style & 2) {
-        const float ORTHO_R = s_ortho_r;
-        const float R_disc  = (1.0f / ORTHO_R) * 0.5f * (float)((w < h) ? w : h);
-        const float cx = (float)(w - 1) * 0.5f;
-        const float cy = (float)(h - 1) * 0.5f;
-        const float R_disc2 = R_disc * R_disc;
-        const float Rout    = R_disc * 1.35f;
-        const float Rout2   = Rout * Rout;
-        const float inv_band = 1.0f / (R_disc * 0.35f);
-        for (int py = 0; py < h; py++) {
-            float dy = (float)py - cy;
-            uint16_t *row = color_buf + (size_t)py * w;
-            for (int px = 0; px < w; px++) {
-                float dx = (float)px - cx;
-                float r2 = dx * dx + dy * dy;
-                if (r2 <= R_disc2 || r2 >= Rout2) continue;
-                float dist = sqrtf(r2);
-                float t = 1.0f - (dist - R_disc) * inv_band;   /* 1 at disc edge -> 0 */
-                int add = (int)(40.0f * t);
-                uint16_t c = row[px];
-                int r = ((c >> 11) & 0x1F) * 255 / 31 + add;
-                int g = ((c >> 5)  & 0x3F) * 255 / 63 + add * 9 / 10;   /* warm */
-                int b = ( c        & 0x1F) * 255 / 31 + add * 7 / 10;   /* warm */
-                /* Ordered dither fills RGB565 truncation slack (kills rings). */
-                int dr = s_bayer4[py & 3][px & 3] >> 1;   /* 0..7 */
-                int dg = s_bayer4[py & 3][px & 3] >> 2;   /* 0..3 */
-                int db = dr;
-                row[px] = pack565(r + dr, g + dg, b + db);
-            }
-        }
-    }
+    const float mid = 0.5f;
+    const float r_disc = (1.0f / s_ortho_r) * mid * (float)((w < h) ? w : h);
+    const bool sky = s_sky.size > 0;
+    draw_background(color_buf, w, h,
+                    sky ? s_sky.w : w, sky ? s_sky.h : h,
+                    sky ? s_sky.x : 0, sky ? s_sky.y : 0, sky ? s_sky.size : w,
+                    (float)(w - 1) * mid, (float)(h - 1) * mid, r_disc, bg_style);
 
     /* ----- Set up the renderer ------------------------------------------- */
     Renderer3D<RGB565, LOADED_SHADERS, uint16_t> renderer;

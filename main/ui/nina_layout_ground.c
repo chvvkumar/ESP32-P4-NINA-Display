@@ -1,6 +1,7 @@
 /**
  * @file nina_layout_ground.c
- * @brief Layout 8 ("Horizon"), BOTH panel families, one body.
+ * @brief Layout 8 ("Horizon") on the square and round panels, one body.
+ * The landscape panel has its own, nina_layout_ground_landscape.c.
  *
  * The shared sky scene (nina_sky_scene.h) fills the panel; its frame stops at
  * the ground band, and this file writes one calm readout on that band, in the
@@ -36,6 +37,10 @@
 #include "ui_text_fit.h"
 #include "nina_sky_scene.h"
 #include "nina_sky_words.h"
+
+/* The includes above stay outside the guard so the landscape build still
+ * compiles a well formed translation unit. */
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 
 LV_FONT_DECLARE(lv_font_hanken_bold_64);
 LV_FONT_DECLARE(lv_font_hanken_bold_28);
@@ -270,51 +275,10 @@ static void gr_hero_write(dashboard_page_t *p)
                                     : ((secs >= 0) ? SKY_ACT_EXPOSING : SKY_ACT_RESTING);
 
     char hero[24];
-    bool dim = false;
-    bool show_total = false;
+    bool digits, dim, show_total;
 
-    switch (act) {
-        case SKY_ACT_EXPOSING: {
-            /* Full brightness while a picture runs; the same seconds layout 9
-             * shows. With no clock at all the place stays blank, never a dim 0. */
-            const int v = nina_sky_words_secs(true, secs, s_gr_cur[inst]);
-            if (v >= 0) {
-                snprintf(hero, sizeof(hero), "%d", v);
-                show_total = true;
-            } else {
-                hero[0] = '\0';
-            }
-            break;
-        }
-        case SKY_ACT_WAITING:
-            snprintf(hero, sizeof(hero), "0");
-            dim = true;
-            show_total = s_gr_total[inst] > 0.0f;
-            break;
-        case SKY_ACT_FLIPPING:
-            snprintf(hero, sizeof(hero), "flipping");
-            break;
-        case SKY_ACT_MOVING:
-            snprintf(hero, sizeof(hero), "moving");
-            break;
-        case SKY_ACT_DONE:
-            snprintf(hero, sizeof(hero), "done");
-            break;
-        case SKY_ACT_BELOW: {
-            char t[8];
-            if (info && info->rise_known &&
-                nina_sky_scene_clock_after(p->alt.sky, info->hours_to_rise, t, sizeof(t))) {
-                snprintf(hero, sizeof(hero), "up at %s", t);
-            } else {
-                snprintf(hero, sizeof(hero), "resting");
-            }
-            break;
-        }
-        case SKY_ACT_RESTING:
-        default:
-            snprintf(hero, sizeof(hero), "resting");
-            break;
-    }
+    nina_sky_words_hero(p->alt.sky, act, secs, s_gr_cur[inst], hero, sizeof(hero),
+                        &digits, &dim, &show_total);
 
     ui_label_set_text(p->alt.lbl_hero, hero);
     ui_fit_label(p->alt.lbl_hero, gr_hero_ladder, GR_HERO_LADDER_N, gr_hero_w());
@@ -587,8 +551,9 @@ void nina_layout_ground_update(dashboard_page_t *p, const nina_client_t *d,
             }
             snprintf(buf, sizeof(buf), "%.2f", (double)v);
             gr_set_text(p->alt.lbl_rms, buf);
-            gr_set_color(p->alt.lbl_rms, gr_dim(red ? current_theme->rms_color
-                                   : app_config_get_rms_color(d->guider.rms_total, instance_idx), gb));
+            /* app_config_get_rms_color() has the brightness applied already. */
+            gr_set_color(p->alt.lbl_rms, red ? gr_dim(current_theme->rms_color, gb)
+                                   : app_config_get_rms_color(d->guider.rms_total, instance_idx));
         }
         gr_show(p->alt.lbl_caption[GR_SLOT_RMS_CAP], show_rms);
         gr_show(p->alt.lbl_rms, show_rms);
@@ -600,8 +565,9 @@ void nina_layout_ground_update(dashboard_page_t *p, const nina_client_t *d,
             }
             snprintf(buf, sizeof(buf), "%.2f", (double)v);
             gr_set_text(p->alt.lbl_hfr, buf);
-            gr_set_color(p->alt.lbl_hfr, gr_dim(red ? current_theme->hfr_color
-                                   : app_config_get_hfr_color(d->hfr, instance_idx), gb));
+            /* app_config_get_hfr_color() has the brightness applied already. */
+            gr_set_color(p->alt.lbl_hfr, red ? gr_dim(current_theme->hfr_color, gb)
+                                   : app_config_get_hfr_color(d->hfr, instance_idx));
         }
         gr_show(p->alt.lbl_caption[GR_SLOT_HFR_CAP], show_hfr);
         gr_show(p->alt.lbl_hfr, show_hfr);
@@ -644,3 +610,5 @@ void nina_layout_ground_update(dashboard_page_t *p, const nina_client_t *d,
 
     gr_hero_write(p);
 }
+
+#endif  /* !CONFIG_NINA_FAMILY_LANDSCAPE */

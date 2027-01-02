@@ -252,6 +252,40 @@ int main(void)
               "hfr_sum is poisoned to +INFINITY, corrupting any future average until next reset()");
     }
 
+    /* -- 9. History sample copy: newest last, zeros skipped ------------- */
+    printf("9. copy_series\n");
+    {
+        float out[80];
+        const float rms[5] = { 1.0f, 2.0f, 0.0f, 3.0f, 4.0f };
+        const float want[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
+        nina_session_stats_reset(0);
+        for (int i = 0; i < 5; i++) {
+            nina_session_stats_record(0, rms[i], rms[i] * 10.0f, 10.0f, 1, 0.0f);
+        }
+        int n = nina_session_stats_copy_series(0, false, out, 20);
+        CHECK(n == 4, "5 records with one zero RMS return %d (want 4)", n);
+        for (int i = 0; i < 4 && i < n; i++) {
+            CHECK(out[i] == want[i], "rms[%d] == %.0f (time order)", i, want[i]);
+        }
+        n = nina_session_stats_copy_series(0, true, out, 20);
+        CHECK(n == 4 && out[0] == 10.0f && out[3] == 40.0f, "want_hfr copies HFR values");
+
+        nina_session_stats_reset(0);
+        for (int i = 0; i < 600; i++) {
+            nina_session_stats_record(0, (float)(i + 1), 1.0f, 10.0f, 1, 0.0f);
+        }
+        n = nina_session_stats_copy_series(0, false, out, 20);
+        CHECK(n == 20, "600 records with max 20 return %d (want 20)", n);
+        CHECK(out[0] == 581.0f && out[19] == 600.0f, "newest 20, newest last");
+        CHECK(nina_session_stats_copy_series(0, false, out, 80) == 64, "max is capped at 64");
+
+        CHECK(nina_session_stats_copy_series(-1, false, out, 20) == 0, "instance -1 returns 0");
+        CHECK(nina_session_stats_copy_series(MAX_NINA_INSTANCES, false, out, 20) == 0,
+              "instance MAX returns 0");
+        CHECK(nina_session_stats_copy_series(0, false, NULL, 20) == 0, "NULL out returns 0");
+        CHECK(nina_session_stats_copy_series(0, false, out, 0) == 0, "max 0 returns 0");
+    }
+
     printf("\n%s (%d failures)\n", fails ? "TESTS FAILED" : "ALL TESTS PASSED", fails);
     return fails ? 1 : 0;
 }

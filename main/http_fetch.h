@@ -178,7 +178,7 @@ typedef struct {
     int timeout_ms;            /**< 0 -> 8000 */
     bool use_tls_bundle;       /**< true -> esp_crt_bundle_attach (HTTPS) */
     int max_redirects;         /**< 0 = don't follow 30x */
-    int rx_buffer_size;        /**< esp_http_client rx buffer; 0 -> IDF default */
+    int rx_buffer_size;        /**< esp_http_client rx buffer; 0 -> 8192 (PSRAM) */
     int tx_buffer_size;        /**< esp_http_client tx buffer; 0 -> IDF default */
     size_t max_size;           /**< REQUIRED hard cap; see http_fetch_oversize_t */
     size_t unknown_len_size;   /**< initial buffer when no Content-Length; 0 -> max_size */

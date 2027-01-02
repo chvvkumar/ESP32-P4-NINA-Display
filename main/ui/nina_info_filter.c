@@ -3,6 +3,7 @@
  * @brief Filter Wheel info overlay content — current filter, filter list, device status.
  */
 
+#include "nina_info_internal.h"
 #include "nina_info_overlay.h"
 #include "info_overlay_types.h"
 #include "nina_dashboard_internal.h"
@@ -16,6 +17,11 @@
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 #define MAX_FILTER_SLOTS 10
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define FILTER_LAND_SLOT_H   40
+#define FILTER_LAND_PITCH    43
+#define FILTER_LAND_GRID_W  954   /* 992 px card less padding and border */
+#endif
 
 /* ── Static widget references ──────────────────────────────────────── */
 
@@ -42,6 +48,62 @@ static lv_obj_t *content_root = NULL;
 /* Card/section/kv factories are shared: ui_card/ui_section_label/ui_kv (ui_helpers.h).
  * This page uses card pad 12 / row gap 8 and key+value font 18. */
 
+/* Arrow, current filter name and its position. */
+static void build_current_filter(lv_obj_t *current_row) {
+    /* Arrow indicator */
+    lv_obj_t *lbl_arrow = lv_label_create(current_row);
+    lv_label_set_text(lbl_arrow, LV_SYMBOL_RIGHT LV_SYMBOL_RIGHT);
+    lv_obj_set_style_text_font(lbl_arrow, &lv_font_montserrat_22, 0);
+    ui_set_theme_text_color(lbl_arrow, UI_THEME_COLOR(progress_color));
+
+    /* Current filter name (hero size) */
+    lbl_current_filter = ui_label(current_row, "--", &lv_font_montserrat_32, UI_THEME_COLOR(filter_text_color));
+
+    /* Position label */
+    lbl_position = ui_label(current_row, "", &lv_font_montserrat_20, UI_THEME_COLOR(label_color));
+}
+
+/* The filter slots, hidden until there is data. */
+static void build_filter_slots(lv_obj_t *card) {
+    for (int i = 0; i < MAX_FILTER_SLOTS; i++) {
+        lv_obj_t *slot = lv_obj_create(card);
+        lv_obj_remove_style_all(slot);
+        lv_obj_set_width(slot, LV_PCT(100));
+        lv_obj_set_height(slot, 40);
+        lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(slot, LV_FLEX_ALIGN_START,
+                              LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(slot, 12, 0);
+        lv_obj_set_style_pad_hor(slot, 8, 0);
+        lv_obj_set_style_radius(slot, 12, 0);
+        lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
+        lv_obj_remove_flag(slot, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);
+        filter_slots[i] = slot;
+
+        /* Position number */
+        lv_obj_t *num = lv_label_create(slot);
+        lv_label_set_text(num, "");
+        lv_obj_set_style_text_font(num, &lv_font_montserrat_18, 0);
+        lv_obj_set_width(num, 30);
+        ui_set_theme_text_color(num, UI_THEME_COLOR(label_color));
+        lbl_slot_nums[i] = num;
+
+        /* Filter name */
+        lv_obj_t *name = lv_label_create(slot);
+        lv_label_set_text(name, "");
+        lv_obj_set_style_text_font(name, &lv_font_montserrat_22, 0);
+        lv_obj_set_flex_grow(name, 1);
+        ui_set_theme_text_color(name, UI_THEME_COLOR(label_color));
+        lbl_slot_names[i] = name;
+
+        /* Active marker (check icon) */
+        lv_obj_t *marker = ui_label(slot, LV_SYMBOL_OK, &lv_font_montserrat_16, UI_THEME_COLOR(progress_color));
+        lv_obj_add_flag(marker, LV_OBJ_FLAG_HIDDEN);
+        lbl_active_markers[i] = marker;
+    }
+}
+
 /* ── Build ─────────────────────────────────────────────────────────── */
 
 void build_filter_content(lv_obj_t *content) {
@@ -55,6 +117,28 @@ void build_filter_content(lv_obj_t *content) {
     lv_obj_set_flex_align(content, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_remove_flag(content, LV_OBJ_FLAG_SCROLLABLE);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    info_land_frame(content);
+
+    lv_obj_t *card = info_land_card(content, 0, 0, 992, 90, "CURRENT FILTER");
+    lv_obj_t *row = info_land_row(card);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    build_current_filter(row);
+
+    card = info_land_card(content, 0, 104, 992, 268, "AVAILABLE FILTERS");
+    lv_obj_t *grid = info_land_grid(card, FILTER_LAND_PITCH, FILTER_LAND_SLOT_H);
+    build_filter_slots(grid);
+    for (int i = 0; i < MAX_FILTER_SLOTS; i++) {
+        info_land_grid_place(filter_slots[i], i, FILTER_LAND_GRID_W, FILTER_LAND_PITCH,
+                             FILTER_LAND_SLOT_H);
+        info_land_one_line(lbl_slot_names[i]);
+    }
+
+    row = info_land_foot(content, "STATUS");
+    lbl_device_val = info_land_cell(row, "DEVICE", &lv_font_montserrat_22);
+    lbl_moving_val = info_land_cell(row, "CONNECTED", &lv_font_montserrat_22);
+#else
     /* ── Current Filter hero card ── */
     {
         lv_obj_t *card = ui_card(content, 12, 8);
@@ -72,17 +156,7 @@ void build_filter_content(lv_obj_t *content) {
         lv_obj_set_style_pad_column(current_row, 12, 0);
         lv_obj_set_style_pad_ver(current_row, 8, 0);
 
-        /* Arrow indicator */
-        lv_obj_t *lbl_arrow = lv_label_create(current_row);
-        lv_label_set_text(lbl_arrow, LV_SYMBOL_RIGHT LV_SYMBOL_RIGHT);
-        lv_obj_set_style_text_font(lbl_arrow, &lv_font_montserrat_22, 0);
-        ui_set_theme_text_color(lbl_arrow, UI_THEME_COLOR(progress_color));
-
-        /* Current filter name (hero size) */
-        lbl_current_filter = ui_label(current_row, "--", &lv_font_montserrat_32, UI_THEME_COLOR(filter_text_color));
-
-        /* Position label */
-        lbl_position = ui_label(current_row, "", &lv_font_montserrat_20, UI_THEME_COLOR(label_color));
+        build_current_filter(current_row);
     }
 
     /* ── Filter list card ── */
@@ -93,43 +167,7 @@ void build_filter_content(lv_obj_t *content) {
         lv_obj_set_style_pad_all(card, 12, 0);
         ui_section_label(card, "AVAILABLE FILTERS");
 
-        for (int i = 0; i < MAX_FILTER_SLOTS; i++) {
-            lv_obj_t *slot = lv_obj_create(card);
-            lv_obj_remove_style_all(slot);
-            lv_obj_set_width(slot, LV_PCT(100));
-            lv_obj_set_height(slot, 40);
-            lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_ROW);
-            lv_obj_set_flex_align(slot, LV_FLEX_ALIGN_START,
-                                  LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-            lv_obj_set_style_pad_column(slot, 12, 0);
-            lv_obj_set_style_pad_hor(slot, 8, 0);
-            lv_obj_set_style_radius(slot, 12, 0);
-            lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
-            lv_obj_remove_flag(slot, LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);
-            filter_slots[i] = slot;
-
-            /* Position number */
-            lv_obj_t *num = lv_label_create(slot);
-            lv_label_set_text(num, "");
-            lv_obj_set_style_text_font(num, &lv_font_montserrat_18, 0);
-            lv_obj_set_width(num, 30);
-            ui_set_theme_text_color(num, UI_THEME_COLOR(label_color));
-            lbl_slot_nums[i] = num;
-
-            /* Filter name */
-            lv_obj_t *name = lv_label_create(slot);
-            lv_label_set_text(name, "");
-            lv_obj_set_style_text_font(name, &lv_font_montserrat_22, 0);
-            lv_obj_set_flex_grow(name, 1);
-            ui_set_theme_text_color(name, UI_THEME_COLOR(label_color));
-            lbl_slot_names[i] = name;
-
-            /* Active marker (check icon) */
-            lv_obj_t *marker = ui_label(slot, LV_SYMBOL_OK, &lv_font_montserrat_16, UI_THEME_COLOR(progress_color));
-            lv_obj_add_flag(marker, LV_OBJ_FLAG_HIDDEN);
-            lbl_active_markers[i] = marker;
-        }
+        build_filter_slots(card);
     }
 
     /* ── Status card ── */
@@ -163,6 +201,8 @@ void build_filter_content(lv_obj_t *content) {
         lv_obj_set_flex_flow(right_col, LV_FLEX_FLOW_COLUMN);
         lbl_moving_val = ui_kv(right_col, "Connected", &lv_font_montserrat_18, &lv_font_montserrat_18);
     }
+
+#endif
 
     /* ── No-data message ── */
     lbl_no_data = lv_label_create(content);

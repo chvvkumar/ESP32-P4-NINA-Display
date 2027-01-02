@@ -6,7 +6,9 @@
  * sub-values, and indicator dots (ambient quadrant).
  */
 
+#include "sdkconfig.h"
 #include "nina_allsky.h"
+#include "nina_allsky_internal.h"
 #include "nina_dashboard_internal.h"
 #include "nina_empty_state.h"
 #include "net_diag.h"          /* net_sta_has_ip (connecting-title wording) */
@@ -28,29 +30,6 @@
 #include "nina_idle_indicator.h"
 static const char *TAG = "allsky_ui";
 
-/* ── Quadrant widget storage ─────────────────────────────────────────── */
-
-typedef struct {
-    lv_obj_t *box;
-    lv_obj_t *lbl_title;
-    lv_obj_t *lbl_main_value;
-    lv_obj_t *lbl_unit;
-    lv_obj_t *bar;
-    lv_obj_t *lbl_sub1;
-    lv_obj_t *lbl_sub2;
-    lv_obj_t *dot1;   /* THERMAL only — fan symbol (LV_SYMBOL_REFRESH) */
-    lv_obj_t *dot2;   /* AMBIENT only — heater symbol (LV_SYMBOL_CHARGE) */
-    /* Cached style values — only call lv_obj_set_style_* when changed to avoid
-     * unnecessary LVGL invalidations that trigger expensive full redraws. */
-    uint32_t cached_main_color;
-    uint32_t cached_sub1_color;
-    uint32_t cached_sub2_color;
-    uint32_t cached_dot1_color;
-    uint32_t cached_dot2_color;
-    uint32_t cached_bar_color;
-    int      cached_bar_value;
-} allsky_quadrant_t;
-
 static lv_obj_t *allsky_page = NULL;
 static allsky_quadrant_t quads[4]; /* 0=thermal, 1=sqm, 2=ambient, 3=power */
 
@@ -68,16 +47,6 @@ static lv_obj_t *s_reconnect_lbl = NULL;
 static int       s_state_key     = -1;
 
 /* ── Per-quadrant config parsed from JSON ────────────────────────────── */
-
-typedef struct {
-    char unit[32];
-    char sub1_label[16];
-    char sub1_suffix[16];
-    char sub2_label[16];
-    char sub2_suffix[16];
-    char dot1_on_value[16];
-    char dot2_on_value[16];
-} quadrant_config_t;
 
 static quadrant_config_t qcfg[4];
 
@@ -128,7 +97,11 @@ static inline bool is_red_theme(void);
 
 /* ── Moon phase canvas ───────────────────────────────────────────────── */
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#define MOON_ICON_SIZE 72
+#else
 #define MOON_ICON_SIZE 64
+#endif
 
 static lv_obj_t *moon_canvas = NULL;
 static uint8_t  *moon_canvas_buf = NULL;
@@ -246,6 +219,12 @@ static inline void set_bar_value_if_changed(lv_obj_t *bar, int *cached, int valu
 
 static inline bool is_red_theme(void) {
     return theme_is_red_night(current_theme);
+}
+
+/* Fan, heater and GPS symbol while off. Caller checks current_theme. */
+static uint32_t symbol_off_color(void) {
+    if (screen_is_landscape() && !is_red_theme()) return 0x3A3A3A;
+    return current_theme->bento_border;
 }
 
 static uint32_t parse_hex_color(const char *str, uint32_t fallback) {
@@ -409,8 +388,51 @@ extern const lv_font_t lv_font_superscript_24;
 static lv_font_t montserrat_24_super;
 static bool montserrat_24_super_init = false;
 
+/* ── Moon canvas creation ────────────────────────────────────────────── */
+
+void allsky_attach_moon(lv_obj_t *box, int x_inset, int y_inset)
+{
+    if (!moon_canvas_buf) {
+        moon_canvas_buf = heap_caps_malloc(
+            LV_CANVAS_BUF_SIZE(MOON_ICON_SIZE, MOON_ICON_SIZE,
+                               32, LV_DRAW_BUF_STRIDE_ALIGN),
+            MALLOC_CAP_SPIRAM);
+    }
+    if (moon_canvas_buf) {
+        moon_canvas = lv_canvas_create(box);
+        lv_canvas_set_buffer(moon_canvas, moon_canvas_buf,
+                             MOON_ICON_SIZE, MOON_ICON_SIZE,
+                             LV_COLOR_FORMAT_ARGB8888);
+        lv_canvas_fill_bg(moon_canvas, lv_color_hex(0x000000), LV_OPA_TRANSP);
+        lv_obj_add_flag(moon_canvas, LV_OBJ_FLAG_FLOATING);
+        lv_obj_align(moon_canvas, LV_ALIGN_TOP_RIGHT, -x_inset, y_inset);
+        cached_moon_illum = -1.0f;
+    }
+}
+
+/* ── Main value text ─────────────────────────────────────────────────── */
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Last main value written per quadrant. The label itself cannot be compared
+ * against: a shortened label holds its dots, not the value. */
+static char s_main_text[4][32];
+#endif
+
+static void set_main_value(int q, const char *text)
+{
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (strcmp(s_main_text[q], text) == 0) return;
+    strlcpy(s_main_text[q], text, sizeof(s_main_text[q]));
+    lv_label_set_text(quads[q].lbl_main_value, text);
+    allsky_landscape_fit_value(&quads[q]);
+#else
+    set_text_if_changed(quads[q].lbl_main_value, text);
+#endif
+}
+
 /* ── Quadrant creation helper ────────────────────────────────────────── */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void create_quadrant(allsky_quadrant_t *qd, lv_obj_t *parent,
                             int quad_index)
 {
@@ -448,22 +470,7 @@ static void create_quadrant(allsky_quadrant_t *qd, lv_obj_t *parent,
 
     /* Moon phase canvas — floating overlay on SQM quadrant (top-right) */
     if (quad_index == 1) {
-        if (!moon_canvas_buf) {
-            moon_canvas_buf = heap_caps_malloc(
-                LV_CANVAS_BUF_SIZE(MOON_ICON_SIZE, MOON_ICON_SIZE,
-                                   32, LV_DRAW_BUF_STRIDE_ALIGN),
-                MALLOC_CAP_SPIRAM);
-        }
-        if (moon_canvas_buf) {
-            moon_canvas = lv_canvas_create(qd->box);
-            lv_canvas_set_buffer(moon_canvas, moon_canvas_buf,
-                                 MOON_ICON_SIZE, MOON_ICON_SIZE,
-                                 LV_COLOR_FORMAT_ARGB8888);
-            lv_canvas_fill_bg(moon_canvas, lv_color_hex(0x000000), LV_OPA_TRANSP);
-            lv_obj_add_flag(moon_canvas, LV_OBJ_FLAG_FLOATING);
-            lv_obj_align(moon_canvas, LV_ALIGN_TOP_RIGHT, -4, 4);
-            cached_moon_illum = -1.0f;
-        }
+        allsky_attach_moon(qd->box, 4, 4);
     }
 
     /* GPS indicator symbol — top-right of POWER quadrant */
@@ -531,6 +538,7 @@ static void create_quadrant(allsky_quadrant_t *qd, lv_obj_t *parent,
     ui_set_theme_text_color(qd->lbl_sub2, UI_THEME_COLOR(text_color));
 
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ── Connection-state surfaces ───────────────────────────────────────── */
 
@@ -570,6 +578,14 @@ static void quads_set_opa(lv_opa_t opa) {
 
 /* ── Page creation ───────────────────────────────────────────────────── */
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* OVERFLOW_VISIBLE shows children only as far as the extra draw area reaches. */
+static void page_ext_draw_cb(lv_event_t *e)
+{
+    lv_event_set_ext_draw_size(e, ui_page_inset());
+}
+#endif
+
 lv_obj_t *allsky_page_create(lv_obj_t *parent) {
     /* Create mutable font copy with superscript fallback for unit labels (², etc.) */
     if (!montserrat_24_super_init) {
@@ -584,6 +600,22 @@ lv_obj_t *allsky_page_create(lv_obj_t *parent) {
 
     allsky_page = lv_obj_create(parent);
     lv_obj_remove_style_all(allsky_page);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* 992 x 568 with the four boxes at fixed places. The "Reconnecting..." line
+     * sits partly below this box, inside the panel's 16 px page pad. */
+    lv_obj_set_size(allsky_page, ui_page_root_w(), ui_page_root_h());
+    lv_obj_center(allsky_page);
+    lv_obj_add_flag(allsky_page, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_event_cb(allsky_page, page_ext_draw_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+    lv_obj_refresh_ext_draw_size(allsky_page);
+
+    for (int q = 0; q < 4; q++) {
+        s_main_text[q][0] = '\0';
+        allsky_landscape_create_quadrant(&quads[q], allsky_page, q, &qcfg[q],
+                                         &montserrat_24_super);
+        lv_label_set_text(quads[q].lbl_title, quad_titles[q]);
+    }
+#else
     /* 688 on square, 510 at 720 round, 564 at 800 round. The 2 x 2 quadrant
      * grid is built from flex_grow 1 and LV_PCT(100) only (:597-598, :613-614),
      * so it reflows into the smaller box with no fixed-pixel child. */
@@ -621,13 +653,26 @@ lv_obj_t *allsky_page_create(lv_obj_t *parent) {
 
     create_quadrant(&quads[2], bot_row, 2); /* ambient */
     create_quadrant(&quads[3], bot_row, 3); /* power */
+#endif
 
     /* STALE cue — floating so it stays out of the column flex flow. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    s_reconnect_lbl = ui_label(allsky_page, "Reconnecting...",
+                               &lv_font_montserrat_20,
+                               UI_THEME_COLOR(text_color));
+    lv_obj_add_flag(s_reconnect_lbl, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_style_text_align(s_reconnect_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(s_reconnect_lbl, screen_w());
+    /* Centred in the 24 px line at panel y 569 */
+    lv_obj_set_pos(s_reconnect_lbl, -ui_page_inset(),
+                   569 - ui_page_inset() + (24 - lv_font_montserrat_20.line_height) / 2);
+#else
     s_reconnect_lbl = ui_label(allsky_page, "Reconnecting...",
                                &lv_font_montserrat_16,
                                UI_THEME_COLOR(label_color));
     lv_obj_add_flag(s_reconnect_lbl, LV_OBJ_FLAG_FLOATING);
     lv_obj_align(s_reconnect_lbl, LV_ALIGN_BOTTOM_MID, 0, -2);
+#endif
     lv_obj_add_flag(s_reconnect_lbl, LV_OBJ_FLAG_HIDDEN);
 
     /* Full-coverage empty state: nina_empty_state renders transparent at 80 %
@@ -676,6 +721,22 @@ static void format_sub_value(char *buf, size_t buf_size,
     }
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* On landscape the user's label has a line of its own above the value. */
+static void set_sub_name(lv_obj_t *lbl, const char *name)
+{
+    if (!lbl) return;
+    set_text_if_changed(lbl, name);
+    lv_obj_set_flag(lbl, LV_OBJ_FLAG_HIDDEN, name[0] == '\0');
+}
+#endif
+
+/* The label part of a sub-value string: none where the name has its own line. */
+static const char *sub_prefix(const char *label)
+{
+    return screen_is_landscape() ? "" : label;
+}
+
 /* ── Update ──────────────────────────────────────────────────────────── */
 
 void allsky_page_update(const allsky_data_t *data) {
@@ -687,8 +748,8 @@ void allsky_page_update(const allsky_data_t *data) {
 
     /* With no hostname the poll task never runs, so ever_ok/fail_count stay at
      * their initial values and would read as "connecting" forever. Call that
-     * case out instead. */
-    bool configured = (cfg->allsky_hostname[0] != '\0');
+     * case out instead. Demo mode fills the page without a hostname. */
+    bool configured = cfg->demo_mode || (cfg->allsky_hostname[0] != '\0');
     page_conn_t st = configured
         ? page_conn_eval(data->ever_ok, data->connected, (int)data->fail_count)
         : PAGE_CONN_DOWN;
@@ -736,7 +797,7 @@ void allsky_page_update(const allsky_data_t *data) {
 
         if (st == PAGE_CONN_DOWN) {
             /* Given up on the last reading: clear all values */
-            set_text_if_changed(qd->lbl_main_value, "--");
+            set_main_value(q, "--");
             set_text_if_changed(qd->lbl_sub1, "--");
             set_text_if_changed(qd->lbl_sub2, "--");
             set_bar_value_if_changed(qd->bar, &qd->cached_bar_value, 0);
@@ -754,11 +815,11 @@ void allsky_page_update(const allsky_data_t *data) {
 
             /* Reset indicator symbols to dim */
             if (qd->dot1 && current_theme) {
-                uint32_t dc = app_config_apply_brightness(current_theme->bento_border, gb);
+                uint32_t dc = app_config_apply_brightness(symbol_off_color(), gb);
                 set_color_if_changed(qd->dot1, &qd->cached_dot1_color, dc);
             }
             if (qd->dot2 && current_theme) {
-                uint32_t dc = app_config_apply_brightness(current_theme->bento_border, gb);
+                uint32_t dc = app_config_apply_brightness(symbol_off_color(), gb);
                 set_color_if_changed(qd->dot2, &qd->cached_dot2_color, dc);
             }
             continue;
@@ -766,18 +827,22 @@ void allsky_page_update(const allsky_data_t *data) {
 
         /* Main value */
         const char *main_val = data->field_values[field_map[q][0]];
-        set_text_if_changed(qd->lbl_main_value, main_val[0] ? main_val : "--");
+        set_main_value(q, main_val[0] ? main_val : "--");
 
         /* Sub-values */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        set_sub_name(qd->lbl_sub1_name, qcfg[q].sub1_label);
+        set_sub_name(qd->lbl_sub2_name, qcfg[q].sub2_label);
+#endif
         char sub_buf[64];
         const char *sub1_val = data->field_values[field_map[q][1]];
         format_sub_value(sub_buf, sizeof(sub_buf),
-                         qcfg[q].sub1_label, sub1_val, qcfg[q].sub1_suffix);
+                         sub_prefix(qcfg[q].sub1_label), sub1_val, qcfg[q].sub1_suffix);
         set_text_if_changed(qd->lbl_sub1, sub_buf[0] ? sub_buf : "--");
 
         const char *sub2_val = data->field_values[field_map[q][2]];
         format_sub_value(sub_buf, sizeof(sub_buf),
-                         qcfg[q].sub2_label, sub2_val, qcfg[q].sub2_suffix);
+                         sub_prefix(qcfg[q].sub2_label), sub2_val, qcfg[q].sub2_suffix);
         set_text_if_changed(qd->lbl_sub2, sub_buf[0] ? sub_buf : "--");
 
         /* SQM quadrant: render moon phase from directly-fetched illumination */
@@ -826,6 +891,9 @@ void allsky_page_update(const allsky_data_t *data) {
             uint32_t sc = color_lerp(bt_s1->color_min, bt_s1->color_max, pos);
             set_color_if_changed(qd->lbl_sub1, &qd->cached_sub1_color,
                                  app_config_apply_brightness(sc, gb));
+        } else if (screen_is_landscape() && current_theme) {
+            set_color_if_changed(qd->lbl_sub1, &qd->cached_sub1_color,
+                                 app_config_apply_brightness(current_theme->text_color, gb));
         }
 
         /* Sub2 color: dew point special logic for ambient, gradient for others */
@@ -845,6 +913,9 @@ void allsky_page_update(const allsky_data_t *data) {
                 }
                 set_color_if_changed(qd->lbl_sub2, &qd->cached_sub2_color,
                                      app_config_apply_brightness(dew_color, gb));
+            } else if (screen_is_landscape() && current_theme) {
+                set_color_if_changed(qd->lbl_sub2, &qd->cached_sub2_color,
+                                     app_config_apply_brightness(current_theme->text_color, gb));
             }
         } else {
             bar_threshold_t *bt_s2 = &field_thresholds[q][FIELD_SUB2];
@@ -858,6 +929,9 @@ void allsky_page_update(const allsky_data_t *data) {
                 uint32_t sc = color_lerp(bt_s2->color_min, bt_s2->color_max, pos);
                 set_color_if_changed(qd->lbl_sub2, &qd->cached_sub2_color,
                                      app_config_apply_brightness(sc, gb));
+            } else if (screen_is_landscape() && current_theme) {
+                set_color_if_changed(qd->lbl_sub2, &qd->cached_sub2_color,
+                                     app_config_apply_brightness(current_theme->text_color, gb));
             }
         }
 
@@ -877,7 +951,7 @@ void allsky_page_update(const allsky_data_t *data) {
                            && strcmp(dot1_val, qcfg[2].dot1_on_value) == 0);
             }
             uint32_t c = dot1_on ? current_theme->progress_color
-                                 : current_theme->bento_border;
+                                 : symbol_off_color();
             set_color_if_changed(qd->dot1, &qd->cached_dot1_color,
                                  app_config_apply_brightness(c, gb));
         }
@@ -888,7 +962,7 @@ void allsky_page_update(const allsky_data_t *data) {
             bool dot2_on = (dot2_val[0] != '\0' && qcfg[2].dot2_on_value[0] != '\0'
                             && strcmp(dot2_val, qcfg[2].dot2_on_value) == 0);
             uint32_t c = dot2_on ? current_theme->progress_color
-                                 : current_theme->bento_border;
+                                 : symbol_off_color();
             set_color_if_changed(qd->dot2, &qd->cached_dot2_color,
                                  app_config_apply_brightness(c, gb));
         }
@@ -944,21 +1018,32 @@ void allsky_page_apply_theme(void) {
                 lv_color_hex(app_config_apply_brightness(current_theme->text_color, gb)), 0);
         }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        /* Sub-value names */
+        if (qd->lbl_sub1_name) {
+            ui_set_theme_text_color(qd->lbl_sub1_name, current_theme->label_color);
+        }
+        if (qd->lbl_sub2_name) {
+            ui_set_theme_text_color(qd->lbl_sub2_name, current_theme->label_color);
+        }
+#endif
+
         /* Bar background */
         if (qd->bar) {
             lv_obj_set_style_bg_color(qd->bar,
                 lv_color_hex(current_theme->bento_border), 0);
-            lv_obj_set_style_bg_opa(qd->bar, LV_OPA_30, 0);
+            lv_obj_set_style_bg_opa(qd->bar,
+                screen_is_landscape() ? LV_OPA_70 : LV_OPA_30, 0);
         }
 
         /* Indicator symbols — reset to dim on theme change */
         if (qd->dot1) {
             lv_obj_set_style_text_color(qd->dot1,
-                lv_color_hex(app_config_apply_brightness(current_theme->bento_border, gb)), 0);
+                lv_color_hex(app_config_apply_brightness(symbol_off_color(), gb)), 0);
         }
         if (qd->dot2) {
             lv_obj_set_style_text_color(qd->dot2,
-                lv_color_hex(app_config_apply_brightness(current_theme->bento_border, gb)), 0);
+                lv_color_hex(app_config_apply_brightness(symbol_off_color(), gb)), 0);
         }
     }
 
@@ -969,8 +1054,10 @@ void allsky_page_apply_theme(void) {
     }
     nina_empty_state_apply_theme(s_empty, current_theme, gb);
     if (s_reconnect_lbl) {
+        uint32_t cue = screen_is_landscape() ? current_theme->text_color
+                                             : current_theme->label_color;
         lv_obj_set_style_text_color(s_reconnect_lbl,
-            lv_color_hex(app_config_apply_brightness(current_theme->label_color, gb)), 0);
+            lv_color_hex(app_config_apply_brightness(cue, gb)), 0);
     }
     /* Force the next update to re-apply the state styling (quadrant opacity in
      * particular) rather than assume the cached key still describes the tree. */
@@ -987,8 +1074,18 @@ void allsky_page_refresh_config(void) {
 
     /* Update unit labels from refreshed config */
     for (int q = 0; q < 4; q++) {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        if (quads[q].lbl_unit && strcmp(lv_label_get_text(quads[q].lbl_unit), qcfg[q].unit) != 0) {
+            lv_label_set_text(quads[q].lbl_unit, qcfg[q].unit);
+            allsky_landscape_fit_value(&quads[q]);
+        }
+        /* The values follow with the next update, which carries the data. */
+        set_sub_name(quads[q].lbl_sub1_name, qcfg[q].sub1_label);
+        set_sub_name(quads[q].lbl_sub2_name, qcfg[q].sub2_label);
+#else
         if (quads[q].lbl_unit) {
             set_text_if_changed(quads[q].lbl_unit, qcfg[q].unit);
         }
+#endif
     }
 }

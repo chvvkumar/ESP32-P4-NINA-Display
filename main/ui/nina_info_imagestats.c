@@ -3,6 +3,7 @@
  * @brief Image Statistics info overlay content — stars, HFR, pixel stats, capture settings.
  */
 
+#include "nina_info_internal.h"
 #include "nina_info_overlay.h"
 #include "info_overlay_types.h"
 #include "nina_dashboard_internal.h"
@@ -54,6 +55,38 @@ static lv_obj_t *content_root = NULL;
 void build_imagestats_content(lv_obj_t *content) {
     content_root = content;
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const lv_font_t *f22 = &lv_font_montserrat_22;
+    info_land_frame(content);
+
+    lv_obj_t *card = info_land_card(content, 0, 0, 992, 108, "LAST IMAGE");
+    lv_obj_t *row = info_land_row(card);
+    lbl_stars_val = info_land_cell(row, "STARS", &lv_font_montserrat_36);
+    info_land_divider(row);
+    lbl_hfr_val = info_land_cell(row, "HFR", &lv_font_montserrat_36);
+    ui_set_theme_text_color(lbl_hfr_val, UI_THEME_COLOR(hfr_color));
+    info_land_divider(row);
+    lbl_hfr_sd_val = info_land_cell(row, "HFR SD", &lv_font_montserrat_28);
+
+    card = info_land_card(content, 0, 122, 488, 250, "PIXEL STATISTICS");
+    lbl_mean_val   = info_land_kv(card, "Mean", f22);
+    lbl_median_val = info_land_kv(card, "Median", f22);
+    lbl_stdev_val  = info_land_kv(card, "StdDev", f22);
+    lbl_min_val    = info_land_kv(card, "Min", f22);
+    lbl_max_val    = info_land_kv(card, "Max", f22);
+
+    card = info_land_card(content, 504, 122, 488, 250, "CAPTURE");
+    lbl_exposure_val = info_land_kv(card, "Exposure", f22);
+    lbl_filter_val   = info_land_kv(card, "Filter", f22);
+    lbl_gain_val     = info_land_kv(card, "Gain", f22);
+    lbl_offset_val   = info_land_kv(card, "Offset", f22);
+    lbl_temp_val     = info_land_kv(card, "Temp", f22);
+
+    row = info_land_foot(content, "EQUIPMENT");
+    lbl_camera_val    = info_land_cell(row, "CAMERA", f22);
+    lbl_telescope_val = info_land_cell(row, "TELESCOPE", f22);
+    lbl_focal_len_val = info_land_cell(row, "FOCAL LEN", f22);
+#else
     lv_obj_remove_style_all(content);
     lv_obj_set_width(content, LV_PCT(100));
     lv_obj_set_flex_grow(content, 1);
@@ -221,6 +254,8 @@ void build_imagestats_content(lv_obj_t *content) {
 
         lbl_focal_len_val = ui_kv(card, "Focal Len", &lv_font_montserrat_20, &lv_font_montserrat_22);
     }
+
+#endif
 
     /* ── No-data message (hidden by default) ── */
     lbl_no_data = lv_label_create(content);

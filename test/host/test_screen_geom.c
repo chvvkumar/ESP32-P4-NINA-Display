@@ -106,6 +106,57 @@ int main(void)
     screen_geom_set(720, 105, 900);
     check_int("radius past the panel clamps to 0", screen_safe_radius(), 0);
 
+    printf("\n== width and height ==\n");
+    screen_geom_set_wh(1024, 600, 0, 0);
+    check_int("1024x600: screen_w", screen_w(), 1024);
+    check_int("1024x600: screen_h", screen_h(), 600);
+    check_int("1024x600: screen_size is the shorter side", screen_size(), 600);
+    check_int("1024x600: screen_center", screen_center(), 300);
+    check_bool("1024x600: landscape", screen_is_landscape(), 1);
+    check_int("1024x600: inset", screen_safe_inset(), 0);
+    check_int("1024x600: radius", screen_safe_radius(), 0);
+
+    screen_geom_set(720, 0, 0);
+    check_int("720: screen_w", screen_w(), 720);
+    check_int("720: screen_h", screen_h(), 720);
+    check_int("720: screen_size", screen_size(), 720);
+    check_bool("720: not landscape", screen_is_landscape(), 0);
+
+    screen_geom_set(800, 118, 400);
+    check_int("800: screen_w", screen_w(), 800);
+    check_int("800: screen_h", screen_h(), 800);
+    check_int("800: screen_size", screen_size(), 800);
+    check_int("800: inset", screen_safe_inset(), 118);
+    check_int("800: radius", screen_safe_radius(), 400);
+    check_bool("800: not landscape", screen_is_landscape(), 0);
+
+    printf("\n== rotation rule ==\n");
+    static const int rot_in[]     = { -1, 0, 1, 2, 3, 4 };
+    static const int rot_land[]   = {  0, 0, 0, 2, 2, 0 };
+    static const int rot_square[] = {  0, 0, 1, 2, 3, 0 };
+    char label[96];
+    screen_geom_set_wh(1024, 600, 0, 0);
+    for (int i = 0; i < 6; i++) {
+        snprintf(label, sizeof(label), "1024x600: normalize %d", rot_in[i]);
+        check_int(label, screen_rotation_normalize(rot_in[i]), rot_land[i]);
+    }
+    check_int("1024x600: rotation step", screen_rotation_step(), 2);
+    screen_geom_set(720, 0, 0);
+    for (int i = 0; i < 6; i++) {
+        snprintf(label, sizeof(label), "720x720: normalize %d", rot_in[i]);
+        check_int(label, screen_rotation_normalize(rot_in[i]), rot_square[i]);
+    }
+    check_int("720x720: rotation step", screen_rotation_step(), 1);
+
+    printf("\n== screen_geom_set_wh rejects a bad side ==\n");
+    screen_geom_set_wh(1024, 600, 0, 0);
+    screen_geom_set_wh(1024, 100, 0, 0);
+    check_int("short height keeps the previous width", screen_w(), 1024);
+    check_int("short height keeps the previous height", screen_h(), 600);
+    screen_geom_set_wh(4096, 600, 0, 0);
+    check_int("absurd width keeps the previous width", screen_w(), 1024);
+    check_int("absurd width keeps the previous height", screen_h(), 600);
+
     printf("\n== default before screen_geom_set ==\n");
     printf("(the module initialises to the square 4B panel: 720, 0, 0)\n");
 

@@ -2,7 +2,7 @@ set(LV_DEMO_DIR ../managed_components/lvgl__lvgl/demos)
 file(GLOB_RECURSE LV_DEMOS_SOURCES ${LV_DEMO_DIR}/*.c)
 
 set(nina_srcs
-    main.c tasks.c axi_qos.c power_mgmt.c jpeg_utils.c stb_image.c image_red_remap.c perf_monitor.c ota_github.c
+    main.c tasks.c axi_qos.c power_mgmt.c jpeg_utils.c stb_image.c image_red_remap.c cover_tint.c perf_monitor.c ota_github.c
          http_fetch.c poll_task.c image_page_poll.c radar_sites.c rainviewer.c time_parse.c wifi_join.c
          board_detect.c board_profile.c screen_geom.c
          nina_connection.c nina_client.c nina_api_fetchers.c nina_sequence.c nina_websocket.c
@@ -50,9 +50,74 @@ set(nina_square_srcs
     ui/octoprint_layout_overlay.c
     ui/octoprint_layout_letterbox.c
     ui/tonight_layout_timeline.c
+    ui/tonight_axis_graph.c
+)
+# Landscape starts from the square builders. A page that gets its own landscape
+# builder adds its *_landscape.c here and removes the square file it replaces.
+set(nina_landscape_srcs
+    ui/octoprint_layout_grid_landscape.c
+    ui/octoprint_layout_overlay_landscape.c
+    ui/octoprint_layout_letterbox_landscape.c
+    ui/tonight_layout_night_landscape.c
+    ui/tonight_axis_graph.c
+    ui/ui_landscape.c
+    ui/nina_image_page_landscape.c
+    ui/settings_hub_landscape.c
+    ui/nina_layout_common_landscape.c
+    ui/nina_summary_landscape.c
+    ui/nina_allsky_landscape.c
+    ui/nina_layout_dashboard_landscape.c
+    ui/nina_layout_image_landscape.c
+    ui/nina_setup_landscape.c
+    ui/settings_wifi_landscape.c
+    ui/nina_layout_rail_landscape.c
+    ui/nina_layout_rings_landscape.c
+    ui/nina_adsb_landscape.c
+    ui/nina_spotify_landscape.c
+    ui/nina_sysinfo_landscape.c
+    ui/nina_ota_prompt_landscape.c
+    ui/nina_clock_landscape.c
+    ui/nina_layout_ground_landscape.c
+    ui/nina_graph_landscape.c
+    ui/nina_info_landscape.c
+    ui/lv_font_montserrat_56.c
+    ui/lv_font_montserrat_num_84.c
+    ui/lv_font_montserrat_96.c
+    ui/lv_font_playfair_284.c
+    ui/lv_font_playfair_100.c
+    ui/lv_font_saira_thin_304.c
+    ui/lv_font_saira_thin_100.c
+    ui/lv_font_saira_black_372.c
+    ui/lv_font_saira_black_40.c
+    ui/lv_font_saira_light_33.c
+    ui/lv_font_saira_light_40.c
+    ui/lv_font_saira_light_56.c
+    ui/lv_font_saira_light_68.c
+    ui/lv_font_bodoni_black_188.c
+    ui/lv_font_bodoni_ital_98.c
+    ui/lv_font_stencil_258.c
+    ui/lv_font_hanken_black_182.c
+    ui/lv_font_hanken_black_154.c
+    ui/lv_font_hanken_black_120.c
+    ui/lv_font_hanken_black_48.c
+    ui/lv_font_hanken_num_40.c
+    ui/lv_font_hanken_bold_72.c
+    ui/lv_font_hanken_bold_52.c
+    ui/lv_font_hanken_bold_36.c
+    ui/lv_font_hanken_bold_32.c
+    ui/lv_font_overpass_20.c
+    ui/lv_font_overpass_22.c
+    ui/lv_font_overpass_30.c
+    ui/lv_font_overpass_64.c
+    ui/lv_font_overpass_96.c
+    ui/lv_font_material_idle_72.c
+    ui/lv_font_material_idle_120.c
+    ui/lv_font_material_idle_240.c
 )
 if(CONFIG_NINA_FAMILY_ROUND)
     list(APPEND nina_srcs ${nina_round_srcs})
+elseif(CONFIG_NINA_FAMILY_LANDSCAPE)
+    list(APPEND nina_srcs ${nina_landscape_srcs})
 else()
     list(APPEND nina_srcs ${nina_square_srcs})
 endif()
@@ -141,6 +206,12 @@ if(CONFIG_NINA_FAMILY_SQUARE AND NOT "${nina_app_name}" STREQUAL "nina-display")
         "family/name mismatch: CONFIG_NINA_FAMILY_SQUARE is set but the project "
         "name is '${nina_app_name}' (expected 'nina-display'). Build with "
         "-DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.defaults.square'.")
+endif()
+if(CONFIG_NINA_FAMILY_LANDSCAPE AND NOT "${nina_app_name}" STREQUAL "nina-display-landscape")
+    message(FATAL_ERROR
+        "family/name mismatch: CONFIG_NINA_FAMILY_LANDSCAPE is set but the project "
+        "name is '${nina_app_name}' (expected 'nina-display-landscape'). Build with "
+        "-DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.defaults.landscape'.")
 endif()
 
 # Custom LVGL malloc backend (routes lv_malloc -> PSRAM). Must be compiled INTO the

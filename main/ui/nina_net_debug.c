@@ -310,7 +310,7 @@ void nina_net_debug_show(void) {
 
     nd_root = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(nd_root);
-    lv_obj_set_size(nd_root, screen_size(), screen_size());
+    lv_obj_set_size(nd_root, screen_w(), screen_h());
     lv_obj_set_style_bg_opa(nd_root, LV_OPA_COVER, 0);
     /* INFO_OUTER_PAD (16) on square, the safe inset on round: the root is a
      * full-panel child of lv_layer_top(), so the pad is what puts its rows

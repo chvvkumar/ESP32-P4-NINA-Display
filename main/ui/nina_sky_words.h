@@ -89,4 +89,63 @@ static inline int nina_sky_words_secs(bool running, int tick_secs, float polled)
     return (s > 9999) ? 9999 : s;
 }
 
+/* What stands in the place of the big seconds on layout 8, on every family.
+ * @p digits is set when @p buf is a number, @p dim when it takes the label tone
+ * and @p show_total when the exposure length belongs with it. Returns false
+ * when the place stays blank; @p buf needs 16 bytes. */
+static inline bool nina_sky_words_hero(const nina_sky_scene_t *s, sky_activity_t act,
+                                       int secs, float polled, char *buf, size_t n,
+                                       bool *digits, bool *dim, bool *show_total)
+{
+    *digits = false;
+    *dim = false;
+    *show_total = false;
+
+    switch (act) {
+        case SKY_ACT_EXPOSING: {
+            /* Full brightness while a picture runs; the same seconds layout 9
+             * shows. With no clock at all the place stays blank, never a dim 0. */
+            const int v = nina_sky_words_secs(true, secs, polled);
+            if (v < 0) {
+                buf[0] = '\0';
+                return false;
+            }
+            snprintf(buf, n, "%d", v);
+            *digits = true;
+            *show_total = true;
+            return true;
+        }
+        case SKY_ACT_WAITING:
+            snprintf(buf, n, "0");
+            *digits = true;
+            *dim = true;
+            *show_total = true;
+            return true;
+        case SKY_ACT_FLIPPING:
+            snprintf(buf, n, "flipping");
+            return true;
+        case SKY_ACT_MOVING:
+            snprintf(buf, n, "moving");
+            return true;
+        case SKY_ACT_DONE:
+            snprintf(buf, n, "done");
+            return true;
+        case SKY_ACT_BELOW: {
+            const nina_sky_info_t *info = nina_sky_scene_info(s);
+            char t[8];
+            if (info && info->rise_known &&
+                nina_sky_scene_clock_after(s, info->hours_to_rise, t, sizeof(t))) {
+                snprintf(buf, n, "up at %s", t);
+                return true;
+            }
+            break;
+        }
+        case SKY_ACT_RESTING:
+        default:
+            break;
+    }
+    snprintf(buf, n, "resting");
+    return true;
+}
+
 #endif /* NINA_SKY_WORDS_H */

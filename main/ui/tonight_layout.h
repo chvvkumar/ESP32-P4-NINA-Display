@@ -21,7 +21,8 @@
 #include "tonight_zones.h"
 
 typedef struct {
-    /** Build the widgets under @p root (@p root_w square). NULL when out of memory. */
+    /** Build the widgets under @p root, @p root_w square or, on landscape, the
+     *  whole panel. NULL when out of memory. */
     lv_obj_t *(*create)(lv_obj_t *root, int root_w);
     /** Delete every widget create() made. */
     void (*destroy)(void);
@@ -43,7 +44,7 @@ typedef struct {
 } tonight_layout_ops_t;
 
 const tonight_layout_ops_t *tonight_layout_classic(void);   /* layout 0 */
-const tonight_layout_ops_t *tonight_layout_new(void);       /* layout 1: square or round body, per family */
+const tonight_layout_ops_t *tonight_layout_new(void);       /* layout 1: one per family */
 
 /* Defined in nina_tonight.c. */
 

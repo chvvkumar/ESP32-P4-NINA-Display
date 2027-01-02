@@ -179,6 +179,7 @@ skill-observations/
 gsd-core/
 build_square/
 build_round/
+build_landscape/
 
 # host unit-test build dirs (test/host, any generator)
 build_host*/

@@ -89,7 +89,7 @@
                 <tr><td>flights_range_nm</td><td>int</td><td>10 to 250</td><td>Radar Scope outer ring in nautical miles. An out-of-range value falls back to 50.</td></tr>
                 <tr><td>flights_min_el</td><td>int</td><td>0 to 89</td><td>Elevation gate in degrees. Contacts below it are counted, not drawn. An out-of-range value falls back to 10.</td></tr>
                 <tr><td>flights_up_azimuth</td><td>int</td><td>0 to 359</td><td>Which azimuth is drawn at the top of the Sky Dome and Radar Scope. An out-of-range value falls back to 0 (north up).</td></tr>
-                <tr><td>flights_mode</td><td>int</td><td>0 to 2</td><td>View: 0 = Sky Dome, 1 = Radar Scope, 2 = Board. An invalid value falls back to 0.</td></tr>
+                <tr><td>flights_mode</td><td>int</td><td>0 to 3</td><td>View: 0 = Sky Dome, 1 = Radar Scope, 2 = Board, 3 = Radar Scope with aircraft list on wide screens, Radar Scope on other screens. An invalid value falls back to 0.</td></tr>
                 <tr><td>flights_route_lookup</td><td>bool</td><td>true / false</td><td>Look up each flight's origin and destination online (adsb.im route service). Default true; false keeps the ADS-B page fully local.</td></tr>
                 <tr><td>flights_label_max</td><td>int</td><td>0 to 64</td><td>How many Radar Scope contacts get a text label: 0 = none, 1 to 63 = at most that many, nearest first, 64 = every drawn contact. Default 64; an out-of-range value falls back to 64.</td></tr>
                 <tr><td>flights_icon_style</td><td>int</td><td>0 to 1</td><td>Shape drawn for each Radar Scope contact: 0 = arrows, 1 = aircraft silhouettes picked from the aircraft's reported category. Default 0; an invalid value falls back to 0.</td></tr>
@@ -323,7 +323,7 @@
 
         <div class="api-ep">
           <div class="api-ep-head"><span class="api-method">POST</span><span class="api-path">/api/ota-check</span><span class="api-badge auth">Auth</span></div>
-          <p class="api-purpose">Check the first bytes of a firmware .bin against this device's panel family before uploading it. Returns 200 when the file matches, 409 with an error message when it is built for the other panel shape or is not an application image. Nothing is written.</p>
+          <p class="api-purpose">Check the first bytes of a firmware .bin against this device's panel family before uploading it. Returns 200 when the file matches, 409 with an error message when it is built for a different screen shape or is not an application image. Nothing is written.</p>
           <div class="api-snip-label">Request</div>
           <div class="api-snip" data-curl="head -c 4096 firmware.bin | curl -b cookies.txt -X POST http://HOST/api/ota-check --data-binary @-">
             <button type="button" class="api-copy" onclick="apiCopy(this)">Copy</button>
@@ -610,7 +610,7 @@
 
         <div class="api-ep">
           <div class="api-ep-head"><span class="api-method">GET</span><span class="api-path">/api/image-display-config</span><span class="api-badge auth">Auth</span></div>
-          <p class="api-purpose">Read the settings for the six image pages (GOES, Moon, Solar, Custom Image, Weather Radar, Cloud Cover). Returns the full current value of every persisted parameter listed in the POST table below (force_fetch is not part of the output).</p>
+          <p class="api-purpose">Read the settings for the six image pages (GOES, Moon, Sun, Custom Image, Weather Radar, Cloud Cover). Returns the full current value of every persisted parameter listed in the POST table below (force_fetch is not part of the output).</p>
           <div class="api-snip-label">Request</div>
           <div class="api-snip" data-curl="curl -b cookies.txt http://HOST/api/image-display-config">
             <button type="button" class="api-copy" onclick="apiCopy(this)">Copy</button>
@@ -631,7 +631,7 @@
             <button type="button" class="api-copy" onclick="apiCopy(this)">Copy</button>
             <pre>curl -b cookies.txt -X POST http://<span class="api-host">HOST</span>/api/image-display-config -d '{"source":2,"solar_band":5}'</pre>
           </div>
-          <p class="api-purpose">Send any subset of keys; <code>source</code> (0=GOES, 1=Moon, 2=Solar, 3=Custom, 4=Weather Radar, 5=Cloud Cover) selects which page's last fetch error is echoed in the response.</p>
+          <p class="api-purpose">Send any subset of keys; <code>source</code> (0=GOES, 1=Moon, 2=Sun, 3=Custom, 4=Weather Radar, 5=Cloud Cover) selects which page's last fetch error is echoed in the response.</p>
           <div class="api-snip-label">Request (force a refresh)</div>
           <div class="api-snip" data-curl="curl -b cookies.txt -X POST http://HOST/api/image-display-config -d '{&quot;force_fetch&quot;:true}'">
             <button type="button" class="api-copy" onclick="apiCopy(this)">Copy</button>
@@ -648,19 +648,22 @@
                 <tr><td>custom_enabled</td><td>bool</td><td>true / false</td><td>Enable that image page. The Custom Image page also needs custom_image_url set.</td></tr>
                 <tr><td>goes_show_overlay</td><td>bool</td><td>true / false</td><td>Show the info overlay on the GOES page.</td></tr>
                 <tr><td>moon_show_overlay</td><td>bool</td><td>true / false</td><td>Show the info overlay on the Moon page.</td></tr>
-                <tr><td>solar_show_overlay</td><td>bool</td><td>true / false</td><td>Show the info overlay on the Solar page.</td></tr>
+                <tr><td>solar_show_overlay</td><td>bool</td><td>true / false</td><td>Show the info overlay on the Sun page.</td></tr>
                 <tr><td>custom_show_overlay</td><td>bool</td><td>true / false</td><td>Show the info overlay on the Custom Image page.</td></tr>
                 <tr><td>goes_crop</td><td>bool</td><td>true / false</td><td>Crop vs full-frame; re-renders the cached frame locally (no re-download).</td></tr>
                 <tr><td>solar_crop</td><td>bool</td><td>true / false</td><td>Crop vs full-frame; re-renders the cached frame locally (no re-download).</td></tr>
                 <tr><td>custom_crop</td><td>bool</td><td>true / false</td><td>Crop vs full-frame; re-renders the cached frame locally (no re-download).</td></tr>
-                <tr><td>solar_update_interval_s</td><td>int</td><td>300 to 7200 (clamped)</td><td>Solar refresh interval in seconds.</td></tr>
+                <tr><td>solar_update_interval_s</td><td>int</td><td>300 to 7200 (clamped)</td><td>Sun refresh interval in seconds.</td></tr>
                 <tr><td>moon_update_interval_s</td><td>int</td><td>10 to 3600 (clamped)</td><td>Moon re-render interval in seconds.</td></tr>
-                <tr><td>source</td><td>int</td><td>0=GOES, 1=Moon, 2=Solar, 3=Custom, 4=Weather Radar, 5=Cloud Cover</td><td>Action only, not persisted. Selects which page's last fetch error is echoed in the response. The same key is accepted by <code>POST /api/image-display/refresh</code> as <code>{"source":n}</code>.</td></tr>
+                <tr><td>source</td><td>int</td><td>0=GOES, 1=Moon, 2=Sun, 3=Custom, 4=Weather Radar, 5=Cloud Cover</td><td>Action only, not persisted. Selects which page's last fetch error is echoed in the response. The same key is accepted by <code>POST /api/image-display/refresh</code> as <code>{"source":n}</code>.</td></tr>
                 <tr><td>goes_region</td><td>string</td><td>region code</td><td>GOES region id.</td></tr>
                 <tr><td>goes_update_interval_s</td><td>int</td><td>300 to 7200 (clamped)</td><td>GOES refresh interval in seconds.</td></tr>
                 <tr><td>goes_orientation</td><td>int</td><td>0 to 3</td><td>Rotation quadrant (0/90/180/270 degrees).</td></tr>
                 <tr><td>goes_vflip</td><td>int</td><td>0 or 1</td><td>Flip GOES image vertically (top/bottom).</td></tr>
                 <tr><td>goes_hflip</td><td>int</td><td>0 or 1</td><td>Flip GOES image horizontally (left/right).</td></tr>
+                <tr><td>goes_layout</td><td>int</td><td>0 or 1</td><td>Page layout on wide screens. Other screens ignore it.</td></tr>
+                <tr><td>moon_layout</td><td>int</td><td>0 or 1</td><td>Page layout on wide screens. Other screens ignore it.</td></tr>
+                <tr><td>solar_layout</td><td>int</td><td>0 or 1</td><td>Page layout on wide screens. Other screens ignore it.</td></tr>
                 <tr><td>solar_band</td><td>int</td><td>0 to 23</td><td>Solar band index: SDO / SOHO (0 to 17) or GOES SUVI (18 to 23). An invalid value falls back to 0.</td></tr>
                 <tr><td>solar_orientation</td><td>int</td><td>0 to 3</td><td>Rotation quadrant.</td></tr>
                 <tr><td>solar_vflip</td><td>int</td><td>0 or 1</td><td>Flip solar image vertically (top/bottom).</td></tr>
@@ -683,7 +686,7 @@
                 <tr><td>moon_north_up</td><td>int</td><td>0 or 1</td><td>Force north-up.</td></tr>
                 <tr><td>moon_spin_mode</td><td>int</td><td>0 or 1</td><td>Enable spin interaction.</td></tr>
                 <tr><td>moon_spin_return_s</td><td>int</td><td>3 to 60 (clamped)</td><td>Seconds before spin returns to rest.</td></tr>
-                <tr><td>force_fetch</td><td>bool</td><td>true / false</td><td>Action only, not persisted. Forces an immediate re-fetch (used by the Preview / Refresh button). Forces a download only for the Custom Image page; for GOES and Solar a fetch happens automatically when the band or region changed.</td></tr>
+                <tr><td>force_fetch</td><td>bool</td><td>true / false</td><td>Action only, not persisted. Forces an immediate re-fetch (used by the Preview / Refresh button). Forces a download only for the Custom Image page; for GOES and Sun a fetch happens automatically when the band or region changed.</td></tr>
               </tbody>
             </table>
           </div>
@@ -840,7 +843,7 @@
 
         <div class="api-ep">
           <div class="api-ep-head"><span class="api-method">POST</span><span class="api-path">/api/image-display/refresh</span><span class="api-badge auth">Auth</span></div>
-          <p class="api-purpose">Force an immediate re-fetch of one image page with the loading overlay. With no body it refreshes the image page currently on screen; pass {"source":0..5} (0=GOES, 1=Moon, 2=Solar, 3=Custom, 4=Weather Radar, 5=Cloud Cover) to refresh a specific page. This works for all six pages, unlike the force_fetch flag on /api/image-display-config which forces a download only for the Custom Image page.</p>
+          <p class="api-purpose">Force an immediate re-fetch of one image page with the loading overlay. With no body it refreshes the image page currently on screen; pass {"source":0..5} (0=GOES, 1=Moon, 2=Sun, 3=Custom, 4=Weather Radar, 5=Cloud Cover) to refresh a specific page. This works for all six pages, unlike the force_fetch flag on /api/image-display-config which forces a download only for the Custom Image page.</p>
           <div class="api-snip-label">Request (page on screen)</div>
           <div class="api-snip" data-curl="curl -H 'X-Auth-Password: YOUR_PASSWORD' -X POST http://HOST/api/image-display/refresh">
             <button type="button" class="api-copy" onclick="apiCopy(this)">Copy</button>

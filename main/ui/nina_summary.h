@@ -47,3 +47,30 @@ void summary_page_update(const nina_client_t *instances, int count, const bool *
  * @brief Apply the current theme to the summary page.
  */
 void summary_page_apply_theme(void);
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Row pictures, landscape only. The caller holds the LVGL display lock. */
+
+/**
+ * @brief True when this rig's row needs a picture: the rig is online, nothing
+ *        is asked for yet, and there is no picture, it is out of date, or the
+ *        box has another size than the one it was asked for.
+ * @param w,h Picture box size, written only when true.
+ */
+bool summary_shot_wanted(int instance, int *w, int *h);
+
+/**
+ * @brief true: a request for the current box is on its way. false: it was
+ *        lost, ask again.
+ */
+void summary_shot_note_request(int instance, bool asked);
+
+/**
+ * @brief Show a new picture. TAKES OWNERSHIP of @p rgb565 (tight RGB565,
+ *        released with free()), also when it is not used.
+ */
+void summary_shot_set(int instance, uint8_t *rgb565, uint32_t w, uint32_t h, uint32_t size);
+
+/** @brief The picture is out of date: keep showing it and ask for a new one. */
+void summary_shot_mark_stale(int instance);
+#endif

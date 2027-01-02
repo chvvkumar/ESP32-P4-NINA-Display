@@ -36,11 +36,11 @@
 #include "ui_helpers.h"
 #include "ui_text_fit.h"
 
-/* The whole builder is square only: on the round family
- * nina_layout_rail_round.c defines the same four entry points and these bodies
- * would be unreferenced. The includes above stay outside the guard so the
- * round build still compiles a well formed translation unit. */
-#if !CONFIG_NINA_FAMILY_ROUND
+/* The whole builder is square only: nina_layout_rail_round.c and
+ * nina_layout_rail_landscape.c define the same four entry points for their
+ * families. The includes above stay outside the guard so those builds still
+ * compile a well formed translation unit. */
+#if CONFIG_NINA_FAMILY_SQUARE
 
 LV_FONT_DECLARE(lv_font_material_safety);
 LV_FONT_DECLARE(lv_font_hanken_black_96);
@@ -728,14 +728,15 @@ void nina_layout_rail_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t c;
         if (d->guider.rms_total > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f\"", (double)d->guider.rms_total);
-            c = red ? current_theme->rms_color
+            /* app_config_get_rms_color() has the brightness applied already. */
+            c = red ? rail_dim(current_theme->rms_color, gb)
                     : app_config_get_rms_color(d->guider.rms_total, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            c = current_theme->label_color;
+            c = rail_dim(current_theme->label_color, gb);
         }
         ui_label_set_text(p->alt.lbl_rms, buf);
-        rail_set_color(p->alt.lbl_rms, rail_dim(c, gb));
+        rail_set_color(p->alt.lbl_rms, c);
     }
 
     /* HFR, threshold tone. */
@@ -744,14 +745,15 @@ void nina_layout_rail_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t c;
         if (d->hfr > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f", (double)d->hfr);
-            c = red ? current_theme->hfr_color
+            /* app_config_get_hfr_color() has the brightness applied already. */
+            c = red ? rail_dim(current_theme->hfr_color, gb)
                     : app_config_get_hfr_color(d->hfr, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            c = current_theme->label_color;
+            c = rail_dim(current_theme->label_color, gb);
         }
         ui_label_set_text(p->alt.lbl_hfr, buf);
-        rail_set_color(p->alt.lbl_hfr, rail_dim(c, gb));
+        rail_set_color(p->alt.lbl_hfr, c);
     }
 
     /* Star count. */
@@ -922,4 +924,4 @@ void nina_layout_rail_update(dashboard_page_t *p, const nina_client_t *d,
     if (d->exposure_total <= 0.0f) rail_elapsed_cb(p, -1);
 }
 
-#endif  /* !CONFIG_NINA_FAMILY_ROUND */
+#endif  /* CONFIG_NINA_FAMILY_SQUARE */

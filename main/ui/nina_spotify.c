@@ -26,12 +26,18 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "nina_idle_indicator.h"
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+#include "cover_tint.h"
+#include "nina_spotify_internal.h"
+#endif
 
 static const char *TAG = "spotify_ui";
 
@@ -66,7 +72,9 @@ static lv_obj_t *lbl_track_subtitle = NULL;
 static lv_obj_t *lbl_artist_name = NULL;
 static lv_obj_t *lbl_album_name = NULL;
 static lv_obj_t *controls_zone = NULL;  /* Transparent click-absorber for bottom area */
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static lv_obj_t *btn_row = NULL;
+#endif
 static lv_obj_t *btn_prev = NULL;
 static lv_obj_t *btn_play_pause = NULL;
 static lv_obj_t *btn_next = NULL;
@@ -98,12 +106,55 @@ static bool has_art = false;               /* True once album art has been set *
 static bool has_received_data = false;     /* True once first API response received */
 static uint8_t *current_art_buf = NULL;    /* Owned RGB565 buffer */
 static lv_image_dsc_t art_dsc;             /* Persistent image descriptor */
+static bool art_is_red = false;            /* current_art_buf is remapped for Red Night */
+static uint8_t *art_colour_copy = NULL;    /* Full-colour cover, held only while art_is_red */
+
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/* Colour picked from the cover on screen. Kept through a theme change, so that
+ * leaving Red Night brings the background back without a new cover. */
+static bool s_have_tint = false;
+static uint32_t s_tint_rgb = 0;
+#endif
+
+/* Chrome colours of every theme except Red Night, 0xRRGGBB. */
+typedef struct {
+    uint32_t title;
+    uint32_t subtitle, artist, album;
+    uint32_t min_subtitle, min_artist, min_album;
+    uint32_t time;
+    uint32_t track, min_track;      /* unfilled part of the progress bars */
+    uint32_t btn, btn_icon;         /* previous and next */
+    uint32_t play, play_icon;
+    lv_opa_t btn_opa;
+} spotify_palette_t;
+
+static const spotify_palette_t s_brand_palette = {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    .title = 0xFFFFFF,
+    .subtitle = 0xC4C4C4, .artist = 0xC4C4C4, .album = 0xA3A3A3,
+    .min_subtitle = 0xC4C4C4, .min_artist = 0xC4C4C4, .min_album = 0xA3A3A3,
+    .time = 0xB0B0B0,
+    .track = 0x4A4A4A, .min_track = 0x4A4A4A,
+    .btn_opa = LV_OPA_COVER,
+#else
+    .title = 0xFFFFFF,
+    .subtitle = 0xAAAAAA, .artist = 0xAAAAAA, .album = 0x777777,
+    .min_subtitle = 0xAAAAAA, .min_artist = 0xD1D5DB, .min_album = 0x9CA3AF,
+    .time = 0x888888,
+    .track = 0x444444, .min_track = 0x1F2937,
+    .btn_opa = LV_OPA_70,
+#endif
+    .btn = 0x333333, .btn_icon = 0xFFFFFF,
+    .play = 0xFFFFFF, .play_icon = 0x000000,
+};
 
 /* ── Forward declarations ────────────────────────────────────────────── */
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 static void create_track_info_container(void);
 static void create_controls(void);
 static void create_minimal_widgets(void);
+#endif
 static void create_status_panel(void);
 static void spotify_status_set(const char *title, const char *subtitle);
 static void spotify_status_hide(void);
@@ -198,9 +249,13 @@ static void spotify_status_refresh(void)
 /** Update label text only if it changed — avoids restarting scroll animation. */
 static void label_set_text_if_changed(lv_obj_t *label, const char *text)
 {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    spotify_landscape_set_text(label, text);
+#else
     const char *cur = lv_label_get_text(label);
     if (cur && strcmp(cur, text) == 0) return;
     lv_label_set_text(label, text);
+#endif
 }
 
 /** Check if text inside parentheses/brackets contains a version/edition keyword.
@@ -310,6 +365,9 @@ static void split_album_name(const char *raw, char *out, size_t out_size)
 /** Apply scroll or wrap mode to all track info labels based on config. */
 static void apply_label_long_mode(void)
 {
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    spotify_landscape_fit_text();
+#else
     bool scroll = app_config_get()->spotify_scroll_text;
 
     lv_label_long_mode_t mode = scroll ? LV_LABEL_LONG_SCROLL_CIRCULAR
@@ -370,6 +428,7 @@ static void apply_label_long_mode(void)
         else
             lv_obj_set_style_max_height(minimal_info_cont, 400, 0);
     }
+#endif
 }
 
 /* ── Page creation ───────────────────────────────────────────────────── */
@@ -377,7 +436,7 @@ static void apply_label_long_mode(void)
 lv_obj_t *spotify_page_create(lv_obj_t *parent)
 {
     spotify_page = lv_obj_create(parent);
-    lv_obj_set_size(spotify_page, screen_size(), screen_size());
+    lv_obj_set_size(spotify_page, screen_w(), screen_h());
     /* Full bleed: the album art fills the panel edge to edge. Centring rather
      * than negating a literal pad, so the root stays on the panel centre
      * whatever main_cont's pad is. On square a 720 root centred in the 688
@@ -390,6 +449,24 @@ lv_obj_t *spotify_page_create(lv_obj_t *parent)
     lv_obj_set_style_bg_opa(spotify_page, LV_OPA_COVER, 0);
     lv_obj_remove_flag(spotify_page, LV_OBJ_FLAG_SCROLLABLE);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    const spotify_slots_t slots = {
+        .art = &img_album_art,
+        .title = &lbl_track_title, .subtitle = &lbl_track_subtitle,
+        .artist = &lbl_artist_name, .album = &lbl_album_name,
+        .min_title = &minimal_track_title, .min_subtitle = &minimal_track_subtitle,
+        .min_artist = &minimal_artist_name, .min_album = &minimal_album_name,
+        .min_progress = &minimal_progress,
+        .progress = &bar_progress, .elapsed = &lbl_time_elapsed, .total = &lbl_time_total,
+        .prev = &btn_prev, .play = &btn_play_pause, .next = &btn_next,
+        .info_box = &track_info_cont, .controls_box = &controls_zone,
+        .min_box = &minimal_info_cont,
+    };
+    if (!spotify_landscape_build(spotify_page, &slots)) {
+        ESP_LOGW(TAG, "No memory for the background gradient, using a flat colour");
+    }
+    has_art = false;
+#else
     /* 1. Album art image (full-screen, scaled from top-left to fill 720x720) */
     img_album_art = lv_image_create(spotify_page);
     lv_obj_set_pos(img_album_art, 0, 0);
@@ -416,6 +493,11 @@ lv_obj_t *spotify_page_create(lv_obj_t *parent)
 
     /* 5. Minimal mode widgets (hidden by default) */
     create_minimal_widgets();
+#endif
+
+    lv_obj_add_event_cb(btn_prev, prev_click_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(btn_play_pause, play_pause_click_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(btn_next, next_click_cb, LV_EVENT_CLICKED, NULL);
 
     /* 6. Status panel — text-based setup/connecting indicator, created last so
      * it draws above album art and the dim overlay. Hidden until needed. */
@@ -460,6 +542,7 @@ lv_obj_t *spotify_page_create(lv_obj_t *parent)
     return spotify_page;
 }
 
+#if !CONFIG_NINA_FAMILY_LANDSCAPE
 /* ── Track info container (center-upper area) ────────────────────────── */
 
 static void create_track_info_container(void)
@@ -578,7 +661,6 @@ static void create_controls(void)
     lv_label_set_text(lbl_prev, LV_SYMBOL_PREV);
     lv_obj_set_style_text_color(lbl_prev, lv_color_white(), 0);
     lv_obj_center(lbl_prev);
-    lv_obj_add_event_cb(btn_prev, prev_click_cb, LV_EVENT_CLICKED, NULL);
 
     /* Play/Pause button (larger, white circle) */
     btn_play_pause = lv_button_create(btn_row);
@@ -590,7 +672,6 @@ static void create_controls(void)
     lv_obj_set_style_text_color(lbl_pp, lv_color_black(), 0);
     lv_obj_set_style_text_font(lbl_pp, &lv_font_montserrat_22, 0);
     lv_obj_center(lbl_pp);
-    lv_obj_add_event_cb(btn_play_pause, play_pause_click_cb, LV_EVENT_CLICKED, NULL);
 
     /* Next button */
     btn_next = lv_button_create(btn_row);
@@ -602,7 +683,6 @@ static void create_controls(void)
     lv_label_set_text(lbl_nxt, LV_SYMBOL_NEXT);
     lv_obj_set_style_text_color(lbl_nxt, lv_color_white(), 0);
     lv_obj_center(lbl_nxt);
-    lv_obj_add_event_cb(btn_next, next_click_cb, LV_EVENT_CLICKED, NULL);
 }
 
 /* ── Minimal mode widgets ────────────────────────────────────────────── */
@@ -678,6 +758,7 @@ static void create_minimal_widgets(void)
     lv_obj_add_flag(minimal_info_cont, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(minimal_progress, LV_OBJ_FLAG_HIDDEN);
 }
+#endif /* !CONFIG_NINA_FAMILY_LANDSCAPE */
 
 /* ── Status panel (setup / connecting) creation ──────────────────────── */
 
@@ -687,7 +768,7 @@ static void create_status_panel(void)
      * black screen. Mirrors the wait-overlay layout (centered title/subtitle). */
     status_panel = lv_obj_create(spotify_page);
     lv_obj_remove_style_all(status_panel);
-    lv_obj_set_size(status_panel, screen_size(), screen_size());
+    lv_obj_set_size(status_panel, screen_w(), screen_h());
     lv_obj_set_pos(status_panel, 0, 0);
     lv_obj_set_style_bg_color(status_panel,
         lv_color_hex(current_theme ? current_theme->bg_main : 0x000000), 0);
@@ -695,7 +776,12 @@ static void create_status_panel(void)
     lv_obj_set_flex_flow(status_panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(status_panel, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_style_pad_row(status_panel, 12, 0);
+    lv_obj_set_style_pad_bottom(status_panel, 50, 0);
+#else
     lv_obj_set_style_pad_row(status_panel, 16, 0);
+#endif
     lv_obj_remove_flag(status_panel, LV_OBJ_FLAG_SCROLLABLE);
     /* Let taps/swipes pass through to the page so navigation still works. */
     lv_obj_remove_flag(status_panel, LV_OBJ_FLAG_CLICKABLE);
@@ -710,7 +796,11 @@ static void create_status_panel(void)
 
     status_subtitle = lv_label_create(status_panel);
     lv_label_set_text(status_subtitle, "");
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    lv_obj_set_style_text_font(status_subtitle, &lv_font_montserrat_26, 0);
+#else
     lv_obj_set_style_text_font(status_subtitle, &lv_font_montserrat_24, 0);
+#endif
     lv_obj_set_style_text_color(status_subtitle,
         lv_color_hex(current_theme ? current_theme->label_color : 0x999999), 0);
     lv_obj_set_style_text_align(status_subtitle, LV_TEXT_ALIGN_CENTER, 0);
@@ -735,27 +825,79 @@ static void idle_anim_done_cb(lv_anim_t *a)
     }
 }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+/** Show the view that matches the overlay state, the settings and whether there
+ *  is a cover. Without a cover the texts stay up, as on the other panels. */
+static void landscape_apply_view(void)
+{
+    const app_config_t *cfg = app_config_get();
+    spotify_view_t view = SPOTIFY_VIEW_ARTWORK;
+
+    /* "Nothing Playing" covers the page but lets taps through: keep the buttons
+     * from sitting under it unseen. */
+    bool nothing = idle_empty_state && !lv_obj_has_flag(idle_empty_state, LV_OBJ_FLAG_HIDDEN);
+
+    if (!is_idle || (!has_art && has_received_data && !nothing)) {
+        view = cfg->spotify_minimal_mode ? SPOTIFY_VIEW_TRACK_INFO : SPOTIFY_VIEW_PLAYING;
+    }
+    spotify_landscape_set_view(view);
+    lv_obj_set_flag(minimal_progress, LV_OBJ_FLAG_HIDDEN, !cfg->spotify_show_progress_bar);
+
+    /* A settings change or a late cover can land here while another page is up:
+     * the refresh rate is that page's then. */
+    if (lv_obj_has_flag(spotify_page, LV_OBJ_FLAG_HIDDEN)) return;
+
+    if (view != SPOTIFY_VIEW_ARTWORK) {
+        set_refr_period(REFR_PERIOD_ACTIVE_MS);
+    } else if (has_art || has_received_data) {
+        /* There is no fade to wait for. The long period would hold back the
+         * change to Artwork itself for up to 5 s, so draw once right away. */
+        set_refr_period(REFR_PERIOD_IDLE_MS);
+        lv_timer_t *timer = lv_display_get_refr_timer(lv_display_get_default());
+        if (timer) {
+            lv_timer_ready(timer);
+        }
+    }
+}
+
+/** Background colour: the cover's own, darkened, or the theme's panel colour in
+ *  Red Night, without a cover and for a cover without a colour. */
+static uint32_t background_color(void)
+{
+    if (!current_theme) return 0x000000;
+    if (!current_art_buf || !s_have_tint || theme_is_red_night(current_theme)) {
+        return current_theme->bento_bg;
+    }
+    return cover_tint_darken(s_tint_rgb);
+}
+#endif
+
 static void set_idle_state(bool idle)
 {
     if (is_idle == idle) return;
     is_idle = idle;
 
-    lv_opa_t target_opa = idle ? DIM_OPACITY_IDLE : DIM_OPACITY_ACTIVE;
+    if (dim_overlay) {      /* not created on landscape */
+        lv_opa_t target_opa = idle ? DIM_OPACITY_IDLE : DIM_OPACITY_ACTIVE;
 
-    /* Animate dim overlay opacity */
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, dim_overlay);
-    lv_anim_set_values(&a, lv_obj_get_style_bg_opa(dim_overlay, 0), target_opa);
-    lv_anim_set_time(&a, 400);
-    lv_anim_set_exec_cb(&a, dim_anim_cb);
-    if (idle) {
-        /* Defer refresh throttle until fade-out animation finishes,
-         * otherwise the 5 s idle period kills the smooth transition. */
-        lv_anim_set_completed_cb(&a, idle_anim_done_cb);
+        /* Animate dim overlay opacity */
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, dim_overlay);
+        lv_anim_set_values(&a, lv_obj_get_style_bg_opa(dim_overlay, 0), target_opa);
+        lv_anim_set_time(&a, 400);
+        lv_anim_set_exec_cb(&a, dim_anim_cb);
+        if (idle) {
+            /* Defer refresh throttle until fade-out animation finishes,
+             * otherwise the 5 s idle period kills the smooth transition. */
+            lv_anim_set_completed_cb(&a, idle_anim_done_cb);
+        }
+        lv_anim_start(&a);
     }
-    lv_anim_start(&a);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    landscape_apply_view();
+#else
     bool minimal = app_config_get()->spotify_minimal_mode;
 
     /* Show/hide UI elements based on mode */
@@ -792,6 +934,7 @@ static void set_idle_state(bool idle)
         lv_obj_remove_flag(controls_zone, LV_OBJ_FLAG_HIDDEN);
         set_refr_period(REFR_PERIOD_ACTIVE_MS);
     }
+#endif
 }
 
 static void idle_timer_cb(lv_timer_t *timer)
@@ -871,7 +1014,7 @@ void nina_spotify_update(const spotify_playback_t *data)
         if (scroll) {
             label_set_text_if_changed(minimal_track_title, data->track_title);
             if (minimal_track_subtitle) {
-                lv_label_set_text(minimal_track_subtitle, "");
+                label_set_text_if_changed(minimal_track_subtitle, "");
                 lv_obj_add_flag(minimal_track_subtitle, LV_OBJ_FLAG_HIDDEN);
             }
         } else {
@@ -884,7 +1027,7 @@ void nina_spotify_update(const spotify_playback_t *data)
                     label_set_text_if_changed(minimal_track_subtitle, sub_buf);
                     lv_obj_remove_flag(minimal_track_subtitle, LV_OBJ_FLAG_HIDDEN);
                 } else {
-                    lv_label_set_text(minimal_track_subtitle, "");
+                    label_set_text_if_changed(minimal_track_subtitle, "");
                     lv_obj_add_flag(minimal_track_subtitle, LV_OBJ_FLAG_HIDDEN);
                 }
             }
@@ -925,7 +1068,7 @@ void nina_spotify_update(const spotify_playback_t *data)
         if (scroll) {
             label_set_text_if_changed(lbl_track_title, data->track_title);
             if (lbl_track_subtitle) {
-                lv_label_set_text(lbl_track_subtitle, "");
+                label_set_text_if_changed(lbl_track_subtitle, "");
                 lv_obj_add_flag(lbl_track_subtitle, LV_OBJ_FLAG_HIDDEN);
             }
             label_set_text_if_changed(lbl_album_name, data->album_name);
@@ -939,7 +1082,7 @@ void nina_spotify_update(const spotify_playback_t *data)
                     label_set_text_if_changed(lbl_track_subtitle, sub_buf);
                     lv_obj_remove_flag(lbl_track_subtitle, LV_OBJ_FLAG_HIDDEN);
                 } else {
-                    lv_label_set_text(lbl_track_subtitle, "");
+                    label_set_text_if_changed(lbl_track_subtitle, "");
                     lv_obj_add_flag(lbl_track_subtitle, LV_OBJ_FLAG_HIDDEN);
                 }
             }
@@ -952,7 +1095,7 @@ void nina_spotify_update(const spotify_playback_t *data)
         /* Update play/pause icon */
         lv_obj_t *pp_label = lv_obj_get_child(btn_play_pause, 0);
         if (pp_label) {
-            lv_label_set_text(pp_label, data->is_playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
+            label_set_text_if_changed(pp_label, data->is_playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY);
         }
 
         /* Update progress bar and time labels */
@@ -973,33 +1116,83 @@ void nina_spotify_update(const spotify_playback_t *data)
             char buf[16];
             int elapsed_s = current_progress / 1000;
             snprintf(buf, sizeof(buf), "%d:%02d", elapsed_s / 60, elapsed_s % 60);
-            lv_label_set_text(lbl_time_elapsed, buf);
+            label_set_text_if_changed(lbl_time_elapsed, buf);
 
             int total_s = data->duration_ms / 1000;
             snprintf(buf, sizeof(buf), "%d:%02d", total_s / 60, total_s % 60);
-            lv_label_set_text(lbl_time_total, buf);
+            label_set_text_if_changed(lbl_time_total, buf);
         }
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    spotify_landscape_fit_text();
+#endif
 }
 
 /* ── Public API: album art ───────────────────────────────────────────── */
+
+static void art_release(void)
+{
+    free(current_art_buf);
+    current_art_buf = NULL;
+    free(art_colour_copy);
+    art_colour_copy = NULL;
+    art_is_red = false;
+}
+
+/** Bring the held cover into line with the theme: red shades in Red Night, its
+ *  own colours otherwise. No-op when it already matches. The remap loses the
+ *  colours, so Red Night keeps a copy to go back to. Without memory for the
+ *  copy the cover still turns red and gets its colours back with the next one.
+ *  Display lock held by the caller. */
+static void art_match_theme(void)
+{
+    if (!current_art_buf || image_red_remap_active() == art_is_red) return;
+
+    const size_t px = (size_t)art_dsc.header.w * art_dsc.header.h;
+    if (!art_is_red) {
+        art_colour_copy = heap_caps_malloc(px * 2, MALLOC_CAP_SPIRAM);
+        if (art_colour_copy) {
+            memcpy(art_colour_copy, current_art_buf, px * 2);
+        }
+        image_red_remap_rgb565_force((uint16_t *)current_art_buf, px);
+        art_is_red = true;
+    } else if (art_colour_copy) {
+        memcpy(current_art_buf, art_colour_copy, px * 2);
+        free(art_colour_copy);
+        art_colour_copy = NULL;
+        art_is_red = false;
+    }
+}
 
 void nina_spotify_set_album_art(const uint8_t *rgb565_data, uint32_t w, uint32_t h,
                                  uint32_t data_size)
 {
     if (!img_album_art) return;
 
-    /* Free previous buffer */
-    if (current_art_buf) {
-        free(current_art_buf);
-        current_art_buf = NULL;
-    }
+    art_release();
 
     if (!rgb565_data || data_size == 0) {
         /* Don't pass NULL to lv_image_set_src -- hide the widget instead */
         lv_obj_add_flag(img_album_art, LV_OBJ_FLAG_HIDDEN);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        spotify_landscape_set_tint(background_color());
+#endif
         return;
     }
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    if (w > SPOTIFY_LAND_COVER || h > SPOTIFY_LAND_COVER) {
+        /* The hardware pass failed. Drawing the picture as it is would crop it,
+         * so carry on as if there were no cover. */
+        ESP_LOGW(TAG, "Album art %lux%lu not fitted, dropped", (unsigned long)w,
+                 (unsigned long)h);
+        free((void *)rgb565_data);
+        has_art = false;
+        lv_obj_add_flag(img_album_art, LV_OBJ_FLAG_HIDDEN);
+        spotify_landscape_set_tint(background_color());
+        landscape_apply_view();
+        return;
+    }
+#endif
     lv_obj_remove_flag(img_album_art, LV_OBJ_FLAG_HIDDEN);
 
     /* Take ownership of the buffer */
@@ -1015,10 +1208,16 @@ void nina_spotify_set_album_art(const uint8_t *rgb565_data, uint32_t w, uint32_t
     art_dsc.data = current_art_buf;
     art_dsc.data_size = data_size;
 
-    /* Red Night: remap album art to red shades in place (self-gates; no-op
-     * in non-red themes, so Spotify branding is untouched otherwise).
-     * w*h is the committed RGB565 pixel count. */
-    image_red_remap_rgb565((uint16_t *)current_art_buf, (size_t)w * h);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The colour was picked by spotify_landscape_stage_cover(), outside the
+     * display lock and before the remap below turns the picture red. */
+    s_have_tint = spotify_landscape_staged_tint(&s_tint_rgb);
+    spotify_landscape_show_staged(background_color());
+    spotify_landscape_set_tint(background_color());
+#endif
+
+    /* No-op outside Red Night, so Spotify branding is untouched otherwise. */
+    art_match_theme();
 
     lv_image_set_src(img_album_art, &art_dsc);
 
@@ -1026,12 +1225,19 @@ void nina_spotify_set_album_art(const uint8_t *rgb565_data, uint32_t w, uint32_t
     if (!has_art) {
         spotify_status_hide();
         has_art = true;
+#if !CONFIG_NINA_FAMILY_LANDSCAPE   /* landscape_apply_view() below does it */
         /* Now safe to throttle refresh if idle */
         if (is_idle) {
             set_refr_period(REFR_PERIOD_IDLE_MS);
         }
+#endif
     }
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* Already fitted: drawn 1:1, centred in its box. */
+    lv_image_set_scale(img_album_art, 256);
+    landscape_apply_view();
+#else
     /* Scale to fill 720x720 screen from top-left corner.
      * Pivot is (0,0) so scaling expands right and down, filling the screen.
      * lv_image_set_scale uses 256 = 1.0x. */
@@ -1041,6 +1247,7 @@ void nina_spotify_set_album_art(const uint8_t *rgb565_data, uint32_t w, uint32_t
     } else {
         lv_image_set_scale(img_album_art, 256);
     }
+#endif
 
     ESP_LOGI(TAG, "Album art set: %lux%lu (%lu bytes)", (unsigned long)w,
              (unsigned long)h, (unsigned long)data_size);
@@ -1053,43 +1260,44 @@ void nina_spotify_set_idle(void)
     if (!spotify_page) return;
 
     /* Clear track info */
-    lv_label_set_text(lbl_track_title, "Not Playing");
+    label_set_text_if_changed(lbl_track_title, "Not Playing");
     if (lbl_track_subtitle) {
-        lv_label_set_text(lbl_track_subtitle, "");
+        label_set_text_if_changed(lbl_track_subtitle, "");
         lv_obj_add_flag(lbl_track_subtitle, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_label_set_text(lbl_artist_name, "");
-    lv_label_set_text(lbl_album_name, "");
+    label_set_text_if_changed(lbl_artist_name, "");
+    label_set_text_if_changed(lbl_album_name, "");
 
     /* Also clear minimal mode labels */
-    if (minimal_track_title) lv_label_set_text(minimal_track_title, "Nothing Playing");
+    if (minimal_track_title) label_set_text_if_changed(minimal_track_title, "Nothing Playing");
     if (minimal_track_subtitle) {
-        lv_label_set_text(minimal_track_subtitle, "");
+        label_set_text_if_changed(minimal_track_subtitle, "");
         lv_obj_add_flag(minimal_track_subtitle, LV_OBJ_FLAG_HIDDEN);
     }
-    if (minimal_artist_name) lv_label_set_text(minimal_artist_name, "");
-    if (minimal_album_name) lv_label_set_text(minimal_album_name, "");
+    if (minimal_artist_name) label_set_text_if_changed(minimal_artist_name, "");
+    if (minimal_album_name) label_set_text_if_changed(minimal_album_name, "");
     if (minimal_progress) lv_bar_set_value(minimal_progress, 0, LV_ANIM_OFF);
 
     /* Reset progress */
     lv_bar_set_value(bar_progress, 0, LV_ANIM_OFF);
-    lv_label_set_text(lbl_time_elapsed, "0:00");
-    lv_label_set_text(lbl_time_total, "0:00");
+    label_set_text_if_changed(lbl_time_elapsed, "0:00");
+    label_set_text_if_changed(lbl_time_total, "0:00");
 
     /* Update play button to show play icon */
     is_playing = false;
     lv_obj_t *pp_label = lv_obj_get_child(btn_play_pause, 0);
     if (pp_label) {
-        lv_label_set_text(pp_label, LV_SYMBOL_PLAY);
+        label_set_text_if_changed(pp_label, LV_SYMBOL_PLAY);
     }
 
     /* Hide album art */
-    if (current_art_buf) {
-        free(current_art_buf);
-        current_art_buf = NULL;
-    }
+    art_release();
     has_art = false;
     lv_obj_add_flag(img_album_art, LV_OBJ_FLAG_HIDDEN);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    spotify_landscape_fit_text();
+    spotify_landscape_set_tint(background_color());
+#endif
 
     /* Hide the status panel — we've heard from the API, nothing is playing.
      * The branded empty-state overlay (IDLE-03) now provides the idle message;
@@ -1103,6 +1311,50 @@ void nina_spotify_set_idle(void)
 
 /* ── Public API: theme ───────────────────────────────────────────────── */
 
+static void set_text_color(lv_obj_t *label, uint32_t rgb)
+{
+    if (label) lv_obj_set_style_text_color(label, lv_color_hex(rgb), 0);
+}
+
+static void set_track_color(lv_obj_t *bar, uint32_t rgb)
+{
+    if (bar) lv_obj_set_style_bg_color(bar, lv_color_hex(rgb), LV_PART_MAIN);
+}
+
+static void set_button_colors(lv_obj_t *btn, uint32_t fill, uint32_t icon_rgb)
+{
+    if (!btn) return;
+    lv_obj_set_style_bg_color(btn, lv_color_hex(fill), 0);
+    set_text_color(lv_obj_get_child(btn, 0), icon_rgb);
+}
+
+static void apply_palette(const spotify_palette_t *p)
+{
+    set_text_color(lbl_track_title, p->title);
+    set_text_color(minimal_track_title, p->title);
+    set_text_color(lbl_track_subtitle, p->subtitle);
+    set_text_color(lbl_artist_name, p->artist);
+    set_text_color(lbl_album_name, p->album);
+    set_text_color(minimal_track_subtitle, p->min_subtitle);
+    set_text_color(minimal_artist_name, p->min_artist);
+    set_text_color(minimal_album_name, p->min_album);
+    set_text_color(lbl_time_elapsed, p->time);
+    set_text_color(lbl_time_total, p->time);
+    set_track_color(bar_progress, p->track);
+    set_track_color(minimal_progress, p->min_track);
+
+    set_button_colors(btn_prev, p->btn, p->btn_icon);
+    set_button_colors(btn_next, p->btn, p->btn_icon);
+    set_button_colors(btn_play_pause, p->play, p->play_icon);
+    if (btn_prev) lv_obj_set_style_bg_opa(btn_prev, p->btn_opa, 0);
+    if (btn_next) lv_obj_set_style_bg_opa(btn_next, p->btn_opa, 0);
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    /* The button outline has the colour of the empty progress bar. */
+    if (btn_prev) lv_obj_set_style_border_color(btn_prev, lv_color_hex(p->track), 0);
+    if (btn_next) lv_obj_set_style_border_color(btn_next, lv_color_hex(p->track), 0);
+#endif
+}
+
 void spotify_page_apply_theme(void)
 {
     if (!spotify_page || !current_theme) return;
@@ -1110,166 +1362,30 @@ void spotify_page_apply_theme(void)
     /* Red Night (star-party) only: recolor the player chrome that is normally
      * left in Spotify-branded fixed colors (white/gray text, white buttons,
      * blue progress). Every chrome pixel becomes a red shade or black. All
-     * other themes preserve the branded colors exactly (this branch is skipped).
+     * other themes keep the branded colors.
      */
     if (theme_is_red_night(current_theme)) {
-        lv_color_t title_c  = lv_color_hex(current_theme->text_color);   /* bright red */
-        lv_color_t label_c  = lv_color_hex(current_theme->label_color);  /* dim red */
-        lv_color_t track_c  = lv_color_hex(current_theme->bento_border); /* dark red */
-        lv_color_t prog_c   = lv_color_hex(current_theme->progress_color);
-        lv_color_t btn_bg_c = lv_color_hex(current_theme->bento_bg);     /* dark red */
-        lv_color_t icon_c   = lv_color_hex(current_theme->text_color);   /* bright red */
-
-        /* Titles -> bright red */
-        if (lbl_track_title) {
-            lv_obj_set_style_text_color(lbl_track_title, title_c, 0);
-        }
-        if (minimal_track_title) {
-            lv_obj_set_style_text_color(minimal_track_title, title_c, 0);
-        }
-
-        /* Subtitles / artist / album -> dim red */
-        if (lbl_track_subtitle) {
-            lv_obj_set_style_text_color(lbl_track_subtitle, label_c, 0);
-        }
-        if (lbl_artist_name) {
-            lv_obj_set_style_text_color(lbl_artist_name, label_c, 0);
-        }
-        if (lbl_album_name) {
-            lv_obj_set_style_text_color(lbl_album_name, label_c, 0);
-        }
-        if (minimal_track_subtitle) {
-            lv_obj_set_style_text_color(minimal_track_subtitle, label_c, 0);
-        }
-        if (minimal_artist_name) {
-            lv_obj_set_style_text_color(minimal_artist_name, label_c, 0);
-        }
-        if (minimal_album_name) {
-            lv_obj_set_style_text_color(minimal_album_name, label_c, 0);
-        }
-
-        /* Time labels -> dim red */
-        if (lbl_time_elapsed) {
-            lv_obj_set_style_text_color(lbl_time_elapsed, label_c, 0);
-        }
-        if (lbl_time_total) {
-            lv_obj_set_style_text_color(lbl_time_total, label_c, 0);
-        }
-
-        /* Progress bars: track -> dark red, indicator -> theme progress red */
-        if (bar_progress) {
-            lv_obj_set_style_bg_color(bar_progress, track_c, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(bar_progress, prog_c, LV_PART_INDICATOR);
-        }
-        if (minimal_progress) {
-            lv_obj_set_style_bg_color(minimal_progress, track_c, LV_PART_MAIN);
-            lv_obj_set_style_bg_color(minimal_progress, prog_c, LV_PART_INDICATOR);
-        }
-
-        /* Buttons: dark red backgrounds (full opacity), bright red icons */
-        if (btn_prev) {
-            lv_obj_set_style_bg_color(btn_prev, btn_bg_c, 0);
-            lv_obj_set_style_bg_opa(btn_prev, LV_OPA_COVER, 0);
-            lv_obj_t *icon = lv_obj_get_child(btn_prev, 0);
-            if (icon) {
-                lv_obj_set_style_text_color(icon, icon_c, 0);
-            }
-        }
-        if (btn_next) {
-            lv_obj_set_style_bg_color(btn_next, btn_bg_c, 0);
-            lv_obj_set_style_bg_opa(btn_next, LV_OPA_COVER, 0);
-            lv_obj_t *icon = lv_obj_get_child(btn_next, 0);
-            if (icon) {
-                lv_obj_set_style_text_color(icon, icon_c, 0);
-            }
-        }
-        if (btn_play_pause) {
-            lv_obj_set_style_bg_color(btn_play_pause, track_c, 0);
-            lv_obj_t *icon = lv_obj_get_child(btn_play_pause, 0);
-            if (icon) {
-                lv_obj_set_style_text_color(icon, icon_c, 0);
-            }
-        }
-
-        /* Status panel + empty state still use theme colors (handled below). */
+        const uint32_t text = current_theme->text_color;     /* bright red */
+        const uint32_t label = current_theme->label_color;   /* dim red */
+        const uint32_t dark = current_theme->bento_border;   /* dark red */
+        const spotify_palette_t red = {
+            .title = text,
+            .subtitle = label, .artist = label, .album = label,
+            .min_subtitle = label, .min_artist = label, .min_album = label,
+            .time = label,
+            .track = dark, .min_track = dark,
+            .btn = current_theme->bento_bg, .btn_icon = text,
+            .play = dark, .play_icon = text,
+            .btn_opa = LV_OPA_COVER,
+        };
+        apply_palette(&red);
     } else {
-        /* Non-red themes: restore the exact Spotify-branded chrome colors so a
-         * switch away from Red Night reverts cleanly. These mirror the literals
-         * used in create_track_info_container / create_controls /
-         * create_minimal_widgets, keeping non-red themes identical to as-built.
-         */
-        if (lbl_track_title) {
-            lv_obj_set_style_text_color(lbl_track_title, lv_color_white(), 0);
-        }
-        if (minimal_track_title) {
-            lv_obj_set_style_text_color(minimal_track_title, lv_color_white(), 0);
-        }
-        if (lbl_track_subtitle) {
-            lv_obj_set_style_text_color(lbl_track_subtitle,
-                lv_color_make(0xAA, 0xAA, 0xAA), 0);
-        }
-        if (lbl_artist_name) {
-            lv_obj_set_style_text_color(lbl_artist_name,
-                lv_color_make(0xAA, 0xAA, 0xAA), 0);
-        }
-        if (lbl_album_name) {
-            lv_obj_set_style_text_color(lbl_album_name,
-                lv_color_make(0x77, 0x77, 0x77), 0);
-        }
-        if (minimal_track_subtitle) {
-            lv_obj_set_style_text_color(minimal_track_subtitle,
-                lv_color_make(0xAA, 0xAA, 0xAA), 0);
-        }
-        if (minimal_artist_name) {
-            lv_obj_set_style_text_color(minimal_artist_name,
-                lv_color_make(0xD1, 0xD5, 0xDB), 0);
-        }
-        if (minimal_album_name) {
-            lv_obj_set_style_text_color(minimal_album_name,
-                lv_color_make(0x9C, 0xA3, 0xAF), 0);
-        }
-        if (lbl_time_elapsed) {
-            lv_obj_set_style_text_color(lbl_time_elapsed,
-                lv_color_make(0x88, 0x88, 0x88), 0);
-        }
-        if (lbl_time_total) {
-            lv_obj_set_style_text_color(lbl_time_total,
-                lv_color_make(0x88, 0x88, 0x88), 0);
-        }
-        if (bar_progress) {
-            lv_obj_set_style_bg_color(bar_progress,
-                lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
-        }
-        if (minimal_progress) {
-            lv_obj_set_style_bg_color(minimal_progress,
-                lv_color_hex(0x1F2937), LV_PART_MAIN);
-            /* Indicator is set to progress_color by the shared code below,
-             * matching original non-red behavior. */
-        }
-        if (btn_prev) {
-            lv_obj_set_style_bg_color(btn_prev, lv_color_make(0x33, 0x33, 0x33), 0);
-            lv_obj_set_style_bg_opa(btn_prev, LV_OPA_70, 0);
-            lv_obj_t *icon = lv_obj_get_child(btn_prev, 0);
-            if (icon) {
-                lv_obj_set_style_text_color(icon, lv_color_white(), 0);
-            }
-        }
-        if (btn_next) {
-            lv_obj_set_style_bg_color(btn_next, lv_color_make(0x33, 0x33, 0x33), 0);
-            lv_obj_set_style_bg_opa(btn_next, LV_OPA_70, 0);
-            lv_obj_t *icon = lv_obj_get_child(btn_next, 0);
-            if (icon) {
-                lv_obj_set_style_text_color(icon, lv_color_white(), 0);
-            }
-        }
-        if (btn_play_pause) {
-            lv_obj_set_style_bg_color(btn_play_pause, lv_color_white(), 0);
-            lv_obj_t *icon = lv_obj_get_child(btn_play_pause, 0);
-            if (icon) {
-                lv_obj_set_style_text_color(icon, lv_color_black(), 0);
-            }
-        }
+        apply_palette(&s_brand_palette);
     }
+    art_match_theme();
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    spotify_landscape_set_tint(background_color());
+#endif
 
     /* The Spotify page uses mostly fixed dark colors (white text on album art),
      * so theme application is minimal. Apply theme accent to progress bar. */
@@ -1373,9 +1489,11 @@ void nina_spotify_free_art(void)
             lv_image_set_src(img_album_art, NULL);
             lv_obj_add_flag(img_album_art, LV_OBJ_FLAG_HIDDEN);
         }
-        free(current_art_buf);
-        current_art_buf = NULL;
+        art_release();
         has_art = false;
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+        spotify_landscape_set_tint(background_color());
+#endif
         ESP_LOGI(TAG, "Album art buffer freed");
     }
 

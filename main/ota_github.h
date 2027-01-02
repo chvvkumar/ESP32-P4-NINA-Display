@@ -61,6 +61,8 @@ typedef enum {
     OTA_CHECK_UPDATE_AVAILABLE, /* *out filled with the target release */
     OTA_CHECK_ERROR,            /* transient: network/unverifiable — retry, NOT up-to-date, NOT manual-flash */
     OTA_CHECK_RATE_LIMITED,     /* GitHub answered 403/429: quota exhausted, back off ~1 h */
+    OTA_CHECK_NO_ASSET,         /* GitHub answered and a newer build exists, but it carries no file for this
+                                 * panel family (not published for it, or still uploading). Retry later. */
 } ota_check_result_t;
 
 /**

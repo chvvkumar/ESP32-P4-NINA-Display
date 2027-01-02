@@ -1,6 +1,8 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "esp_err.h"
+#include "esp_wifi_types.h"
 
 typedef enum {
     WIFI_JOIN_IDLE = 0,
@@ -28,6 +30,12 @@ bool wifi_join_start_connect(const char *ssid, const char *password); /* passwor
 void wifi_join_cancel(void);               /* abort connect; triggers rejoin of previous network */
 wifi_join_state_t wifi_join_get_state(void);
 int8_t wifi_join_success_rssi(void);       /* valid in WIFI_JOIN_SUCCESS */
+/* The one way to scan, for the panel and the web page: blocks until the scan
+ * ends and keeps wifi_join_scan_running() true meanwhile. */
+esp_err_t wifi_join_scan_blocking(const wifi_scan_config_t *cfg);
+/* True while any scan runs or is queued. A radio request made now would wait
+ * for the scan, so do not make one with the display lock held. */
+bool wifi_join_scan_running(void);
 bool wifi_join_active(void);               /* true in SCANNING/CONNECTING/REJOINING */
 void wifi_join_ack_result(void);           /* UI consumed SUCCESS/FAIL_*: state -> IDLE */
 

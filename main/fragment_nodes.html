@@ -21,6 +21,18 @@
 
       <div id="node-cards"></div>
 
+      <div class="card" id="sky_land_shade_card" style="display:none">
+        <div class="card-title"><span class="card-title-label">Horizon Layouts</span></div>
+        <div class="field">
+          <label class="field-label">Shading below the horizon line</label>
+          <div class="slider-group">
+            <input type="range" class="slider" id="sky_land_shade_pct" min="0" max="100" step="5" value="100" oninput="updateSkyShadeReadout()">
+            <span class="slider-val" id="sky_land_shade_val">100%</span>
+          </div>
+          <div class="field-hint">How strongly the area below your horizon line is shaded on the Horizon and Horizon (Minimal) layouts. At 0 only the line is drawn. Applies to every N.I.N.A. page.</div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title"><span class="card-title-label">Polling &amp; Connectivity <button type="button" class="help-btn" aria-label="About this section" onclick="toggleHelp(event,this)"><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg></button></span></div>
         <div class="help-popover"><div class="help-popover-title">Polling and Connectivity</div><p>Sets how often the device contacts the NINA API and how patient it is before declaring an instance offline. Data update rate is the base polling interval for the active page; faster values refresh the display sooner but generate more API traffic. Graph update rate controls how often the RMS and HFR history graphs add a point.</p><p>Connection timeout is how long a request waits for a response before that instance is marked offline. Idle poll interval is the slower, occasional check used to re-test an offline instance while you are viewing a non-NINA page, which avoids contacting an instance that is not running too often.</p><p>Example: set Data update rate to 2 seconds for a responsive display, raise Connection timeout to 10 seconds on a slow or distant network, and leave Idle poll interval at 30 seconds.</p></div>

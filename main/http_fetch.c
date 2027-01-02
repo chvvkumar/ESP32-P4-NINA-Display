@@ -69,6 +69,12 @@ static esp_err_t header_capture_event_cb(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
+/* esp_http_client receive buffer. Its default of 512 bytes caps every socket
+ * read, so a 2 MB picture took about 4000 reads. 8192 is above
+ * CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL (4096), so the buffer lands in PSRAM;
+ * 4096 or less would take internal RAM. */
+#define HTTP_FETCH_RX_BUF_DEFAULT 8192
+
 /** Fill in defaults for any unset (zero/negative) field. */
 static void normalize_opts(http_fetch_opts_t *o) {
     if (o->timeout_ms <= 0) o->timeout_ms = 8000;
@@ -84,6 +90,7 @@ static esp_http_client_handle_t make_client(const char *url,
     esp_http_client_config_t cfg = {
         .url = url,
         .timeout_ms = opts->timeout_ms,
+        .buffer_size = HTTP_FETCH_RX_BUF_DEFAULT,
         .keep_alive_enable = keep_alive,
         .crt_bundle_attach = opts->use_tls_bundle ? esp_crt_bundle_attach : NULL,
         .event_handler = header_capture_event_cb,
@@ -550,7 +557,7 @@ esp_err_t http_fetch_binary(const char *url, const http_fetch_binary_opts_t *opt
     esp_http_client_config_t cfg = {
         .url = url,
         .timeout_ms = o.timeout_ms,
-        .buffer_size = o.rx_buffer_size,      /* 0 -> esp_http_client default */
+        .buffer_size = o.rx_buffer_size > 0 ? o.rx_buffer_size : HTTP_FETCH_RX_BUF_DEFAULT,
         .buffer_size_tx = o.tx_buffer_size,   /* 0 -> esp_http_client default */
         .keep_alive_enable = (conn != NULL),
         .crt_bundle_attach = o.use_tls_bundle ? esp_crt_bundle_attach : NULL,

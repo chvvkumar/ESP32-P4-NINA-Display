@@ -2,14 +2,17 @@
  * @file nina_setup_hint.c
  * @brief First-boot setup hint overlay (see nina_setup_hint.h).
  *
- * Layout is a single opaque 720x720 container, with absolutely aligned
+ * Layout is a single opaque full-panel container, with absolutely aligned
  * children, created as the last child of the active screen, so it draws above
  * the dashboard and its overlays.
  * Palette and spacing follow nina_setup_screen.c, including the Red Night
  * substitution so the wizard-style screens never leak bright colors.
+ * The landscape panel places its widgets in nina_setup_landscape.c; the
+ * container, callbacks and teardown stay here.
  */
 
 #include "nina_setup_hint.h"
+#include "nina_setup_internal.h"
 #include "nina_dashboard.h"      /* nina_dashboard_get_theme() */
 #include "nina_nav_arbiter.h"
 #include "app_config.h"
@@ -160,7 +163,7 @@ static void never_again_btn_cb(lv_event_t *e)
  * Build the overlay on the active screen. Caller holds the display lock and
  * has already verified that no overlay exists.
  *
- * Absolute layout (720 px tall): title at top (+90), URL centered (-80) with
+ * Absolute layout on square (720 px tall): title at top (+90), URL centered (-80) with
  * the hostname caption (-15) and value (+25) below it, help line and button
  * row anchored to the bottom (-170 and -60).
  */
@@ -176,16 +179,18 @@ static void build_overlay(const char *url, const char *hostname)
     const theme_t *t = nina_dashboard_get_theme();
     bool red = (t && theme_is_red_night(t));
 
-    uint32_t col_title  = red ? t->text_color      : 0xFFFFFF;
-    uint32_t col_url    = red ? t->text_color      : 0x3b82f6;
-    uint32_t col_host   = red ? t->label_color     : 0xCCCCCC;
-    uint32_t col_help   = red ? t->label_color     : 0x999999;
-    uint32_t col_border = red ? t->bento_border    : 0x555555;
-    uint32_t col_accent = red ? t->progress_color  : 0x3b82f6;
+    const setup_colors_t col = {
+        .title     = red ? t->text_color     : 0xFFFFFF,
+        .secondary = red ? t->label_color    : 0xCCCCCC,   /* hostname */
+        .value     = red ? t->text_color     : 0x3b82f6,   /* address */
+        .waiting   = red ? t->label_color    : 0x999999,   /* caption, help */
+        .border    = red ? t->bento_border   : 0x555555,
+        .accent    = red ? t->progress_color : 0x3b82f6,
+    };
 
     s_cont = lv_obj_create(scr);
     lv_obj_remove_style_all(s_cont);
-    lv_obj_set_size(s_cont, screen_size(), screen_size());
+    lv_obj_set_size(s_cont, screen_w(), screen_h());
     lv_obj_set_style_bg_color(s_cont, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_cont, LV_OPA_COVER, 0);
     /* 0 on square, exactly as before, and the safe inset on round. Every child
@@ -199,12 +204,16 @@ static void build_overlay(const char *url, const char *hostname)
     lv_obj_center(s_cont);
     lv_obj_add_event_cb(s_cont, cont_delete_cb, LV_EVENT_DELETE, NULL);
 
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    setup_hint_landscape_fill(s_cont, url, hostname, &col,
+                              dismiss_btn_cb, never_again_btn_cb, &s_lbl_url);
+#else
     /* Title */
     lv_obj_t *title = lv_label_create(s_cont);
     lv_label_set_text(title, "Ready to set up");
     lv_obj_set_width(title, lv_pct(100));
     lv_obj_set_style_text_font(title, &lv_font_montserrat_32, 0);
-    lv_obj_set_style_text_color(title, lv_color_hex(col_title), 0);
+    lv_obj_set_style_text_color(title, lv_color_hex(col.title), 0);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 90);
 
@@ -213,7 +222,7 @@ static void build_overlay(const char *url, const char *hostname)
     lv_label_set_text(s_lbl_url, url);
     lv_obj_set_width(s_lbl_url, lv_pct(100));
     lv_obj_set_style_text_font(s_lbl_url, &lv_font_montserrat_48, 0);
-    lv_obj_set_style_text_color(s_lbl_url, lv_color_hex(col_url), 0);
+    lv_obj_set_style_text_color(s_lbl_url, lv_color_hex(col.value), 0);
     lv_obj_set_style_text_align(s_lbl_url, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_lbl_url, LV_ALIGN_CENTER, 0, -80);
 
@@ -222,7 +231,7 @@ static void build_overlay(const char *url, const char *hostname)
     lv_label_set_text(host_cap, "Hostname");
     lv_obj_set_width(host_cap, lv_pct(100));
     lv_obj_set_style_text_font(host_cap, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(host_cap, lv_color_hex(col_help), 0);
+    lv_obj_set_style_text_color(host_cap, lv_color_hex(col.waiting), 0);
     lv_obj_set_style_text_align(host_cap, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(host_cap, LV_ALIGN_CENTER, 0, -15);
 
@@ -231,7 +240,7 @@ static void build_overlay(const char *url, const char *hostname)
     lv_label_set_text(host, hostname);
     lv_obj_set_width(host, lv_pct(100));
     lv_obj_set_style_text_font(host, &lv_font_montserrat_36, 0);
-    lv_obj_set_style_text_color(host, lv_color_hex(col_host), 0);
+    lv_obj_set_style_text_color(host, lv_color_hex(col.secondary), 0);
     lv_obj_set_style_text_align(host, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(host, LV_ALIGN_CENTER, 0, 25);
 
@@ -241,7 +250,7 @@ static void build_overlay(const char *url, const char *hostname)
     lv_obj_set_width(help, lv_pct(88));
     lv_label_set_long_mode(help, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(help, &lv_font_montserrat_22, 0);
-    lv_obj_set_style_text_color(help, lv_color_hex(col_help), 0);
+    lv_obj_set_style_text_color(help, lv_color_hex(col.waiting), 0);
     lv_obj_set_style_text_align(help, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(help, 6, 0);
     lv_obj_align(help, LV_ALIGN_BOTTOM_MID, 0, -170);
@@ -269,24 +278,24 @@ static void build_overlay(const char *url, const char *hostname)
     lv_obj_set_style_radius(btn_dismiss, 14, 0);
     lv_obj_set_style_bg_opa(btn_dismiss, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(btn_dismiss, 1, 0);
-    lv_obj_set_style_border_color(btn_dismiss, lv_color_hex(col_border), 0);
+    lv_obj_set_style_border_color(btn_dismiss, lv_color_hex(col.border), 0);
     lv_obj_set_style_border_opa(btn_dismiss, LV_OPA_COVER, 0);
     lv_obj_set_style_shadow_width(btn_dismiss, 0, 0);
-    lv_obj_set_style_bg_color(btn_dismiss, lv_color_hex(col_border), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(btn_dismiss, lv_color_hex(col.border), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(btn_dismiss, LV_OPA_40, LV_STATE_PRESSED);
     lv_obj_add_event_cb(btn_dismiss, dismiss_btn_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *lbl_dismiss = lv_label_create(btn_dismiss);
     lv_label_set_text(lbl_dismiss, "Dismiss");
     lv_obj_set_style_text_font(lbl_dismiss, &lv_font_montserrat_24, 0);
-    lv_obj_set_style_text_color(lbl_dismiss, lv_color_hex(col_title), 0);
+    lv_obj_set_style_text_color(lbl_dismiss, lv_color_hex(col.title), 0);
     lv_obj_center(lbl_dismiss);
 
     /* Don't show again — solid accent */
     lv_obj_t *btn_never = lv_button_create(btn_row);
     lv_obj_set_size(btn_never, hint_btn_w, 72);
     lv_obj_set_style_radius(btn_never, 14, 0);
-    lv_obj_set_style_bg_color(btn_never, lv_color_hex(col_accent), 0);
+    lv_obj_set_style_bg_color(btn_never, lv_color_hex(col.accent), 0);
     lv_obj_set_style_bg_opa(btn_never, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(btn_never, 0, 0);
     lv_obj_set_style_shadow_width(btn_never, 0, 0);
@@ -297,6 +306,7 @@ static void build_overlay(const char *url, const char *hostname)
     lv_obj_set_style_text_font(lbl_never, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(lbl_never, lv_color_hex(0x000000), 0);
     lv_obj_center(lbl_never);
+#endif /* CONFIG_NINA_FAMILY_LANDSCAPE */
 
     s_visible = true;
     nav_arbiter_notify_modal_open();

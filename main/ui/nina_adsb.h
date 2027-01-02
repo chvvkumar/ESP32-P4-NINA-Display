@@ -2,7 +2,8 @@
 
 /**
  * @file nina_adsb.h
- * @brief ADS-B page (Sky Dome / Radar Scope / Board) — three tap-cycled modes
+ * @brief ADS-B page: tap-cycled views (Sky Dome, Radar Scope, Board, and on
+ *        landscape also Radar Scope with aircraft list)
  *        over one adsb_client snapshot.
  *
  * The page is created once (hidden) by the dashboard through the ops table
@@ -62,7 +63,8 @@ void nina_adsb_update(void);
  */
 void nina_adsb_config_changed(void);
 
-/** Current display mode: 0 Sky Dome, 1 Radar Scope, 2 Board. */
+/** View on screen: 0 Sky Dome, 1 Radar Scope, 2 Board, 3 Radar Scope with aircraft
+ *  list (landscape only; square and round draw a stored 3 as 1 and return 1). */
 uint8_t nina_adsb_get_mode(void);
 
 #ifdef __cplusplus

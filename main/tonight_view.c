@@ -7,6 +7,9 @@
 #include <string.h>
 #include <time.h>
 
+#include "moon_ephemeris.h"
+#include "sun_pos.h"
+
 #define MPH_PER_MS    2.23694f
 #define KMH_PER_MS    3.6f
 #define KMH_PER_MPH   1.609344f
@@ -461,6 +464,55 @@ void tonight_view_build(const astro_forecast_t *fc, const astro_night_t *night, 
     if (models) {
         put(out->models, sizeof(out->models),
             night->confidence == ASTRO_CONFIDENCE_LOW ? "Models disagree" : "Models agree");
+    }
+}
+
+/* ---- Twenty hour axis -------------------------------------------------- */
+
+#define AXIS_STEP_S   ((uint32_t)TONIGHT_AXIS_HOURS * 3600u / (TONIGHT_AXIS_SAMPLES - 1u))
+#define AXIS_LEAD_S   (9u * 3600u)      /* from the axis start to mid-night */
+
+uint32_t tonight_axis_start(const astro_forecast_t *fc, const astro_night_t *night)
+{
+    if (!night_ok(fc, night)) {
+        return 0;
+    }
+    const uint32_t first = fc->hours[night->night_start].utc;
+    const uint32_t end = fc->hours[night->night_start + night->night_count - 1].utc + 3600u;
+    uint32_t start = first;
+    if (end - first <= 2u * AXIS_LEAD_S) {
+        start = first + (end - first) / 2u - AXIS_LEAD_S;
+    }
+    return start - start % 3600u;
+}
+
+void tonight_axis_sky(uint32_t start_utc, float lat, float lon, tonight_axis_t *out)
+{
+    out->start_utc = start_utc;
+    for (uint32_t i = 0; i < TONIGHT_AXIS_SAMPLES; i++) {
+        const uint32_t t = start_utc + i * AXIS_STEP_S;
+        out->moon_alt[i] = moon_altitude_deg((time_t)t, (double)lat, (double)lon);
+        out->sun_alt[i] = sun_elevation_deg(lat, lon, t);
+    }
+}
+
+void tonight_axis_lanes(const astro_forecast_t *fc, const tonight_limits_t *lim, tonight_axis_t *out)
+{
+    memset(out->lane, 0, sizeof(out->lane));        /* TONIGHT_ZONE_NONE */
+    for (int i = 0; i < fc->count; i++) {
+        const astro_hour_t *h = &fc->hours[i];
+        if (h->utc < out->start_utc) {
+            continue;
+        }
+        const uint32_t k = (h->utc - out->start_utc) / 3600u;
+        if (k >= TONIGHT_AXIS_HOURS) {
+            break;                                  /* utc only goes up */
+        }
+        out->lane[0][k] = tonight_zone_cloud(lim, h->cloud);
+        out->lane[1][k] = tonight_zone_seeing(lim, h->seeing);
+        out->lane[2][k] = tonight_zone_transp(lim, h->transparency);
+        out->lane[3][k] = tonight_zone_wind_mph(lim, h->wind_ms * MPH_PER_MS);
+        out->lane[4][k] = dew_zone(astro_dew_level(h));
     }
 }
 

@@ -71,7 +71,6 @@
 #include "adsb_geom.h"            /* adsb_haversine_nm: the one float great-circle helper in the tree */
 
 #define RAINVIEWER_TILE_PX      512
-#define RAINVIEWER_PX           (screen_size())   /* the window is the panel: 720 or 800 */
 #define RAINVIEWER_ZOOM_MIN     4
 #define RAINVIEWER_ZOOM_MAX     7
 #define RAINVIEWER_ZOOM_DEF     6
@@ -109,7 +108,8 @@ typedef struct {
 typedef struct {
     int32_t ox, oy;      /* top-left of the window, world pixels (may be negative) */
     int32_t world_px;    /* RAINVIEWER_TILE_PX << zoom */
-    int32_t win_px;      /* panel size, the window is square */
+    int32_t win_px;      /* window width */
+    int32_t win_h;       /* window height; equals win_px on a square panel */
     uint8_t zoom;
 } rainviewer_win_t;
 
@@ -143,13 +143,14 @@ static inline int32_t rainviewer_floordiv(int32_t a, int32_t b)
     return q;
 }
 
-/* The panel-sized window centred on @p lat / @p lon at @p zoom. */
-static inline void rainviewer_window(float lat, float lon, uint8_t zoom, int win_px,
-                                     rainviewer_win_t *w)
+/* The @p win_w x @p win_h window centred on @p lat / @p lon at @p zoom. */
+static inline void rainviewer_window_wh(float lat, float lon, uint8_t zoom,
+                                        int win_w, int win_h, rainviewer_win_t *w)
 {
     if (w == NULL) return;
     zoom = rainviewer_zoom_clamp(zoom);
-    if (win_px < 1) win_px = 1;
+    if (win_w < 1) win_w = 1;
+    if (win_h < 1) win_h = 1;
     int32_t world = (int32_t)RAINVIEWER_TILE_PX << zoom;
     /* Web-Mercator metres -> [0,1] -> world pixels. RADAR_WMS_R_M * pi is the
      * half-extent radar_wms_merc_x() produces at longitude 180. */
@@ -158,9 +159,17 @@ static inline void rainviewer_window(float lat, float lon, uint8_t zoom, int win
     float py = ((half_m - radar_wms_merc_y(lat)) / (2.0f * half_m)) * (float)world;
     w->zoom     = zoom;
     w->world_px = world;
-    w->win_px   = (int32_t)win_px;
-    w->ox = (int32_t)lroundf(px) - (int32_t)win_px / 2;
-    w->oy = (int32_t)lroundf(py) - (int32_t)win_px / 2;
+    w->win_px   = (int32_t)win_w;
+    w->win_h    = (int32_t)win_h;
+    w->ox = (int32_t)lroundf(px) - (int32_t)win_w / 2;
+    w->oy = (int32_t)lroundf(py) - (int32_t)win_h / 2;
+}
+
+/* The square window of side @p win_px. */
+static inline void rainviewer_window(float lat, float lon, uint8_t zoom, int win_px,
+                                     rainviewer_win_t *w)
+{
+    rainviewer_window_wh(lat, lon, zoom, win_px, win_px, w);
 }
 
 /* Inclusive tile range the window covers. y is clamped to the world; x is left
@@ -172,7 +181,7 @@ static inline void rainviewer_tile_range(const rainviewer_win_t *w, rainviewer_r
     r->x0 = (int)rainviewer_floordiv(w->ox, tp);
     r->x1 = (int)rainviewer_floordiv(w->ox + w->win_px - 1, tp);
     r->y0 = (int)rainviewer_floordiv(w->oy, tp);
-    r->y1 = (int)rainviewer_floordiv(w->oy + w->win_px - 1, tp);
+    r->y1 = (int)rainviewer_floordiv(w->oy + w->win_h - 1, tp);
     int n = 1 << w->zoom;
     if (r->y0 < 0) r->y0 = 0;
     if (r->y1 > n - 1) r->y1 = n - 1;
@@ -248,7 +257,7 @@ static inline bool rainviewer_tile_url(char *out, size_t sz, const char *host, c
 }
 
 /* Where the basemap picture sits inside the panel-sized window, in window
- * pixels: the whole window (0, 0, win_px, win_px) unless the window runs past
+ * pixels: the whole window (0, 0, win_px, win_h) unless the window runs past
  * the world edge, in which case the request shrinks and the rest stays black. */
 typedef struct {
     int32_t x, y, w, h;
@@ -261,7 +270,7 @@ typedef struct {
 static inline bool rainviewer_basemap_rect(const rainviewer_win_t *w,
                                            rainviewer_basemap_rect_t *r)
 {
-    if (w == NULL || r == NULL || w->world_px <= 0 || w->win_px <= 0) return false;
+    if (w == NULL || r == NULL || w->world_px <= 0 || w->win_px <= 0 || w->win_h <= 0) return false;
     r->x = 0;
     r->y = 0;
     r->w = 0;
@@ -269,7 +278,7 @@ static inline bool rainviewer_basemap_rect(const rainviewer_win_t *w,
     int32_t x0 = (w->ox < 0) ? 0 : w->ox;
     int32_t y0 = (w->oy < 0) ? 0 : w->oy;
     int32_t x1 = w->ox + w->win_px;
-    int32_t y1 = w->oy + w->win_px;
+    int32_t y1 = w->oy + w->win_h;
     if (x1 > w->world_px) x1 = w->world_px;
     if (y1 > w->world_px) y1 = w->world_px;
     if (x1 <= x0 || y1 <= y0) return false;
@@ -433,7 +442,8 @@ int rainviewer_refresh(const app_config_t *c, uint32_t *stamps, int max_out);
 
 /* Build loop frame @p i (0 = newest, indexing the list the last
  * rainviewer_refresh() produced) into a fresh panel-sized RGB565 PSRAM buffer
- * the caller owns and frees with heap_caps_free(). Fetches the coastline
+ * the caller owns and frees with heap_caps_free(); on landscape @p out_w and
+ * @p out_h differ. Fetches the coastline
  * basemap on first use and caches it for the window; each frame is a copy of
  * that basemap with the RainViewer tiles alpha-pasted over it. A tile that
  * fails to fetch or decode leaves bare basemap and the frame is still

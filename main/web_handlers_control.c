@@ -17,6 +17,7 @@
 #include "web_server_internal.h"
 #include "control_registry.h"
 #include "ui/nina_nav_arbiter.h"   /* nav_arbiter_set_pin / nav_arbiter_is_pinned */
+#include "ui/nina_toast.h"         /* nina_toast_show_setting */
 #include "cJSON.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -133,6 +134,37 @@ static esp_err_t send_item_value(httpd_req_t *req, const control_item_t *it, int
     return r;
 }
 
+/* Show the new value on the panel, for the items the web quick controls drive.
+ * A percentage item has no on/off text and is drawn as a slider. */
+static void ctrl_toast_value(const control_item_t *it, int v)
+{
+    static const struct {
+        const char *id;
+        const char *name;
+        const char *on_text;    /* NULL = percentage */
+        const char *off_text;
+    } shown[] = {
+        { "brightness",          "Screen brightness", NULL,    NULL  },
+        { "color_brightness",    "Text brightness",   NULL,    NULL  },
+        { "alert_voice_volume",  "Speaker volume",    NULL,    NULL  },
+        { "alert_flash_enabled", "Alert flash",       "On",    "Off" },
+        { "audio_muted",         "Sound",             "Muted", "On"  },
+    };
+    for (size_t i = 0; i < sizeof(shown) / sizeof(shown[0]); i++) {
+        if (strcmp(it->name, shown[i].id) != 0) {
+            continue;
+        }
+        if (shown[i].on_text) {
+            nina_toast_show_setting(shown[i].name, v ? shown[i].on_text : shown[i].off_text);
+        } else {
+            char val[16];
+            snprintf(val, sizeof(val), "%d%%", v);
+            nina_toast_show_setting(shown[i].name, val);
+        }
+        return;
+    }
+}
+
 /* Commit a new value for a config item: clamp, snapshot, modify, save, apply.
  *
  * The save is deferred (~2 s debounce): every verb below routes through here,
@@ -166,6 +198,7 @@ static void ctrl_commit_value(const control_item_t *it, int newval)
     if (it->apply) {
         it->apply(prev, cur);
     }
+    ctrl_toast_value(it, newval);
     heap_caps_free(prev);
     heap_caps_free(cur);
 }

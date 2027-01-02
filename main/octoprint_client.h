@@ -35,6 +35,9 @@
  *              mutex once it has scaled it: it frees image_buf and NULLs the
  *              field, since retaining a full-res original that is refetched
  *              next cycle anyway would be pure double-buffering (~600 KB).
+ *              Square and round only. Landscape keeps the original here while
+ *              the page is open, because a fault card can move the picture box
+ *              and the frame is then fitted again; the next frame retires it.
  * The buffer is swapped under the mutex and the previous one freed only after
  * unlocking, so a UI reader holding the lock can never observe a freed buffer.
  *
@@ -54,6 +57,7 @@
 #define OCTO_CONN_LEN    32   /* /api/connection current.state                  */
 #define OCTO_ERROR_LEN   64   /* printer state.error text                       */
 #define OCTO_ETA_LEN     16   /* DisplayLayerProgress print.estimatedEndTime    */
+#define OCTO_FILE_LEN    96   /* file name of the loaded job, without folders   */
 
 /**
  * Why the image slot looks the way it does. Lets the page tell "not fetched
@@ -113,11 +117,13 @@ typedef struct {
     int     layer_current;      /* -1 unknown                                  */
     int     layer_total;        /* -1 unknown                                  */
     char    eta[OCTO_ETA_LEN];  /* e.g. "20:46"; "" unknown                    */
+    char    file_name[OCTO_FILE_LEN];       /* "" when no job is loaded       */
 
     /* -- decoded image (RGB565, PSRAM, owned by this module) --------------- */
     uint8_t *image_buf;         /* NULL when no image is held. For the webcam  */
                                 /* source the UI frees+NULLs it under the lock */
-                                /* after scaling (see file header)             */
+                                /* after scaling, on square and round only     */
+                                /* (see file header)                           */
     uint16_t image_w;
     uint16_t image_h;
     bool     new_image;         /* set true on buffer swap; the UI clears it   */
@@ -137,7 +143,8 @@ typedef struct {
                                 /* and an old-source frame would be drawn --   */
                                 /* and freed -- as if it were the new source.  */
                                 /* Stays valid after the UI consumes a webcam  */
-                                /* original (buf NULLed, image_src still 1)    */
+                                /* original (buf NULLed, image_src still 1),   */
+                                /* which happens on square and round only      */
 
     SemaphoreHandle_t mutex;
 } octoprint_data_t;

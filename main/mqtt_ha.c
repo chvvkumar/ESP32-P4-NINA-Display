@@ -1,3 +1,4 @@
+#include "board_profile.h"
 #include "mqtt_ha.h"
 #include "build_version.h"
 #include "app_config.h"
@@ -136,7 +137,7 @@ static cJSON *create_device_object(void)
     cJSON_AddItemToObject(dev, "identifiers", ids);
     const char *hostname = app_config_get()->hostname;
     cJSON_AddStringToObject(dev, "name", hostname[0] ? hostname : "NINA Display");
-    cJSON_AddStringToObject(dev, "model", "ESP32-P4-WIFI6-Touch-LCD-4B");
+    cJSON_AddStringToObject(dev, "model", board_profile()->ha_model);
     cJSON_AddStringToObject(dev, "manufacturer", "Waveshare");
     const esp_app_desc_t *app_desc = esp_app_get_description();
     char sw_ver[96];

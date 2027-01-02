@@ -865,14 +865,15 @@ void nina_layout_rings_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t c;
         if (d->guider.rms_total > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f\"", (double)d->guider.rms_total);
-            c = red ? current_theme->rms_color
+            /* app_config_get_rms_color() has the brightness applied already. */
+            c = red ? rgr_dim(current_theme->rms_color, gb)
                     : app_config_get_rms_color(d->guider.rms_total, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            c = current_theme->label_color;
+            c = rgr_dim(current_theme->label_color, gb);
         }
         rgr_set_text(p->alt.lbl_rms, buf);
-        rgr_set_color(p->alt.lbl_rms, rgr_dim(c, gb));
+        rgr_set_color(p->alt.lbl_rms, c);
     }
 
     /* HFR, threshold tone. */
@@ -881,14 +882,15 @@ void nina_layout_rings_update(dashboard_page_t *p, const nina_client_t *d,
         uint32_t c;
         if (d->hfr > 0.0f) {
             snprintf(buf, sizeof(buf), "%.2f", (double)d->hfr);
-            c = red ? current_theme->hfr_color
+            /* app_config_get_hfr_color() has the brightness applied already. */
+            c = red ? rgr_dim(current_theme->hfr_color, gb)
                     : app_config_get_hfr_color(d->hfr, instance_idx);
         } else {
             snprintf(buf, sizeof(buf), "--");
-            c = current_theme->label_color;
+            c = rgr_dim(current_theme->label_color, gb);
         }
         rgr_set_text(p->alt.lbl_hfr, buf);
-        rgr_set_color(p->alt.lbl_hfr, rgr_dim(c, gb));
+        rgr_set_color(p->alt.lbl_hfr, c);
     }
 
     /* Star count. */

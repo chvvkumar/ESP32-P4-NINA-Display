@@ -57,6 +57,9 @@ static int get_solar_hflip(const control_item_t *it, const app_config_t *c)     
 static int get_custom_vflip(const control_item_t *it, const app_config_t *c)               { (void)it; return c->custom_vflip ? 1 : 0; }
 static int get_custom_hflip(const control_item_t *it, const app_config_t *c)               { (void)it; return c->custom_hflip ? 1 : 0; }
 static int get_solar_band(const control_item_t *it, const app_config_t *c)                 { (void)it; return c->solar_band; }
+static int get_goes_layout(const control_item_t *it, const app_config_t *c)                  { (void)it; return c->goes_layout; }
+static int get_moon_layout(const control_item_t *it, const app_config_t *c)                  { (void)it; return c->moon_layout; }
+static int get_solar_layout(const control_item_t *it, const app_config_t *c)                 { (void)it; return c->solar_layout; }
 static int get_goes_update_interval_s(const control_item_t *it, const app_config_t *c)     { (void)it; return c->goes_update_interval_s; }
 static int get_custom_update_interval_s(const control_item_t *it, const app_config_t *c)   { (void)it; return c->custom_update_interval_s; }
 
@@ -104,7 +107,7 @@ static void set_brightness(const control_item_t *it, app_config_t *c, int v)    
 static void set_color_brightness(const control_item_t *it, app_config_t *c, int v)      { (void)it; c->color_brightness = v; }
 static void set_theme(const control_item_t *it, app_config_t *c, int v)                 { (void)it; c->theme_index = v; }
 static void set_widget_style(const control_item_t *it, app_config_t *c, int v)          { (void)it; c->widget_style = (uint8_t)v; }
-static void set_screen_rotation(const control_item_t *it, app_config_t *c, int v)       { (void)it; c->screen_rotation = (uint8_t)v; }
+static void set_screen_rotation(const control_item_t *it, app_config_t *c, int v)       { (void)it; c->screen_rotation = (uint8_t)screen_rotation_normalize(v); }
 
 static void set_goes_orientation(const control_item_t *it, app_config_t *c, int v)           { (void)it; c->goes_orientation = (uint8_t)v; }
 static void set_solar_orientation(const control_item_t *it, app_config_t *c, int v)          { (void)it; c->solar_orientation = (uint8_t)v; }
@@ -116,6 +119,9 @@ static void set_solar_hflip(const control_item_t *it, app_config_t *c, int v)   
 static void set_custom_vflip(const control_item_t *it, app_config_t *c, int v)               { (void)it; c->custom_vflip = (uint8_t)(v != 0); }
 static void set_custom_hflip(const control_item_t *it, app_config_t *c, int v)               { (void)it; c->custom_hflip = (uint8_t)(v != 0); }
 static void set_solar_band(const control_item_t *it, app_config_t *c, int v)                 { (void)it; c->solar_band = (uint8_t)v; }
+static void set_goes_layout(const control_item_t *it, app_config_t *c, int v)                  { (void)it; c->goes_layout = (uint8_t)v; }
+static void set_moon_layout(const control_item_t *it, app_config_t *c, int v)                  { (void)it; c->moon_layout = (uint8_t)v; }
+static void set_solar_layout(const control_item_t *it, app_config_t *c, int v)                 { (void)it; c->solar_layout = (uint8_t)v; }
 static void set_goes_update_interval_s(const control_item_t *it, app_config_t *c, int v)     { (void)it; c->goes_update_interval_s = (uint16_t)v; }
 static void set_custom_update_interval_s(const control_item_t *it, app_config_t *c, int v)   { (void)it; c->custom_update_interval_s = (uint16_t)v; }
 
@@ -222,7 +228,8 @@ static void apply_auto_rotate_enabled(const app_config_t *prev, const app_config
 static const char *const rot_labels[]    = { "0deg", "90deg", "180deg", "270deg" };
 static const char *const orient_labels[] = { "0deg", "90deg", "180deg", "270deg" };
 static const char *const effect_labels[] = { "Instant", "Fade", "Slide Left", "Slide Right" };
-static const char *const flights_mode_labels[] = { "Sky Dome", "Radar Scope", "Board" };
+static const char *const image_layout_labels[] = { "Layout A", "Layout B" };
+static const char *const flights_mode_labels[] = { "Sky Dome", "Radar Scope", "Board", "Radar Scope with List" };
 
 /* ===================================================================== */
 /* The registry table                                                     */
@@ -238,7 +245,12 @@ static const control_item_t s_items[] = {
     { "theme",            CTRL_TYPE_ENUM, 0,  -1, 1, NULL, 0, get_theme,            set_theme,            apply_theme },
     /* widget_style: runtime max sentinel (-1); label is the numeric index. */
     { "widget_style",     CTRL_TYPE_ENUM, 0,  -1, 1, NULL, 0, get_widget_style,     set_widget_style,     apply_widget_style },
+    /* Landscape steps by 2: it offers 0 and 180 only. */
+#if CONFIG_NINA_FAMILY_LANDSCAPE
+    { "screen_rotation",  CTRL_TYPE_ENUM, 0,   3, 2, LBL(rot_labels), get_screen_rotation, set_screen_rotation, apply_screen_rotation },
+#else
     { "screen_rotation",  CTRL_TYPE_ENUM, 0,   3, 1, LBL(rot_labels), get_screen_rotation, set_screen_rotation, apply_screen_rotation },
+#endif
 
     /* ---- Image pages (all apply_image_display) ---- */
     { "goes_enabled",        CTRL_TYPE_BOOL, 0, 1, 1, NULL, 0, get_goes_enabled,        set_goes_enabled,        apply_image_display },
@@ -264,13 +276,19 @@ static const control_item_t s_items[] = {
     /* solar_band: enum with no labels -> control_item_label() returns NULL so the
      * handler formats the numeric band index as the label string. */
     { "solar_band",                 CTRL_TYPE_ENUM, 0, 23, 1, NULL, 0, get_solar_band,             set_solar_band,             apply_image_display },
+    /* Page layouts: stored on every panel shape, drawn on landscape only. */
+    { "goes_layout",               CTRL_TYPE_ENUM, 0, 1, 1, LBL(image_layout_labels), get_goes_layout, set_goes_layout, apply_image_display },
+    { "moon_layout",               CTRL_TYPE_ENUM, 0, 1, 1, LBL(image_layout_labels), get_moon_layout, set_moon_layout, apply_image_display },
+    { "solar_layout",              CTRL_TYPE_ENUM, 0, 1, 1, LBL(image_layout_labels), get_solar_layout, set_solar_layout, apply_image_display },
     { "goes_update_interval_s",     CTRL_TYPE_INT,  300, 7200, 300, NULL, 0, get_goes_update_interval_s,   set_goes_update_interval_s,   apply_image_display },
     { "custom_update_interval_s",   CTRL_TYPE_INT,  10,  7200, 60,  NULL, 0, get_custom_update_interval_s, set_custom_update_interval_s, apply_image_display },
 
     /* ---- ADS-B page (both apply_adsb_view) ----
      * up_azimuth steps 15 deg so a keypad "adjust" turns the view in useful
-     * bites; cycle wraps 359 -> 0 through the registry's own wrap. */
-    { "flights_mode",        CTRL_TYPE_ENUM, 0,   2, 1,  LBL(flights_mode_labels), get_flights_mode,      set_flights_mode,      apply_adsb_view },
+     * bites; cycle wraps 359 -> 0 through the registry's own wrap.
+     * flights_mode 3 is drawn on landscape; the other panels keep the value and
+     * show the Radar Scope for it. */
+    { "flights_mode",        CTRL_TYPE_ENUM, 0,   3, 1,  LBL(flights_mode_labels), get_flights_mode,      set_flights_mode,      apply_adsb_view },
     { "flights_up_azimuth",  CTRL_TYPE_INT,  0, 359, 15, NULL, 0, get_flights_up_azimuth, set_flights_up_azimuth, apply_adsb_view },
 
     /* ---- Behavior ---- */

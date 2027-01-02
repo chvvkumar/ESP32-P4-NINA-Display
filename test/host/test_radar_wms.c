@@ -81,6 +81,19 @@ static bool url_bbox(const char *url, long *a, long *b, long *c, long *d) {
     return sscanf(p + 6, "%ld,%ld,%ld,%ld", a, b, c, d) == 4;
 }
 
+/* every bbox term within 3 m; maxx has its own tolerance */
+static void check_win(const char *label, const char *url, const long e[4], long maxx_tol) {
+    long g[4] = { 0, 0, 0, 0 };
+    bool ok = url_bbox(url, &g[0], &g[1], &g[2], &g[3]);
+    for (int i = 0; i < 4; i++) {
+        if (labs(g[i] - e[i]) > (i == 2 ? maxx_tol : 3)) ok = false;
+    }
+    check_bool(label, ok, true);
+    printf("    got=%ld,%ld,%ld,%ld expect=%ld,%ld,%ld,%ld\n",
+           g[0], g[1], g[2], g[3], e[0], e[1], e[2], e[3]);
+    check_contains(label, url, "&width=1024&height=600&", true);
+}
+
 static const char synthetic_caps[] =
     "<?xml version=\"1.0\"?><WMS_Capabilities><Capability><Layer><Title>root</Title>"
     "<Layer queryable=\"1\"><Name>klsx_bdhc</Name><Title>decoy</Title>"
@@ -285,6 +298,75 @@ int main(void) {
         strcpy(tiny, "sentinel");
         check_bool("url: too small buffer -> false", radar_wms_frame_url(tiny, sizeof(tiny), 1, "KLSX", klsx_lat, klsx_lon, NULL), false);
         check_bool("url: too small buffer -> empty", tiny[0] == '\0', true);
+    }
+
+    /* -- wide window (1024 x 600) -------------------------------------------------- */
+    {
+        bool ok = radar_wms_frame_url_win(url, sizeof(url), 1, "KLSX", 38.699f, -90.683f, NULL, 1024, 600);
+        check_bool("win: KLSX builds", ok, true);
+        const long klsx[4] = { -11044712L, 4122050L, -9144859L, 5235245L };
+        check_win("win: KLSX bbox and size", url, klsx, 3);
+
+        static const struct { const char *token; float mid_lon; long xspan; float min_lat, max_lat; } wide[] = {
+            { "CONUS",        -95.0f, 8684945L, 20.0f, 55.0f },
+            { "UPPERMISSVLY", -96.0f, 3895287L, 35.0f, 50.0f },
+        };
+        for (size_t i = 0; i < sizeof(wide) / sizeof(wide[0]); i++) {
+            long mid = lroundf(radar_wms_merc_x(wide[i].mid_lon));
+            const long e[4] = {
+                mid - wide[i].xspan / 2, lroundf(radar_wms_merc_y(wide[i].min_lat)),
+                mid + wide[i].xspan / 2, lroundf(radar_wms_merc_y(wide[i].max_lat)),
+            };
+            ok = radar_wms_frame_url_win(url, sizeof(url), 1, wide[i].token, 0.0f, 0.0f, NULL, 1024, 600);
+            check_bool("win: region builds", ok, true);
+            check_win(wide[i].token, url, e, 3);
+        }
+
+        const long alaska[4] = {
+            -20037508L, lroundf(radar_wms_merc_y(50.0f)),
+            -10980384L, lroundf(radar_wms_merc_y(72.0f)),
+        };
+        ok = radar_wms_frame_url_win(url, sizeof(url), 1, "ALASKA", 0.0f, 0.0f, NULL, 1024, 600);
+        check_bool("win: ALASKA builds", ok, true);
+        check_win("win: ALASKA shifted inside the world", url, alaska, 8);
+
+        int bad = 0;
+        size_t rows = sizeof(s_radar_wms_regions) / sizeof(s_radar_wms_regions[0]);
+        for (size_t i = 0; i < rows; i++) {
+            const radar_wms_region_t *r = &s_radar_wms_regions[i];
+            long a = 0, b = 0, c = 0, d = 0;
+            if (!radar_wms_frame_url_win(url, sizeof(url), 1, r->token, 0.0f, 0.0f, NULL, 1024, 600) ||
+                !url_bbox(url, &a, &b, &c, &d)) {
+                bad++;
+                continue;
+            }
+            int64_t skew = (int64_t)(c - a) * 600 - (int64_t)(d - b) * 1024;
+            if (skew < -4096 || skew > 4096 ||
+                !strstr(url, "&width=1024&height=600&") ||
+                a > lroundf(radar_wms_merc_x(r->min_lon)) + 2 ||
+                b > lroundf(radar_wms_merc_y(r->min_lat)) + 2 ||
+                c < lroundf(radar_wms_merc_x(r->max_lon)) - 2 ||
+                d < lroundf(radar_wms_merc_y(r->max_lat)) - 2 ||
+                a < -20037508L || c > 20037508L) {
+                printf("    bad row %s skew=%lld %s\n", r->token, (long long)skew, url);
+                bad++;
+            }
+        }
+        check_int("win: all table rows", bad, 0);
+        check_int("win: table has 12 rows", (int)rows, 12);
+
+        static const struct { uint8_t style; const char *token; const char *time; } same[] = {
+            { 1, "KLSX",      NULL },
+            { 1, "NORTHEAST", NULL },
+            { 2, "ALASKA",    "2026-08-17T22:50:56.000Z" },
+        };
+        for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); i++) {
+            char zero[RADAR_WMS_URL_MAX];
+            radar_wms_frame_url(url, sizeof(url), same[i].style, same[i].token, klsx_lat, klsx_lon, same[i].time);
+            radar_wms_frame_url_win(zero, sizeof(zero), same[i].style, same[i].token, klsx_lat, klsx_lon,
+                                    same[i].time, 0, 0);
+            check_str("win: 0x0 matches the plain call", zero, url);
+        }
     }
 
     /* -- caps URL / layer name ------------------------------------------------------ */
