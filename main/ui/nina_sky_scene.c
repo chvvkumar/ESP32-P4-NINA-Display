@@ -183,8 +183,7 @@ enum {
 
 /* Mixed slots: palette_build() mixes them from the raw slots, then maps them. */
 enum {
-    PAL_X_LAND_FAR = PAL_N, /* far hills: land 0.30 toward the lower sky */
-    PAL_X_LAND_MID,         /* middle hills: land 0.16 toward the lower sky */
+    PAL_X_LAND_FAR = PAL_N, /* land under the outline: land 0.30 toward the lower sky */
     PAL_X_LEFT,             /* time left on the path: amber half way to the sky */
     PAL_X_LEFT_TICK,        /* its end tick: amber 0.3 toward the sky */
     PAL_X_GATHER,           /* light gathered inside the ring */
@@ -298,13 +297,11 @@ typedef struct {
     seg_px_t  figs[SCN_FIG_MAX];
     star_px_t stars[SKY_STAR_N];
     /* land and compass (features 6, 7, 9, 24) */
-    uint16_t  n_cols_mid, n_cols_near, n_compass_minor;
+    uint16_t  n_compass_minor;
     uint8_t   rim_in, pad_land;
     int16_t   unsafe_x, unsafe_y, unsafe_w, unsafe_h;   /* box of the word, w 0 = not shown */
     int16_t   compass_minor[SCN_COMPASS_MAX];           /* x of the ticks between two labels */
-    uint32_t  rim_rgb;            /* mapped colour of the lit rim on the far hills */
-    col_px_t  cols_mid[SCN_COL_MAX];
-    col_px_t  cols_near[SCN_COL_MAX];
+    uint32_t  rim_rgb;            /* mapped colour of the lit rim on the outline */
     col_px_t  cols_cap[SCN_COL_MAX];   /* land above the skyline behind the camera: row 0 down to y */
     uint16_t  n_cols_cap;
     uint8_t   lite, pad_cap;   /* lite: this frame is a glide frame drawn thin (SCN_FLY_LITE) */
@@ -456,11 +453,9 @@ struct nina_sky_scene_s {
     float   hz_x[SCN_HZ_PTS], hz_y[SCN_HZ_PTS];
     bool    hz_ok[SCN_HZ_PTS];
     float   col_top[SCN_COL_MAX];
-    float   col_az[SCN_COL_MAX];   /* azimuth of each column top */
     int16_t span_hold;             /* sky gradient span held for the glide, 0 = none */
     int16_t span_last;             /* span of the last frame drawn with the camera still */
     float   col_cap[SCN_COL_MAX];  /* h - y of the skyline behind the camera, 1e9 = none */
-    float   col_lay[SCN_COL_MAX];  /* tops of the hill layer being merged */
 
     /* exposure ring input */
     float    exp_frac;
@@ -568,7 +563,8 @@ static void draw_line(const dctx_t *c, int x1, int y1, int x2, int y2,
 static void draw_ring(const dctx_t *c, int cx, int cy, int r, uint32_t color, int width,
                       lv_opa_t opa, int start, int end, bool rounded);
 static void draw_dot(const dctx_t *c, int cx, int cy, int r, uint32_t color, lv_opa_t opa);
-static void draw_fill(const dctx_t *c, int x1, int y1, int x2, int y2, uint32_t color);
+static void draw_fill(const dctx_t *c, int x1, int y1, int x2, int y2, uint32_t color,
+                      lv_opa_t opa);
 static void draw_tri(const dctx_t *c, const int16_t *xs, const int16_t *ys,
                      uint32_t color, lv_opa_t opa);
 static void draw_dashes(const dctx_t *c, const seg_px_t *segs, int n, uint32_t color, int width,
@@ -757,7 +753,6 @@ static void palette_build(nina_sky_scene_t *s)
         s->pal[i] = pal_map(s->gb, PAL_RAW[i]);
     }
     s->pal[PAL_X_LAND_FAR] = pal_map(s->gb, sky_rgb_mix(PAL_RAW[PAL_LAND], PAL_RAW[PAL_SKY_GLOW], 0.30f));
-    s->pal[PAL_X_LAND_MID] = pal_map(s->gb, sky_rgb_mix(PAL_RAW[PAL_LAND], PAL_RAW[PAL_SKY_GLOW], 0.16f));
     s->pal[PAL_X_LEFT] = pal_map(s->gb, sky_rgb_mix(PAL_RAW[PAL_AMBER], PAL_RAW[PAL_SKY_TOP], 0.5f));
     s->pal[PAL_X_LEFT_TICK] = pal_map(s->gb, sky_rgb_mix(PAL_RAW[PAL_AMBER], PAL_RAW[PAL_SKY_TOP], 0.3f));
     s->pal[PAL_X_GATHER] = pal_map(s->gb, sky_rgb_mix(PAL_RAW[PAL_AMBER], PAL_RAW[PAL_TARGET_C], 0.3f));
@@ -1768,7 +1763,6 @@ static void project(nina_sky_scene_t *s)
         }
         for (int c = 0; c < ncol; c++) {
             s->col_top[c] = 1e9f;
-            s->col_az[c] = 0.0f;
             s->col_cap[c] = 1e9f;
         }
         for (int i = 0; i < SCN_HZ_PTS; i++) {
@@ -1798,8 +1792,7 @@ static void project(nina_sky_scene_t *s)
                 g->x2 = to_px(ex2);
                 g->y2 = to_px(ey2);
             }
-            /* Lower each column top whose centre this segment spans, and keep
-             * the azimuth it was lowered at (the hill layers key on it). */
+            /* Lower each column top whose centre this segment spans. */
             const float az0 = yaw - 180.0f + SCN_HZ_STEP_DEG * (float)(i - 1);
             const float hdx = hx1 - hx0;
             const float xl = (hdx >= 0.0f) ? hx0 : hx1;
@@ -1844,7 +1837,6 @@ static void project(nina_sky_scene_t *s)
                 }
                 if (yc < s->col_top[c]) {
                     s->col_top[c] = yc;
-                    s->col_az[c] = az0 + SCN_HZ_STEP_DEG * k;
                 }
             }
         }
@@ -1899,44 +1891,13 @@ static void project(nina_sky_scene_t *s)
         }
         project_haze(s, ncol);
 
-        /* Hills in layers: the middle and the near hills are scaled-down
-         * copies of the outline, by a fraction that wanders with the azimuth
-         * so the hills stay put while the camera turns. They never rise above
-         * the outline or sink below the level horizon. A flat horizon has no
-         * height, so no layers. */
-        if (s->horizon_valid) {
-            for (int lay = 1; lay <= 2; lay++) {
-                for (int c = 0; c < ncol; c++) {
-                    float v = s->col_top[c];
-                    if (!(v < 1e8f)) {
-                        s->col_lay[c] = 1e9f;
-                        continue;
-                    }
-                    if (v < 0.0f) {
-                        v = 0.0f;
-                    }
-                    if (v > fy) {
-                        v = fy;
-                    }
-                    s->col_lay[c] = fy - (fy - v) * sky_hill_frac(s->col_az[c], lay);
-                }
-                if (lay == 1) {
-                    cols_merge(s, s->col_lay, ncol, dl->floor_y, SCN_COL_MERGE, false,
-                               dl->cols_mid, &dl->n_cols_mid);
-                } else {
-                    cols_merge(s, s->col_lay, ncol, dl->floor_y, SCN_COL_MERGE, false,
-                               dl->cols_near, &dl->n_cols_near);
-                }
-            }
-        }
-
         /* Lit rim along the outline, half way between the haze and the rim colour. */
+        dl->rim_rgb = pal_map(s->gb,
+                              sky_rgb_mix(sky_haze_colour(s->tw, PAL_RAW[PAL_HAZE],
+                                                          PAL_RAW[PAL_HAZE_DUSK]),
+                                          PAL_RAW[PAL_RIM], 0.5f));
         if (!(SCN_FLY_LITE && s->flying)) {
             dl->rim_in = 1;
-            dl->rim_rgb = pal_map(s->gb,
-                                  sky_rgb_mix(sky_haze_colour(s->tw, PAL_RAW[PAL_HAZE],
-                                                              PAL_RAW[PAL_HAZE_DUSK]),
-                                              PAL_RAW[PAL_RIM], 0.5f));
         }
     }
 
@@ -2348,8 +2309,8 @@ static void project_rig(nina_sky_scene_t *s, const sky_cam_t *cam, const sky_pos
 /* Column tops to runs x1..x2 with top y: neighbours whose tops are within
  * @p merge px share one run. Land (@p flat false): a column whose top is at
  * or below the level horizon row has no land and ends the run. Haze (@p flat
- * true): such a column is a run at the level horizon row. Shared by the three
- * hill layers and the haze. */
+ * true): such a column is a run at the level horizon row. Shared by the land
+ * and the haze. */
 static void cols_merge(const nina_sky_scene_t *s, const float *tops, int ncol, int16_t floor_y,
                        int merge, bool flat, col_px_t *out, uint16_t *n)
 {
@@ -3469,8 +3430,9 @@ static void draw_dot(const dctx_t *c, int cx, int cy, int r, uint32_t color, lv_
     lv_draw_rect(c->layer, &d, &a);
 }
 
-/* Opaque pixel-aligned rectangle x1..x2, y1..y2 inclusive (no anti-aliased edge). */
-static void draw_fill(const dctx_t *c, int x1, int y1, int x2, int y2, uint32_t color)
+/* Pixel-aligned rectangle x1..x2, y1..y2 inclusive (no anti-aliased edge). */
+static void draw_fill(const dctx_t *c, int x1, int y1, int x2, int y2, uint32_t color,
+                      lv_opa_t opa)
 {
     if (x2 < x1 || y2 < y1) {
         return;
@@ -3478,7 +3440,7 @@ static void draw_fill(const dctx_t *c, int x1, int y1, int x2, int y2, uint32_t 
     lv_draw_rect_dsc_t d;
     lv_draw_rect_dsc_init(&d);
     d.bg_color = lv_color_hex(color);
-    d.bg_opa = LV_OPA_COVER;
+    d.bg_opa = opa;
     lv_area_t a;
     a.x1 = x1 + c->ox;
     a.y1 = y1 + c->oy;
@@ -3622,9 +3584,9 @@ static void draw_decor(nina_sky_scene_t *s, const dctx_t *c)
     }
 }
 
-/* The land above the level horizon row: the far hills (the outline itself)
- * as column rectangles with their smoothed edge, then the middle and the
- * near hills in front, the faint lit rim along the outline, and, when the
+/* The land above the level horizon row: everything under the outline in one
+ * flat shade, as column rectangles with their smoothed edge, the lit rim
+ * along the outline, and, when the
  * safety monitor reports unsafe, a dashed line along it. */
 static void draw_land(const nina_sky_scene_t *s, const dctx_t *c)
 {
@@ -3634,36 +3596,46 @@ static void draw_land(const nina_sky_scene_t *s, const dctx_t *c)
     const bool band = s->opts.ground_band_top > 0 && s->opts.ground_band_top < s->h;
     const int vis_end = band ? s->opts.ground_band_top - 1 : s->h - 1;
     const int land_end = (dl->floor_y - 1 < vis_end) ? dl->floor_y - 1 : vis_end;
-    for (int i = 0; i < dl->n_cols; i++) {
-        const col_px_t *k = &dl->cols[i];
-        draw_fill(c, k->x1, k->y, k->x2, land_end, P[PAL_X_LAND_FAR]);
+    /* How solid the land is (sky_land_shade_pct): 100 = opaque, 0 = no fill,
+     * the outline alone. Read here, in the draw, so a change shows on the
+     * next redraw. */
+    int shade = app_config_get()->sky_land_shade_pct;
+    if (shade > 100) {
+        shade = 100;
     }
-    for (int i = 0; i < dl->n_cols_cap; i++) {
-        const col_px_t *k = &dl->cols_cap[i];
-        draw_fill(c, k->x1, 0, k->x2, (k->y < vis_end) ? k->y : vis_end, P[PAL_X_LAND_FAR]);
+    const lv_opa_t land_opa = OPA_PCT(shade);
+    if (shade > 0) {
+        for (int i = 0; i < dl->n_cols; i++) {
+            const col_px_t *k = &dl->cols[i];
+            draw_fill(c, k->x1, k->y, k->x2, land_end, P[PAL_X_LAND_FAR], land_opa);
+        }
+        for (int i = 0; i < dl->n_cols_cap; i++) {
+            const col_px_t *k = &dl->cols_cap[i];
+            draw_fill(c, k->x1, 0, k->x2, (k->y < vis_end) ? k->y : vis_end, P[PAL_X_LAND_FAR],
+                      land_opa);
+        }
     }
-    for (int i = 0; i < dl->n_hz; i++) {
+    /* The smoothing line overlaps the columns, so it is drawn on opaque land
+     * only: blended twice it would show as a darker band.
+     * ponytail: see-through land shows its 6 px column steps under the rim;
+     * draw the land as one masked shape if that ever bothers. */
+    for (int i = 0; shade == 100 && i < dl->n_hz; i++) {
         const seg_px_t *g = &dl->hz[i];
         if (g->y1 - SCN_EDGE_W > vis_end && g->y2 - SCN_EDGE_W > vis_end) {
             continue;
         }
         draw_line(c, g->x1, g->y1, g->x2, g->y2, P[PAL_X_LAND_FAR], SCN_EDGE_W, LV_OPA_COVER, true);
     }
-    for (int i = 0; i < dl->n_cols_mid; i++) {
-        const col_px_t *k = &dl->cols_mid[i];
-        draw_fill(c, k->x1, k->y, k->x2, land_end, P[PAL_X_LAND_MID]);
-    }
-    for (int i = 0; i < dl->n_cols_near; i++) {
-        const col_px_t *k = &dl->cols_near[i];
-        draw_fill(c, k->x1, k->y, k->x2, land_end, P[PAL_LAND]);
-    }
-    if (dl->rim_in) {
+    /* The rim is faint on opaque land and grows to a clear line as the land
+     * fades; see-through land keeps it while the camera glides too. */
+    if (dl->rim_in || shade < 100) {
+        const lv_opa_t rim_opa = OPA_PCT(28 + (100 - shade) * 52 / 100);
         for (int i = 0; i < dl->n_hz; i++) {
             const seg_px_t *g = &dl->hz[i];
             if (g->y1 - 2 > vis_end && g->y2 - 2 > vis_end) {
                 continue;
             }
-            draw_line(c, g->x1, g->y1 - 1, g->x2, g->y2 - 1, dl->rim_rgb, 2, OPA_PCT(28), false);
+            draw_line(c, g->x1, g->y1 - 1, g->x2, g->y2 - 1, dl->rim_rgb, 2, rim_opa, false);
         }
     }
     if (dl->unsafe) {
@@ -3877,7 +3849,7 @@ static void draw_cb(lv_event_t *e)
         draw_line(&c, g->x1, g->y1, g->x2, g->y2, P[PAL_GRASS], g->w, LV_OPA_COVER, g->w > 2);
     }
     if (band) {
-        draw_fill(&c, 0, s->opts.ground_band_top, s->w - 1, bottom - 1, P[PAL_FLOOR_NEAR]);
+        draw_fill(&c, 0, s->opts.ground_band_top, s->w - 1, bottom - 1, P[PAL_FLOOR_NEAR], LV_OPA_COVER);
     }
     /* 8b compass letters and ticks on the ground row */
     draw_compass(s, &c);

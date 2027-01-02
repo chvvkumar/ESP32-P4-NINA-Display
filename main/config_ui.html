@@ -1616,6 +1616,19 @@
       {id:5,label:'Night rail',category:'NINA'},{id:7,label:'Two rings',category:'NINA'},
       {id:8,label:'Horizon',category:'NINA'},{id:9,label:'Horizon (Minimal)',category:'NINA'}
     ];
+    /* The shading card shows only while a Horizon layout (8 or 9) is ticked. */
+    function skyShadeRefresh(){
+      var card=$('sky_land_shade_card');
+      if(!card) return;
+      var on=_lay.some(function(L){return L.vis.indexOf(8)>=0||L.vis.indexOf(9)>=0;});
+      card.style.display=on?'':'none';
+    }
+    function updateSkyShadeReadout(){
+      var el=$('sky_land_shade_pct'), out=$('sky_land_shade_val');
+      if(!el||!out) return;
+      var v=parseInt(el.value,10);
+      out.textContent=v>0?v+'%':'Line only';
+    }
     function layoutValid(id){
       if(_layShape==='round') return id!==1;
       if(_layShape==='square'||_layShape==='landscape') return id!==2&&id!==4;
@@ -1643,6 +1656,7 @@
       });
       var w=$('nina_layout_cycle_wrap_'+i);
       if(w) w.style.display=vis.length>=2?'':'none';
+      skyShadeRefresh();
     }
     /* After a user edit of .vis: fold it back into .all. */
     function layoutSync(i){
@@ -2535,6 +2549,7 @@
         data['nina_layout_'+(li+1)]=ll[0];
         data['nina_layout_cycle_s_'+(li+1)]=layoutCycleValue(li);
       }
+      if($('sky_land_shade_pct')) data.sky_land_shade_pct=parseInt($('sky_land_shade_pct').value,10);
     }
 
     function collectTab_allsky(data){
@@ -3190,6 +3205,7 @@
         _lay[li].cycle=(cy>=15&&cy<=3600)?cy:60;
         var cin=$('nina_layout_cycle_s_'+li); if(cin) cin.value=_lay[li].cycle;
       }
+      if($('sky_land_shade_pct')){ $('sky_land_shade_pct').value=String(data.sky_land_shade_pct!=null?data.sky_land_shade_pct:100); updateSkyShadeReadout(); }
       layoutSplitAll();
       fetchJsonMemo('/api/version').then(function(v){
         _layShape=v.shape||'';

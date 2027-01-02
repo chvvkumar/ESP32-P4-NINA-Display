@@ -88,7 +88,7 @@ extern "C" {
 #define ARP_ORDER_CAPACITY_RETIRED 16
 
 // Current config struct version — bump on every layout change.
-#define APP_CONFIG_VERSION 85
+#define APP_CONFIG_VERSION 86
 
 /* Tiles-config blobs no longer live inside app_config_t (v52 split them out to
  * dedicated NVS string keys "json_tiles"/"ha_tiles"). These bound the value
@@ -652,6 +652,10 @@ typedef struct {
                                        // Stored on every panel shape, read on landscape only.
     uint8_t  moon_layout;              // v85: Moon page layout, same values
     uint8_t  solar_layout;             // v85: Sun page layout, same values
+
+    // Added after v85 (Horizon layouts land shading) -- must stay at end to preserve NVS binary compatibility
+    uint8_t  sky_land_shade_pct;       // v86: NINA layouts 8 and 9, how solid the land under the horizon
+                                       // outline is drawn, 0..100 (default 100). 0 = the outline alone.
 } app_config_t;
 
 /* ── Version 43 config struct — used only for NVS migration to v44 ────── */
@@ -6102,6 +6106,8 @@ _Static_assert(offsetof(app_config_t, goes_layout)  == offsetof(app_config_t, as
                offsetof(app_config_t, moon_layout)  == offsetof(app_config_t, astro_lim_wind_fair) + 2u &&
                offsetof(app_config_t, solar_layout) == offsetof(app_config_t, astro_lim_wind_fair) + 3u,
                "goes/moon/solar_layout must directly follow astro_lim_wind_fair in order (v85 append rule)");
+_Static_assert(offsetof(app_config_t, sky_land_shade_pct) == offsetof(app_config_t, solar_layout) + 1u,
+               "sky_land_shade_pct must directly follow solar_layout (v86 append rule)");
 
 
 

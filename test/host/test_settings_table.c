@@ -524,6 +524,23 @@ int main(void)
               "layouts directly follow the last v84 field");
     }
 
+    printf("11b. Horizon land shading\n");
+    {
+        app_config_t cfg;
+        memset(&cfg, 0xFF, sizeof(cfg));
+        settings_defaults_apply(&cfg);
+        CHECK(cfg.sky_land_shade_pct == 100, "land shading defaults to solid");
+        cfg.sky_land_shade_pct = 0;
+        settings_clamp_apply(&cfg);
+        CHECK(cfg.sky_land_shade_pct == 0, "0 (line only) is kept");
+        cfg.sky_land_shade_pct = 200;
+        CHECK(settings_clamp_apply(&cfg) && cfg.sky_land_shade_pct == 100,
+              "land shading above 100 is clamped");
+        CHECK(offsetof(app_config_t, sky_land_shade_pct) ==
+                  offsetof(app_config_t, solar_layout) + 1,
+              "land shading directly follows the last v85 field");
+    }
+
     /* ── 12. ADS-B view 3 (Radar Scope with aircraft list) ──
      * Legal on every panel shape: a panel that cannot draw it shows the Radar
      * Scope and keeps the stored 3. */

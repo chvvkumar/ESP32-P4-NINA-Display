@@ -3511,6 +3511,20 @@ static void migrate_from_v81(const void *raw, size_t raw_size, app_config_t *cfg
     ESP_LOGI(TAG, "Migrated config from v81 to v%d", APP_CONFIG_VERSION);
 }
 
+/* --- v85 -> v86 migration: appends sky_land_shade_pct. The prefix through
+ * solar_layout is the v85 layout byte for byte; the v85 struct had no tail
+ * padding, so the v86 blob is larger. --- */
+static void migrate_from_v85(const void *raw, size_t raw_size, app_config_t *cfg)
+{
+    set_defaults(cfg);
+    size_t v85_size = offsetof(app_config_t, sky_land_shade_pct);
+    size_t copy = raw_size < v85_size ? raw_size : v85_size;
+    memcpy(cfg, raw, copy);
+    cfg->sky_land_shade_pct = 100;
+    cfg->config_version = APP_CONFIG_VERSION;
+    ESP_LOGI(TAG, "Migrated config from v85 to v%d", APP_CONFIG_VERSION);
+}
+
 /* --- v84 -> v85 migration: appends goes_layout, moon_layout and solar_layout.
  * The prefix through astro_lim_wind_fair is the v84 layout byte for byte. The
  * three new bytes fill what was trailing padding in the v84 struct, so a v84
@@ -4637,6 +4651,13 @@ void app_config_init(void) {
             nvs_commit(handle);
         }
         /* tiles_loaded stays false -> tail loads "json_tiles"/"ha_tiles" keys */
+    } else if (version_check == 85) {
+        /* v85 -> v86: appended sky_land_shade_pct. tiles_loaded stays false:
+         * the tiles already live in NVS keys. */
+        migrate_from_v85(raw, stored_size, &s_config);
+        validate_config(&s_config);
+        nvs_set_blob(handle, "config", &s_config, sizeof(app_config_t));
+        nvs_commit(handle);
     } else if (version_check == 84) {
         /* v84 -> v85: appended goes_layout, moon_layout and solar_layout.
          * tiles_loaded stays false: the tiles already live in NVS keys. */

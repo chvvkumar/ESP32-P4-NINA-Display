@@ -357,7 +357,7 @@ static inline const char *sky_compass_label(int az_deg, char *buf, size_t n, int
     return buf;
 }
 
-/* ---- hills ------------------------------------------------------------------ */
+/* ---- noise ------------------------------------------------------------------ */
 
 /* Integer mix to [0, 1). */
 static inline float sky_hash01(uint32_t n)
@@ -387,15 +387,3 @@ static inline float sky_vnoise_wrap(float az_deg, int cells, uint32_t seed)
     return a + (b - a) * f;
 }
 
-/* Hill height fraction (of the floor-to-outline height) at an azimuth.
- * layer 1 = middle hills, 2 = near hills; result 0.05..0.9. */
-static inline float sky_hill_frac(float az_deg, int layer)
-{
-    const float n144 = sky_vnoise_wrap(az_deg, 144, 144u);
-    if (layer == 2) {
-        const float n45 = sky_vnoise_wrap(az_deg, 45, 45u);
-        return sky_nm_clampf(0.22f + 0.20f * (n45 - 0.5f) + 0.06f * (n144 - 0.5f), 0.05f, 0.9f);
-    }
-    const float n19 = sky_vnoise_wrap(az_deg, 19, 19u);
-    return sky_nm_clampf(0.55f + 0.44f * (n19 - 0.5f) + 0.06f * (n144 - 0.5f), 0.05f, 0.9f);
-}

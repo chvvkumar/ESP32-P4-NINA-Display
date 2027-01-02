@@ -153,6 +153,7 @@
     INT_RESET (goes_layout,                  "goes_layout",                  0,     0,     1) \
     INT_RESET (moon_layout,                  "moon_layout",                  0,     0,     1) \
     INT_RESET (solar_layout,                 "solar_layout",                 0,     0,     1) \
+    INT       (sky_land_shade_pct,           "sky_land_shade_pct",           100,   0,     100)   /* v86 Horizon layouts: how solid the land under the horizon outline is, percent; 0 = the outline alone */ \
     INT       (moon_flip_u,                  "moon_flip_u",                  0,     0,     1) \
     INT       (moon_flip_v,                  "moon_flip_v",                  0,     0,     1) \
     FLT       (moon_roll_offset,             "moon_roll_offset",             -7.0f, -180.0f,180.0f) \

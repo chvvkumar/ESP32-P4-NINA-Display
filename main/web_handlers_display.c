@@ -107,6 +107,14 @@ void config_trigger_side_effects(const app_config_t *old_cfg, const app_config_t
             }
         }
     }
+    /* Horizon layouts land shading: the scene reads it while drawing, so a
+     * redraw is all it takes. */
+    if (new_cfg->sky_land_shade_pct != old_cfg->sky_land_shade_pct) {
+        if (bsp_display_lock(LVGL_LOCK_TIMEOUT_MS)) {
+            lv_obj_invalidate(lv_screen_active());
+            bsp_display_unlock();
+        }
+    }
     /* Demo mode is a connection/data override (issue 12): a live toggle changes
      * the connection picture, so force a topology re-resolve on the next tick. */
     if (new_cfg->demo_mode != old_cfg->demo_mode) {

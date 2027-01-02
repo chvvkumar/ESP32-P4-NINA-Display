@@ -17,8 +17,8 @@
  * one strip at full night), haze, stars, star patterns near the target and
  * the pole marker, the Moon (glow, disc, lit part), the target's path (travelled
  * part quiet, part to come bright amber, a solid stretch for the time left),
- * the rise, set and flip marks, the target marker, three
- * hill layers over the horizon outline (plus layout 8's ground band), compass
+ * the rise, set and flip marks, the target marker, the
+ * land under the horizon outline in one flat shade (plus layout 8's ground band), compass
  * letters and ticks, the sweep arc of a pier-side change, the telescope (contact
  * shadow, then the solid rig model of sky_rig_draw.h replayed as primitives), the
  * slew trail, the beam to where it aims in the filter colour, the finish pulse,

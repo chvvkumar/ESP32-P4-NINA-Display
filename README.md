@@ -20,10 +20,10 @@
   <img src="https://img.shields.io/badge/dynamic/json?url=https://raw.githubusercontent.com/chvvkumar/ESP32-P4-NINA-Display/badges/firmware-metrics.json&query=$.ota_size&label=OTA%20Binary&logo=chip&color=green" alt="OTA Size">
 </p>
 
-A touchscreen dashboard for [N.I.N.A. astrophotography software](https://nighttime-imaging.eu/), built for the Waveshare ESP32-P4 touch panels: the square 4B and the round 3.4C and 4C. Support for the landscape 7B (1024x600) is in development. It polls the [ninaAPI Advanced plugin](https://github.com/christian-photo/ninaAPI) over HTTP and WebSocket and shows live session data for up to three NINA computers: exposure arcs, guiding RMS, filter status, sequence progress, power draw, and a Summary page across all instances. Beyond NINA it runs a clock page with weather, a full-screen 3D moon page, a Spotify Now Playing screen, an AllSky environmental panel, GOES satellite, Solar and custom image pages, an animated Weather Radar loop, a Cloud Cover satellite loop, JSON Display and Home Assistant tile pages, an OctoPrint 3D printer page, and an ADS-B page for aircraft overhead. Voice alerts through the onboard speaker announce threshold breaches, connection changes and session events.
+A touchscreen dashboard for [N.I.N.A. astrophotography software](https://nighttime-imaging.eu/), built for the Waveshare ESP32-P4 touch panels: the square 4B, the round 3.4C and 4C, and the landscape 7 inch 7B. It polls the [ninaAPI Advanced plugin](https://github.com/christian-photo/ninaAPI) over HTTP and WebSocket and shows live session data for up to three NINA computers: exposure arcs, guiding RMS, filter status, sequence progress, power draw, and a Summary page across all instances. Beyond NINA it runs a clock page with weather, a full-screen 3D moon page, a Spotify Now Playing screen, an AllSky environmental panel, GOES satellite, Solar and custom image pages, an animated Weather Radar loop, a Cloud Cover satellite loop, JSON Display and Home Assistant tile pages, an OctoPrint 3D printer page, and an ADS-B page for aircraft overhead. Voice alerts through the onboard speaker announce threshold breaches, connection changes and session events.
 
 <p align="center">
-  <img src="images/boards_hero.jpg" alt="Round and square panels running side by side" width="900">
+  <img src="images/boards_hero.jpg" alt="Round, square and landscape panels running side by side" width="900">
 </p>
 
 <table align="center">
@@ -69,15 +69,22 @@ A touchscreen dashboard for [N.I.N.A. astrophotography software](https://nightti
 
 ## Hardware
 
-Three Waveshare ESP32-P4 touch panels are supported and tested. All three run the same features; the pages adapt to the panel shape and size.
+Four Waveshare ESP32-P4 touch panels are supported. All four run the same features; the pages adapt to the panel shape and size. The 4B, 3.4C and 4C are tested. The 7B is the newest: it runs on the author's board, and not every page has been checked on it yet.
 
 | Board | Panel | Firmware |
 |-------|-------|----------|
 | [ESP32-P4-WIFI6-Touch-LCD-4B](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-4b.htm?sku=31416) | Square, 720x720 | `nina-display-*.bin` |
 | [ESP32-P4-WIFI6-Touch-LCD-3.4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31523) | Round, 3.4 inch, 800x800 | `nina-display-round-*.bin` |
 | [ESP32-P4-WIFI6-Touch-LCD-4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31522) | Round, 4 inch, 720x720 | `nina-display-round-*.bin` |
+| [ESP32-P4-WIFI6-Touch-LCD-7B](https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B) | Landscape, 7 inch, 1024x600 | `nina-display-landscape-*.bin` |
 
-The [ESP32-P4-WIFI6-Touch-LCD-7B](https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B) (landscape, 7 inch, 1024x600) is in development and not yet verified on hardware. It has no release download; [build it from source](#building-from-source). Do not flash a square or round image on the 7B: those builds drive GPIO 26 and 27, which the 7B wires to RS485.
+The 7B differs from the other three boards in ways that matter when you flash it:
+
+- It uses ESP32-P4 chip revision 3.x; the other boards use an earlier revision. The landscape files do not start on the 4B, 3.4C or 4C.
+- Never flash a square or round file on the 7B. Those builds drive GPIO 26 and 27 as backlight and display reset, and the 7B wires those pins to RS485.
+- The web flasher works on it. Command-line esptool must be version 5.3 or newer.
+- The screen is used in landscape only. It can be turned upside down, not to portrait.
+- Releases published before 7B support was added carry no landscape files. If the release you picked has none, choose a newer one or [build it from source](#building-from-source).
 
 One round build serves both round boards, so there is no separate 3.4C and 4C download. A round device assumes the 3.4C panel. On a 4C, set Panel Size once after flashing, on Device > Display > Hardware, then restart the device. The setting is stored outside the normal configuration and survives a factory reset. Square boards do not show the control.
 
@@ -86,17 +93,20 @@ Uploading the wrong firmware family is refused: the device checks the image befo
 Optional printable stands:
 
 - 4B square: a [stand](https://www.thingiverse.com/thing:7321463) designed by [@chicago925](https://github.com/chicago925) ([#116](https://github.com/chvvkumar/ESP32-P4-NINA-Display/issues/116)), and a [desk mount](https://www.printables.com/model/1784141-waveshare-esp32-p4-wifi6-touch-lcd-4b-mount) designed by the author.
-- 3.4C round: a [desk stand](https://www.printables.com/model/1352883-desk-stand-for-waveshare-esp32-p4-wifi6-touch-lcd).
-- 4C round: a [desk stand](https://www.printables.com/model/1520845-desk-stand-for-waveshare-esp32-p4-wifi6-touch-lcd).
+- 3.4C round: a [desk stand](https://www.printables.com/model/1352883-desk-stand-for-waveshare-esp32-p4-wifi6-touch-lcd) designed by the author.
+- 4C round: a [desk stand](https://www.printables.com/model/1520845-desk-stand-for-waveshare-esp32-p4-wifi6-touch-lcd) designed by the author.
+- 7B landscape: a [desk stand](https://www.printables.com/model/1977781-waveshare-esp32-p4-wifi6-touch-lcd-7b-desk-stand) designed by the author.
 
 <table align="center">
   <tr>
     <td align="center"><img src="images/3d_printed_stand.jpg" alt="Printed stand holding the square display" width="420"></td>
     <td align="center"><img src="images/round_stand.jpg" alt="Printed stand for the round displays" width="420"></td>
+    <td align="center"><img src="images/landscape_stand.jpg" alt="Printed stand for the 7B, seen from behind" width="420"></td>
   </tr>
   <tr>
     <td align="center"><em>4B square</em></td>
     <td align="center"><em>3.4C and 4C round</em></td>
+    <td align="center"><em>7B landscape</em></td>
   </tr>
 </table>
 
@@ -108,12 +118,23 @@ Optional printable stands:
   <img src="images/NINA_Plugin.jpg" alt="ninaAPI plugin in the N.I.N.A. plugin manager" width="720">
 </p>
 
-2. Download the factory binary for your board from the [Releases page](https://github.com/chvvkumar/ESP32-P4-NINA-Display/releases): `nina-display-factory.bin` for the square 4B, `nina-display-round-factory.bin` for the round 3.4C and 4C. Each release lists the file for every board. No build environment is needed: open the [ESP Web Flasher](https://espressif.github.io/esptool-js/) in a Chromium-based browser, connect the board over USB, and flash the file at address `0x0000`.
+2. Download the factory binary for your board from the [Releases page](https://github.com/chvvkumar/ESP32-P4-NINA-Display/releases): `nina-display-factory.bin` for the square 4B, `nina-display-round-factory.bin` for the round 3.4C and 4C, `nina-display-landscape-factory.bin` for the 7B. Each release lists the file for every board. No build environment is needed: open the [ESP Web Flasher](https://espressif.github.io/esptool-js/) in a Chromium-based browser, connect the board over USB, and flash the file at address `0x0000`.
+
+   The web flasher works on all four boards. If you flash the 7B with command-line esptool instead, use version 5.3 or newer.
 
 3. Later updates arrive over the air: Device > System > Firmware checks GitHub releases on a chosen channel (stable, pre-release or alpha) and installs them, or flashes a `.bin` you upload from your computer. If a new firmware fails to boot, the bootloader rolls back to the previous one.
 
 > [!NOTE]
-> If the board warns about outdated esp-hosted co-processor firmware, flash [`firmware/merged-flash.bin`](firmware/) to the ESP32-P4 at address `0x0000`. It updates the ESP32-C6 WiFi co-processor over the internal link and shows progress on screen. When it finishes, flash the factory binary for your board again.
+> If the board warns about outdated esp-hosted co-processor firmware, flash the update file for your board from [`firmware/`](firmware/) to the ESP32-P4 at address `0x0000`. It updates the ESP32-C6 WiFi co-processor over the internal link and shows progress on screen. It replaces the display firmware, so when it finishes, flash the factory binary for your board again.
+>
+> | Board | Update file |
+> |-------|-------------|
+> | 4B square | `merged-flash.bin` |
+> | 3.4C round | `merged-flash-round-3.4c.bin` |
+> | 4C round | `merged-flash-round-4c.bin` |
+> | 7B landscape | `merged-flash-landscape.bin` |
+>
+> Use only the file for your board. The 7B file does not start on the other boards, and theirs do not start on the 7B. All four install esp-hosted 2.13.1. Earlier builds of the 4B and 7B files have run on hardware; the two round files are built and not yet run on a board.
 
 ## First-Time Setup
 
@@ -218,13 +239,13 @@ Polling: the visible instance is polled every 5 s by default (1-10 s); the other
 Each instance page can also use one of a few alternate layouts, chosen per instance in Pages > N.I.N.A. by ticking layouts and dragging them into order, with a time on each layout in seconds (15 to 3600, default 60). One ticked layout stays fixed; two or more make the page switch between them in list order while that page is on screen, restarting at the first after a reboot. A panel only offers the designs it can draw, and a design picked on the other panel shape is kept and used again if the panel is ever swapped.
 
 - **Dashboard** (default): the grid described above, with the exposure arc, guider, focuser and sequence tiles. On a round panel, Dashboard also fills the circle with the captured image the same way Halo and Orbit do, keeping its familiar dials for its own readings view.
-- **Image-forward** (square panels only): the captured image fills the middle of the screen, with the target name and exposure progress above it and the guiding, timing and filter readings below. Tap the image to open the full-screen preview.
+- **Image-forward** (square and landscape panels): the captured image fills the middle of the screen, with the target name and exposure progress above it and the guiding, timing and filter readings below. Tap the image to open the full-screen preview.
 - **Halo** (round panels only): the captured image fills the whole circle, with a safety icon at the top and an exposure ring running around the rim just outside it, and the rest of the readings on a plate across the middle of the picture.
 - **Orbit** (round panels only): the captured image fills the whole circle the same way, with the readings arranged between two rings instead of a plate: an outer ring marks each completed exposure and an inner ring shows exposure progress around the numbers at the centre.
-- **Night rail** (both panel shapes): a readings-only design with the exposure progress on one horizontal rail and the sub blocks lined up under it; on a round panel it still shows the captured image behind the readings, the same way Halo and Orbit do.
-- **Two rings** (both panel shapes): the exposure progress is drawn as an outer ring with the sub blocks as a ring inside it, and the rest of the readings arranged around them.
-- **Horizon** (both panel shapes): a fully 3D night scene of your own back yard, described below, with one calm readout of the target, RMS, elapsed seconds, HFR, filter, count and flip time on the ground band at the bottom.
-- **Horizon (Minimal)** (both panel shapes): the same 3D scene with the words placed next to the things they describe: the flip time at the flip mark on the path, the target name and the exposure count in the bottom corners.
+- **Night rail** (every panel shape): a readings-only design with the exposure progress on one horizontal rail and the sub blocks lined up under it; on a round panel it still shows the captured image behind the readings, the same way Halo and Orbit do.
+- **Two rings** (every panel shape): the exposure progress is drawn as an outer ring with the sub blocks as a ring inside it, and the rest of the readings arranged around them.
+- **Horizon** (every panel shape): a fully 3D night scene of your own back yard, described below, with one calm readout of the target, RMS, elapsed seconds, HFR, filter, count and flip time on the ground band at the bottom.
+- **Horizon (Minimal)** (every panel shape): the same 3D scene with the words placed next to the things they describe: the flip time at the flip mark on the path, the target name and the exposure count in the bottom corners.
 
 The two sky scene designs are not a picture and not a diagram: they are a real 3D view of a night sky over your own back yard, drawn from the actual angles and the actual time. The sky follows the Sun: it is plain dark at night, and at dusk and dawn it lightens with a warm glow on the side where the Sun is. Real bright stars sit where they are in the sky and turn as the night goes on, a small marker shows the celestial pole, and the stars near your target are joined into their constellation pattern. The Moon is drawn where it is, with its phase and a soft glow, and nearby faint stars fade out. The hills around the scene are your own horizon from the N.I.N.A. profile, drawn in three layers with the compass letters N, E, S and W along the ground. The telescope stands on its pier in the pose the mount reports, drawn as a solid model of the rig, with a thin beam in the current filter colour to the spot in the sky it is aimed at. The dashed arc is the target's path across the sky tonight, from where it rises over your horizon to where it sets behind it. A solid stretch of the path shows how much time is left on the target, dots mark each finished exposure, and a tick marks where the meridian flip will happen. The target sits on the path where it is now inside one ring. The ring is round and calm while guiding is good and turns wavy and brighter when guiding is poor, and the exposure progress runs around it as an arc. The target dot softens when the stars are getting larger (high HFR). A few short animations mark events: when a picture finishes, a pulse runs down the beam and the new dot flares once; when the telescope slews, a faint trail follows the aim point; when the mount flips sides, the telescope swings smoothly through the pole with a fading arc. When the safety monitor reports unsafe, the skyline turns red and dashed, the scene is tinted, and the word Unsafe appears at the top. Nothing moves while the scene is idle. The view is a camera, not a flat projection: it starts behind the telescope looking north and the display flies it round to look along the path while imaging, so the telescope, the sky and the horizon stay in true relation to each other. Neither design shows the captured image and neither has a tap cycle.
 
@@ -580,7 +601,7 @@ curl -H "X-Auth-Password: <password>" -o screenshot.jpg http://<device-ip>/api/s
 
 ## Building from Source
 
-Standard ESP-IDF 5.5.2 project. Each panel shape is a separate build. On Windows, `build_firmware.ps1 -Family square`, `-Family round` and `-Family landscape` build the three families and can push an OTA update to one or more devices. With `-OTA`, a round or landscape build requires `-Devices`, because the default device is a square panel. With plain ESP-IDF:
+Standard ESP-IDF 5.5.7 project. Each panel shape is a separate build. On Windows, `build_firmware.ps1 -Family square`, `-Family round` and `-Family landscape` build the three families and can push an OTA update to one or more devices. With `-OTA`, a round or landscape build requires `-Devices`, because the default device is a square panel. With plain ESP-IDF:
 
 ```
 idf.py -B build_square -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.square" -DSDKCONFIG=build_square/sdkconfig build
@@ -588,14 +609,14 @@ idf.py -B build_round  -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaul
 idf.py -B build_landscape -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.landscape" -DSDKCONFIG=build_landscape/sdkconfig build
 ```
 
-The `landscape` build targets the 7B, which is in development. It is built for ESP32-P4 silicon revision 3.0 or later.
+The `landscape` build targets the 7B and ESP32-P4 chip revision 3.0 or later. The `square` and `round` builds target earlier revisions. Each family's `sdkconfig.defaults.<family>` file pins its revision.
  See `CLAUDE.md` for the architecture, task layout and configuration conventions.
 
 ## Troubleshooting
 
 - The `NINA-DISPLAY` access point does not appear: the AP is only on while the device has no WiFi connection. If the display is already on your network, open its address instead.
 - The OTA said success but nothing changed: compare the version and behavior after reboot; a firmware that crashes or resets before it finishes booting is rolled back to the previous slot. Flash the factory binary over USB if the device stays on the old version.
-- The board warns about outdated esp-hosted co-processor firmware: flash `firmware/merged-flash.bin` at `0x0000`, wait for the on-screen progress to finish, then flash the factory binary again.
+- The board warns about outdated esp-hosted co-processor firmware: flash the update file for your board (table under [Installation](#installation)) at `0x0000`, wait for the on-screen progress to finish, then flash the factory binary again.
 - NINA shows offline although the PC is reachable: confirm the ninaAPI Advanced plugin is installed and enabled, that it listens on port 1888, and that the Windows firewall allows the port.
 - Lost the admin password: on the device, swipe to Settings > System and select Factory Reset. This erases all settings.
 
@@ -603,7 +624,7 @@ The `landscape` build targets the 7B, which is in development. It is built for E
 
 - [Christian Palm](https://github.com/christian-photo) for the [ninaAPI Advanced plugin](https://github.com/christian-photo/ninaAPI).
 - [@chicago925](https://github.com/chicago925) for the 3D printed stand ([#116](https://github.com/chvvkumar/ESP32-P4-NINA-Display/issues/116)).
-- Waveshare for the ESP32-P4-WIFI6-Touch-LCD-4B, 3.4C and 4C board support packages.
+- Waveshare for the ESP32-P4-WIFI6-Touch-LCD-4B, 3.4C, 4C and 7B board support packages.
 - [LVGL](https://lvgl.io/) and [stb_image](https://github.com/nothings/stb).
 - NASA GIBS and EUMETSAT EUMETView for the Cloud Cover imagery, NASA SDO and SOHO for the solar imagery, NOAA GOES SUVI (rendered by Helioviewer) for the extreme-UV solar bands, NOAA and the NWS for radar and GOES imagery, RainViewer and NASA GIBS for the worldwide Weather Radar map, and Open-Meteo, OpenWeatherMap and Weather Underground for weather data.
 - Espressif esp-hosted and esp_wifi_remote for the ESP32-C6 WiFi link, [tgx](https://github.com/vindar/tgx) for the moon sphere renderer, and SVOX Pico TTS (esp-picotts) for the voice clips.

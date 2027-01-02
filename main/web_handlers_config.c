@@ -720,6 +720,7 @@ static const backup_field_t s_backup_fields[] = {
     {"goes_layout",                "GOES Layout",          "GOES", false, false},    /* v85 */
     {"moon_layout",                "Moon Layout",          "Moon", false, false},    /* v85 */
     {"solar_layout",               "Solar Layout",         "Solar", false, false},   /* v85 */
+    {"sky_land_shade_pct",         "Horizon Land Shading", "Nodes & Data", false, false},   /* v86 */
     {"moon_drag_light_mode",       "Moon Drag Lighting",   "Moon", false, false},
     {"goes_vflip",                 "GOES Flip Vertical",   "GOES", false, false},
     {"goes_hflip",                 "GOES Flip Horizontal", "GOES", false, false},
