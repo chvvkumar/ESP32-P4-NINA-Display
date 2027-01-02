@@ -71,12 +71,12 @@ A touchscreen dashboard for [N.I.N.A. astrophotography software](https://nightti
 
 Four Waveshare ESP32-P4 touch panels are supported. All four run the same features; the pages adapt to the panel shape and size. The 4B, 3.4C and 4C are tested. The 7B is the newest: it runs on the author's board, and not every page has been checked on it yet.
 
-| Board | Panel | Firmware |
-|-------|-------|----------|
-| [ESP32-P4-WIFI6-Touch-LCD-4B](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-4b.htm?sku=31416) | Square, 720x720 | `nina-display-*.bin` |
-| [ESP32-P4-WIFI6-Touch-LCD-3.4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31523) | Round, 3.4 inch, 800x800 | `nina-display-round-*.bin` |
-| [ESP32-P4-WIFI6-Touch-LCD-4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31522) | Round, 4 inch, 720x720 | `nina-display-round-*.bin` |
-| [ESP32-P4-WIFI6-Touch-LCD-7B](https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B) | Landscape, 7 inch, 1024x600 | `nina-display-landscape-*.bin` |
+| Board | Panel | First flash over USB | Later updates |
+|-------|-------|----------------------|---------------|
+| [ESP32-P4-WIFI6-Touch-LCD-4B](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-4b.htm?sku=31416) | Square, 720x720 | `nina-display-factory.bin` | `nina-display-ota.bin` |
+| [ESP32-P4-WIFI6-Touch-LCD-3.4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31523) | Round, 3.4 inch, 800x800 | `nina-display-round-factory.bin` | `nina-display-round-ota.bin` |
+| [ESP32-P4-WIFI6-Touch-LCD-4C](https://www.waveshare.com/esp32-p4-wifi6-touch-lcd-3.4c.htm?sku=31522) | Round, 4 inch, 720x720 | `nina-display-round-factory.bin` | `nina-display-round-ota.bin` |
+| [ESP32-P4-WIFI6-Touch-LCD-7B](https://docs.waveshare.com/ESP32-P4-WIFI6-Touch-LCD-7B) | Landscape, 7 inch, 1024x600 | `nina-display-landscape-factory.bin` | `nina-display-landscape-ota.bin` |
 
 The 7B differs from the other three boards in ways that matter when you flash it:
 
@@ -84,7 +84,7 @@ The 7B differs from the other three boards in ways that matter when you flash it
 - Never flash a square or round file on the 7B. Those builds drive GPIO 26 and 27 as backlight and display reset, and the 7B wires those pins to RS485.
 - The web flasher works on it. Command-line esptool must be version 5.3 or newer.
 - The screen is used in landscape only. It can be turned upside down, not to portrait.
-- Releases published before 7B support was added carry no landscape files. If the release you picked has none, choose a newer one or [build it from source](#building-from-source).
+- Its files are so far published only in the alpha pre-release, [`snd-alpha`](https://github.com/chvvkumar/ESP32-P4-NINA-Display/releases/tag/snd-alpha). The stable release v2.0.31 and everything before it carry no landscape files. Until a stable release includes them, download from `snd-alpha` and set the update channel on the device to alpha (Device > System > Firmware), or [build from source](#building-from-source).
 
 One round build serves both round boards, so there is no separate 3.4C and 4C download. A round device assumes the 3.4C panel. On a 4C, set Panel Size once after flashing, on Device > Display > Hardware, then restart the device. The setting is stored outside the normal configuration and survives a factory reset. Square boards do not show the control.
 
@@ -118,7 +118,7 @@ Optional printable stands:
   <img src="images/NINA_Plugin.jpg" alt="ninaAPI plugin in the N.I.N.A. plugin manager" width="720">
 </p>
 
-2. Download the factory binary for your board from the [Releases page](https://github.com/chvvkumar/ESP32-P4-NINA-Display/releases): `nina-display-factory.bin` for the square 4B, `nina-display-round-factory.bin` for the round 3.4C and 4C, `nina-display-landscape-factory.bin` for the 7B. Each release lists the file for every board. No build environment is needed: open the [ESP Web Flasher](https://espressif.github.io/esptool-js/) in a Chromium-based browser, connect the board over USB, and flash the file at address `0x0000`.
+2. Download the factory binary for your board from the [Releases page](https://github.com/chvvkumar/ESP32-P4-NINA-Display/releases): `nina-display-factory.bin` for the square 4B, `nina-display-round-factory.bin` for the round 3.4C and 4C, `nina-display-landscape-factory.bin` for the 7B (for now in the `snd-alpha` pre-release only, see [Hardware](#hardware)). Each release lists the file for every board. No build environment is needed: open the [ESP Web Flasher](https://espressif.github.io/esptool-js/) in a Chromium-based browser, connect the board over USB, and flash the file at address `0x0000`.
 
    The web flasher works on all four boards. If you flash the 7B with command-line esptool instead, use version 5.3 or newer.
 
