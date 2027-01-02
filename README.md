@@ -129,10 +129,10 @@ Optional printable stands:
 >
 > | Board | Update file |
 > |-------|-------------|
-> | 4B square | `merged-flash.bin` |
-> | 3.4C round | `merged-flash-round-3.4c.bin` |
-> | 4C round | `merged-flash-round-4c.bin` |
-> | 7B landscape | `merged-flash-landscape.bin` |
+> | 4B square | `update-C6-ESP32-P4-WIFI6-Touch-LCD-4B.bin` |
+> | 3.4C round | `update-C6-ESP32-P4-WIFI6-Touch-LCD-3.4C.bin` |
+> | 4C round | `update-C6-ESP32-P4-WIFI6-Touch-LCD-4C.bin` |
+> | 7B landscape | `update-C6-ESP32-P4-WIFI6-Touch-LCD-7B.bin` |
 >
 > Use only the file for your board. The 7B file does not start on the other boards, and theirs do not start on the 7B. All four install esp-hosted 2.13.1. Earlier builds of the 4B and 7B files have run on hardware; the two round files are built and not yet run on a board.
 
