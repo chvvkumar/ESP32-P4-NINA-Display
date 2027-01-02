@@ -411,8 +411,8 @@ struct nina_sky_scene_s {
     bool     easing;
     int64_t  ease_t0_us;
     sky_axis_t ease_from;         /* the drawn axis state when the ease began */
-    sky_axis_t disp_axis;         /* the axis state drawn by the last projection */
-    sky_pose_t disp_pose;         /* and its pose */
+    sky_axis_t disp_axis;         /* the axis state behind the last projection */
+    sky_pose_t disp_pose;         /* and its pose as drawn */
     bool     have_disp;           /* both are a live (not rest) pose */
     struct { float a0, acc, last, r; int64_t end_us; bool on; } sweep;   /* degrees, px */
 
@@ -2046,7 +2046,7 @@ static void project(nina_sky_scene_t *s)
     project_pulse(s, now_us);
 
     /* The word Unsafe: top centre, lower on a round panel (below the amber
-     * "Last update" badge). Its box is a mark for layout 9's words. Left out,
+     * "Last update" badge). Its box is a mark for a layout's words. Left out,
      * the box stays empty and neither the draw pass nor the mark test sees it. */
     if (s->unsafe && !s->opts.no_unsafe_word) {
         const lv_font_t *font = &lv_font_montserrat_22;
@@ -2065,8 +2065,9 @@ static void project(nina_sky_scene_t *s)
  * the live pose of the displayed aim, or, for SKY_POLE_EASE_MS after a change
  * of pier side, the pose part way from the one drawn when it began to the live
  * one, through the pole. Stores the drawn axis state and pose, which the next
- * ease, the trail and the sweep start from. Needs a site. In a panorama the
- * tube is turned to the drawn place of the aim, where its beam must end. */
+ * ease, the trail and the sweep start from. Needs a site. The mount solution
+ * always comes from the true aim; a panorama then turns the finished pose so
+ * that the beam ends on the drawn place of the aim. */
 static sky_pose_t pose_now(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t now_us, bool *parked)
 {
     if (s->at_park || !s->pointing_valid || !s->have_aim_disp) {
@@ -2076,8 +2077,7 @@ static sky_pose_t pose_now(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t no
         return sky_mount_rest_pose(s->lat);
     }
     *parked = false;
-    const sky_v3_t tube = s->opts.panorama ? sky_pano_aim(&s->pano, cam, s->aim_disp) : s->aim_disp;
-    sky_pose_t pose = sky_mount_pose(s->lat, tube, (sky_pier_t)s->pier,
+    sky_pose_t pose = sky_mount_pose(s->lat, s->aim_disp, (sky_pier_t)s->pier,
                                      s->have_target ? s->ha_now : 1.0f);
     sky_axis_t ax = sky_axis_from_pose(&pose, s->lat);
     if (s->easing) {
@@ -2088,6 +2088,9 @@ static sky_pose_t pose_now(nina_sky_scene_t *s, const sky_cam_t *cam, int64_t no
         }
     }
     s->disp_axis = ax;
+    if (s->opts.panorama) {
+        pose = sky_pano_pose(&s->pano, cam, pose);
+    }
     s->disp_pose = pose;
     s->have_disp = true;
     return pose;

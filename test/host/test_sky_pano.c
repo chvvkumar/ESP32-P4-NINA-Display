@@ -7,6 +7,7 @@
  * never sets, passes close to the zenith, or belongs to a southern site.
  */
 #include "sky_pano.h"
+#include "sky_rig_model.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -203,12 +204,122 @@ static void test_paths(void)
                walk_path("dec -30.9 lat -33.9", -33.9f, -30.9f, 0.0f) <= 2);
 }
 
+/* ---- side of the pier ------------------------------------------------------ */
+
+#define PIER_LAT 38.76f
+
+/* How far right of the mount head the telescope tube is drawn, px. */
+static float tube_right_px(const sky_cam_t *cam, const sky_pose_t *pose)
+{
+    float hx = 0.0f, hy = 0.0f, tx = 0.0f, ty = 0.0f;
+    const sky_v3_t saddle = sky_rig_model_saddle(pose, SKY_RIG_SCALE);
+    if (!sky_cam_screen(cam, sky_cam_point(cam, sky_rig_model_head()), &hx, &hy)) return 0.0f;
+    if (!sky_cam_screen(cam, sky_cam_point(cam, saddle), &tx, &ty)) return 0.0f;
+    return tx - hx;
+}
+
+/* The camera the scene fits for a target, as goal_compute() does it. */
+static sky_cam_t fit_cam(const sky_frame_t *fr, float dec, float ha, const sky_pose_t *pose, float floor_max)
+{
+    sky_path_t path;
+    int8_t flat[SKY_HORIZON_N];
+    sky_v3_t dirs[SKY_PATH_N + 1], pts[SKY_RIG_FIT_N];
+    sky_cam_pose_t goal;
+    sky_cam_t cam;
+    memset(flat, 0, sizeof flat);
+    sky_path_build(&path, dec, PIER_LAT, ha, flat, true);
+    int n = sky_path_up_dirs(&path, dirs, SKY_PATH_N);
+    dirs[n++] = pose->tube;
+    const int np = sky_rig_model_fit_points(pose, SKY_RIG_SCALE, pts);
+    sky_cam_fit(&goal, sky_cam_up_yaw(&path, dec, PIER_LAT), fr, dirs, n, pts, np,
+                SKY_PITCH_MAX_DEG, floor_max);
+    sky_cam_setup(&cam, &goal, fr);
+    return cam;
+}
+
+static sky_frame_t frame_of(int w, int h, bool round, int band)
+{
+    sky_frame_t f;
+    memset(&f, 0, sizeof f);
+    f.round = round;
+    f.px = 0.5f * (float)w;
+    f.y1 = (float)band;
+    if (round) {
+        f.cx = f.cy = f.px;
+        f.r = f.px - 8.0f;
+        f.py = band ? 0.5f * (8.0f + (float)band) : f.px;
+    } else {
+        f.x0 = f.y0 = 24.0f;
+        f.x1 = (float)(w - 24);
+        if (!band) f.y1 = (float)(h - 24);
+        f.py = 0.5f * (f.y0 + f.y1);
+        if (w > h) f.zoom_half = 0.425f * (float)w;
+    }
+    return f;
+}
+
+/* The true pose, then every view that draws it. All cases look north, so east
+ * is right: NINA's pierEast is the telescope east of the pier while it points
+ * above the pole or to the south, and west of it below the pole. */
+static void test_pier_side(void)
+{
+    static const struct { const char *name; float alt, az; sky_pier_t side; int right; } T[] = {
+        { "west of the meridian, pierEast",  40.0f, 290.0f, SKY_PIER_EAST, 1 },
+        { "west of the meridian, pierWest",  40.0f, 290.0f, SKY_PIER_WEST, 0 },
+        { "east of the meridian, pierWest",  40.0f,  70.0f, SKY_PIER_WEST, 0 },
+        { "east of the meridian, pierEast",  40.0f,  70.0f, SKY_PIER_EAST, 1 },
+        { "above the pole, pierWest",        55.0f, 350.0f, SKY_PIER_WEST, 0 },
+        { "above the pole, pierEast",        55.0f,  10.0f, SKY_PIER_EAST, 1 },
+        { "1 degree above the pole, pierEast", 39.758f, 359.9996f, SKY_PIER_EAST, 1 },
+        { "below the pole, pierEast",        20.0f,   0.0f, SKY_PIER_EAST, 0 },
+        { "below the pole, pierWest",        20.0f,   0.0f, SKY_PIER_WEST, 1 },
+    };
+    /* Layout 8 and 9 on the square and both round panels, 9 on landscape. */
+    const struct { const char *name; sky_frame_t fr; float floor_max; } V[] = {
+        { "square 8",    frame_of(720, 720, false, 456), 456.0f },
+        { "square 9",    frame_of(720, 720, false, 0),   648.0f },
+        { "round 720 8", frame_of(720, 720, true, 430),  430.0f },
+        { "round 720 9", frame_of(720, 720, true, 0),    576.0f },
+        { "round 800 8", frame_of(800, 800, true, 478),  478.0f },
+        { "round 800 9", frame_of(800, 800, true, 0),    640.0f },
+        { "landscape 9", frame_of(1024, 600, false, 0),  540.0f },
+    };
+    const sky_pano_t pan = pano(0.0f, 63.0f);
+    const sky_cam_t flat_cam = near_cam(0.0f);
+    char label[96];
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        const float want = T[i].right ? 1.0f : -1.0f;
+        const sky_v3_t aim = sky_altaz_to_vec(T[i].alt, T[i].az);
+        const sky_pose_t pose = sky_mount_pose(PIER_LAT, aim, T[i].side, 0.0f);
+        snprintf(label, sizeof label, "%s: true side", T[i].name);
+        check_true(label, pose.decl.x * want > 0.1f);
+        for (size_t v = 0; v < sizeof V / sizeof V[0]; v++) {
+            /* A target that stays up in the north: every view faces north. */
+            const sky_cam_t cam = fit_cam(&V[v].fr, 70.0f, 0.0f, &pose, V[v].floor_max);
+            snprintf(label, sizeof label, "%s: %s", T[i].name, V[v].name);
+            check_true(label, tube_right_px(&cam, &pose) * want > 1.0f);
+        }
+        const sky_pose_t drawn = sky_pano_pose(&pan, &flat_cam, pose);
+        snprintf(label, sizeof label, "%s: landscape 8", T[i].name);
+        check_true(label, tube_right_px(&flat_cam, &drawn) * want > 1.0f);
+
+        /* The beam still ends on the drawn place, and the pose is still one. */
+        float x = 0.0f, y = 0.0f, ex = 0.0f, ey = 0.0f;
+        sky_pano_screen(&pan, aim, &ex, &ey);
+        check_true("  the turned tube projects",
+                   sky_cam_screen(&flat_cam, sky_cam_dir(&flat_cam, drawn.tube), &x, &y));
+        check_near("  the beam ends on the drawn target", fabsf(x - ex) + fabsf(y - ey), 0.0f, 0.2f);
+        check_near("  the tube stays square to its axis", sky_v3_dot(drawn.tube, drawn.decl), 0.0f, 1e-4f);
+    }
+}
+
 int main(void)
 {
     test_map();
     test_wrap();
     test_aim();
     test_paths();
+    test_pier_side();
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

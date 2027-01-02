@@ -11,6 +11,7 @@
  * sky_scene_math.h, at pitch 0 and focal SKY_PANO_FOCAL with its principal
  * point on (cx, floor_y), so both share one horizon row. sky_pano_aim() joins
  * the two: it gives the tube direction whose beam ends on the drawn target.
+ * sky_pano_pose() turns a finished mount pose to that direction.
  *
  * Header-only, C99, float only, no ESP-IDF or LVGL include. Host-tested by
  * test/host/test_sky_pano.c.
@@ -62,4 +63,24 @@ static inline sky_v3_t sky_pano_aim(const sky_pano_t *p, const sky_cam_t *near_c
     const sky_v3_t r = sky_v3_scale(near_cam->right, (x - near_cam->px) / near_cam->focal_px);
     const sky_v3_t u = sky_v3_scale(near_cam->up, (near_cam->py - y) / near_cam->focal_px);
     return sky_v3_norm(sky_v3_add(near_cam->fwd, sky_v3_add(r, u)));
+}
+
+/** @p pose turned as one body, the shortest way, so that its tube ends on the
+ *  panorama pixel of the tube's own direction. Make the pose from the true aim
+ *  first: a pose made from the turned direction picks the wrong side of the
+ *  pier, because the turned direction can lie below the pole while the true one
+ *  lies above it. The polar axis stays where it is. */
+static inline sky_pose_t sky_pano_pose(const sky_pano_t *p, const sky_cam_t *near_cam, sky_pose_t pose)
+{
+    const sky_v3_t to = sky_pano_aim(p, near_cam, pose.tube);
+    const sky_v3_t axis = sky_v3_cross(pose.tube, to);
+    const float c = 1.0f + sky_v3_dot(pose.tube, to);
+    if (c > 1e-3f) {   /* else straight behind the viewer, off the panel: keep the axis */
+        const sky_v3_t d1 = sky_v3_cross(axis, pose.decl);
+        const sky_v3_t d2 = sky_v3_scale(sky_v3_cross(axis, d1), 1.0f / c);
+        pose.decl = sky_v3_norm(sky_v3_add(pose.decl, sky_v3_add(d1, d2)));
+        pose.weight = sky_v3_scale(pose.decl, -1.0f);
+    }
+    pose.tube = to;
+    return pose;
 }
